@@ -40,7 +40,7 @@ end
 
 local ENTER = TweenInfo.new(0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local EXIT = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
-local FOLD = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local FOLD = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 -- Library:Notify("text", seconds) or Library:Notify({ Title, Description, Time, SoundId })
 -- Time may also be an Instance: the toast stays until that instance is destroyed.
@@ -144,7 +144,7 @@ function Library:Notify(a, b)
             Theme.Unbind(shadow, "ImageTransparency")
             Tween(shadow, { ImageTransparency = 1 }, EXIT)
         end
-        task.delay(0.14, function()
+        task.delay(EXIT.Time, function()
             if holder.Parent == nil then return end
             local height = math.floor(holder.AbsoluteSize.Y / Library.DPIScale + 0.5)
             holder.AutomaticSize = Enum.AutomaticSize.None
@@ -152,7 +152,7 @@ function Library:Notify(a, b)
             holder.ClipsDescendants = true
             Tween(holder, { Size = UDim2.fromOffset(NOTIFY_W, 0) }, FOLD)
         end)
-        task.delay(0.36, function()
+        task.delay(EXIT.Time + FOLD.Time + 0.02, function()
             liveBars[barGradient] = nil
             if holder.Parent then holder:Destroy() end
         end)
