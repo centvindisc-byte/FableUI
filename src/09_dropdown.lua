@@ -548,7 +548,8 @@ function Container:AddDropdown(idx, info)
                 -- since a config often loads before a script fills the list.
                 for key, flag in pairs(value) do
                     if typeof(key) == "number" then
-                        set[flag] = true
+                        -- { [1] = true } is a set of numeric values; { "A" } is a list.
+                        if flag == true then set[key] = true elseif flag ~= false then set[flag] = true end
                     elseif flag == true then
                         set[key] = true
                     end
@@ -653,6 +654,7 @@ function Container:AddDropdown(idx, info)
             for key, flag in pairs(default) do
                 if typeof(key) == "number" then
                     local value = typeof(flag) == "number" and dropdown.Values[flag] or flag
+                    if flag == true then value = key elseif flag == false then value = nil end
                     if value ~= nil then set[value] = true end
                 elseif flag == true then
                     set[key] = true
