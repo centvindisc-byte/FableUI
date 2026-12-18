@@ -466,7 +466,9 @@ function Fable.Reveal(veil, delay, duration)
     local ticket = (veilTickets[veil] or 0) + 1
     veilTickets[veil] = ticket
     veil.Size = UDim2.fromScale(1, 1)
-    veil.BackgroundTransparency = 0
+    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in.
+    local host = veil.Parent
+    veil.BackgroundTransparency = (host and host:IsA("GuiObject")) and host.BackgroundTransparency or 0
     veil.Visible = true
     Tween(veil, { BackgroundTransparency = 1 },
         TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, delay))
@@ -480,6 +482,18 @@ end
 -------------------------------------------------------------------------------------------------------
 -- Groupbox
 -------------------------------------------------------------------------------------------------------
+-- Groupboxes and tabboxes turn to glass with the window (Library:SetGlass): their fill goes
+-- translucent so the game shows through, while the hairline and the text stay solid.
+Fable.GlassBoxes = setmetatable({}, { __mode = "k" })
+Fable.GlassBoxesOn = false
+function Fable.PaintGlassBoxes(on)
+    Fable.GlassBoxesOn = on and true or false
+    local alpha = on and (tonumber(Theme.Get("GlassBoxTransparency")) or 0.42) or 0
+    for frame in pairs(Fable.GlassBoxes) do
+        if frame.Parent ~= nil then frame.BackgroundTransparency = alpha end
+    end
+end
+
 local function boxFrame(tab, side, name)
     local frame = Create("Frame", {
         Name = name or "Groupbox",
@@ -492,6 +506,10 @@ local function boxFrame(tab, side, name)
     Theme.Bind(frame, { BackgroundColor3 = "Surface" })
     Corner(frame, 8)
     Stroke(frame, "Border")
+    Fable.GlassBoxes[frame] = true
+    if Fable.GlassBoxesOn then
+        frame.BackgroundTransparency = tonumber(Theme.Get("GlassBoxTransparency")) or 0.42
+    end
     return frame
 end
 

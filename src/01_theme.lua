@@ -93,6 +93,7 @@ function Theme.Derive(base)
     -- lit top of the rim, a lighter shadow under glass, and the BlurEffect size behind the window.
     t.GlassTransparency = light and 0.12 or 0.16
     t.GlassSidebarTransparency = light and 0.06 or 0.08
+    t.GlassBoxTransparency = light and 0.3 or 0.42
     t.GlassSheenTransparency = light and 0.55 or 0.955
     t.GlassHighlight = Color3.new(1, 1, 1)
     t.GlassHighlightTransparency = light and 0.2 or 0.68

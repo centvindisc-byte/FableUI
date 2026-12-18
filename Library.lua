@@ -170,6 +170,7 @@ function Theme.Derive(base)
     -- lit top of the rim, a lighter shadow under glass, and the BlurEffect size behind the window.
     t.GlassTransparency = light and 0.12 or 0.16
     t.GlassSidebarTransparency = light and 0.06 or 0.08
+    t.GlassBoxTransparency = light and 0.3 or 0.42
     t.GlassSheenTransparency = light and 0.55 or 0.955
     t.GlassHighlight = Color3.new(1, 1, 1)
     t.GlassHighlightTransparency = light and 0.2 or 0.68
@@ -1368,6 +1369,7 @@ function Library:CreateWindow(info)
 
     function Glass.Paint()
         local on = Glass.Enabled
+        if Fable.PaintGlassBoxes then Fable.PaintGlassBoxes(on) end
         Glass.Fraction = Glass.SidebarFraction()
         local sequence = Glass.FillSequence()
         for _, gradient in ipairs(Glass.Gradients) do
@@ -3580,7 +3582,9 @@ function Fable.Reveal(veil, delay, duration)
     local ticket = (veilTickets[veil] or 0) + 1
     veilTickets[veil] = ticket
     veil.Size = UDim2.fromScale(1, 1)
-    veil.BackgroundTransparency = 0
+    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in.
+    local host = veil.Parent
+    veil.BackgroundTransparency = (host and host:IsA("GuiObject")) and host.BackgroundTransparency or 0
     veil.Visible = true
     Tween(veil, { BackgroundTransparency = 1 },
         TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, delay))
@@ -3594,6 +3598,18 @@ end
 -------------------------------------------------------------------------------------------------------
 -- Groupbox
 -------------------------------------------------------------------------------------------------------
+-- Groupboxes and tabboxes turn to glass with the window (Library:SetGlass): their fill goes
+-- translucent so the game shows through, while the hairline and the text stay solid.
+Fable.GlassBoxes = setmetatable({}, { __mode = "k" })
+Fable.GlassBoxesOn = false
+function Fable.PaintGlassBoxes(on)
+    Fable.GlassBoxesOn = on and true or false
+    local alpha = on and (tonumber(Theme.Get("GlassBoxTransparency")) or 0.42) or 0
+    for frame in pairs(Fable.GlassBoxes) do
+        if frame.Parent ~= nil then frame.BackgroundTransparency = alpha end
+    end
+end
+
 local function boxFrame(tab, side, name)
     local frame = Create("Frame", {
         Name = name or "Groupbox",
@@ -3606,6 +3622,10 @@ local function boxFrame(tab, side, name)
     Theme.Bind(frame, { BackgroundColor3 = "Surface" })
     Corner(frame, 8)
     Stroke(frame, "Border")
+    Fable.GlassBoxes[frame] = true
+    if Fable.GlassBoxesOn then
+        frame.BackgroundTransparency = tonumber(Theme.Get("GlassBoxTransparency")) or 0.42
+    end
     return frame
 end
 

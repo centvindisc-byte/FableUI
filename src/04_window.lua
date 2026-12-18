@@ -292,6 +292,7 @@ function Library:CreateWindow(info)
 
     function Glass.Paint()
         local on = Glass.Enabled
+        if Fable.PaintGlassBoxes then Fable.PaintGlassBoxes(on) end
         Glass.Fraction = Glass.SidebarFraction()
         local sequence = Glass.FillSequence()
         for _, gradient in ipairs(Glass.Gradients) do
