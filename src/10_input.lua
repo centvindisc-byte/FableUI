@@ -94,6 +94,9 @@ function Container:AddInput(idx, info)
         Fable.BindTween(field, { BackgroundColor3 = (hot and not focused) and "Hover" or "Elevated" }, IN.IN_FADE)
         Fable.BindTween(stroke, { Color = focused and "Accent" or (hot and "BorderStrong" or "Border") }, IN.IN_STATE)
         Tween(haloStroke, { Transparency = focused and 0.78 or 1 }, IN.IN_STATE)
+        -- Disabled fields dim like a disabled toggle's track.
+        Tween(field, { BackgroundTransparency = input.Disabled and 0.45 or 0 }, IN.IN_FADE)
+        Tween(stroke, { Transparency = input.Disabled and 0.5 or 0 }, IN.IN_FADE)
         -- The placeholder dims while the box has focus, so the caret reads first.
         Fable.BindTween(box, { PlaceholderColor3 = focused and "BorderStrong" or "TextFaint" }, IN.IN_STATE)
     end
