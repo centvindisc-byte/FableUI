@@ -42,6 +42,24 @@ local function safeListFiles(path)
     return ok and list or {}
 end
 
+-- Theme names become file names. Characters a file name can't hold (and "/" or "\", which would reach
+-- outside the themes folder) are written as %XX, and "%" itself as %25, so the list shows the name typed.
+local UNSAFE = "[%%/\\:*?\"<>|]"
+
+local function encodeName(name)
+    return (string.gsub(tostring(name), UNSAFE, function(char)
+        return string.format("%%%02X", string.byte(char))
+    end))
+end
+
+local function decodeName(name)
+    return (string.gsub(name, "%%(%x%x)", function(hex)
+        local char = string.char(tonumber(hex, 16))
+        if string.find(char, UNSAFE) then return char end
+        return nil
+    end))
+end
+
 -------------------------------------------------------------------------------------------------------
 -- Colour serialisation. Color3 has no JSON form, so every colour travels as a hex string.
 -------------------------------------------------------------------------------------------------------
@@ -64,6 +82,23 @@ end
 function ThemeManager:SetLibrary(library)
     self.Library = library
     return self
+end
+
+function ThemeManager:ThemePath(name)
+    return string.format("%s/themes/%s.json", self.Folder, encodeName(name))
+end
+
+-- The file for a custom theme: the encoded path, or the name as-is for a theme saved before names were
+-- encoded (only when that raw name stays inside the folder).
+function ThemeManager:FindTheme(name)
+    local path = self:ThemePath(name)
+    if isfile(path) then return path end
+    name = tostring(name)
+    if not string.find(name, "[/\\]") then
+        local legacy = string.format("%s/themes/%s.json", self.Folder, name)
+        if legacy ~= path and isfile(legacy) then return legacy end
+    end
+    return nil
 end
 
 function ThemeManager:BuildFolderTree()
@@ -94,6 +129,8 @@ function ThemeManager:ApplyTheme(theme)
         local custom = self:GetCustomTheme(theme)
         if custom then
             library:ApplyScheme(custom)
+            -- Library.Theme names what is on screen, so a script (and SyncUI) reads the custom name.
+            library.Theme = theme
             return true
         end
         return library:SetTheme(theme)
@@ -114,8 +151,8 @@ end
 
 function ThemeManager:GetCustomTheme(name)
     if not fileSupport or not name or name == "" then return nil end
-    local path = string.format("%s/themes/%s.json", self.Folder, name)
-    if not isfile(path) then return nil end
+    local path = self:FindTheme(name)
+    if not path then return nil end
     local ok, decoded = pcall(function()
         return game:GetService("HttpService"):JSONDecode(readfile(path))
     end)
@@ -134,7 +171,7 @@ function ThemeManager:SaveCustomTheme(name)
     for key, value in pairs(scheme) do encoded[key] = encodeValue(value) end
     self:BuildFolderTree()
     local ok, err = pcall(function()
-        writefile(string.format("%s/themes/%s.json", self.Folder, name),
+        writefile(self:ThemePath(name),
             game:GetService("HttpService"):JSONEncode(encoded))
     end)
     return ok, err
@@ -142,8 +179,9 @@ end
 
 function ThemeManager:Delete(name)
     if not fileSupport or typeof(delfile) ~= "function" then return false, "no file access" end
-    local path = string.format("%s/themes/%s.json", self.Folder, name)
-    if not isfile(path) then return false, "theme does not exist" end
+    if not name or name == "" then return false, "no theme name" end
+    local path = self:FindTheme(name)
+    if not path then return false, "theme does not exist" end
     local ok, err = pcall(delfile, path)
     return ok, err
 end
@@ -153,7 +191,7 @@ function ThemeManager:GetCustomThemeList()
     for _, path in ipairs(safeListFiles(self.Folder .. "/themes")) do
         if typeof(path) == "string" and path:sub(-5) == ".json" then
             local name = path:match("([^/\\]+)%.json$")
-            if name then table.insert(list, name) end
+            if name then table.insert(list, decodeName(name)) end
         end
     end
     table.sort(list)
@@ -191,6 +229,39 @@ function ThemeManager:SyncUI()
         pcall(function() picker:SetValueRGB(accent) end)
     end
     self.Syncing = false
+end
+
+-- Keeps the addon's controls in step with theme changes made from a script: Library:SetTheme calls
+-- Window.OnThemeChanged, and SetAccent / SetAccentGradient are wrapped once per library. Any handler a
+-- script already set is still called first.
+function ThemeManager:HookThemeChanges()
+    local library = self.Library
+    if not library then return end
+    local manager = self
+    local window = library.Window
+    if window and self.HookedWindow ~= window then
+        self.HookedWindow = window
+        local previous = window.OnThemeChanged
+        window.OnThemeChanged = function(...)
+            if previous then previous(...) end
+            if not manager.Syncing then manager:SyncUI() end
+        end
+    end
+    library.FableThemeManager = self
+    if not library.FableThemeManagerWrapped then
+        library.FableThemeManagerWrapped = true
+        for _, method in ipairs({ "SetAccent", "SetAccentGradient" }) do
+            local original = library[method]
+            if typeof(original) == "function" then
+                library[method] = function(...)
+                    local result = original(...)
+                    local current = library.FableThemeManager
+                    if current and not current.Syncing then current:SyncUI() end
+                    return result
+                end
+            end
+        end
+    end
 end
 
 -------------------------------------------------------------------------------------------------------
@@ -241,7 +312,10 @@ function ThemeManager:CreateThemeManager(groupbox)
         Title = "Accent colour",
         Callback = function(color)
             if self.Syncing or typeof(color) ~= "Color3" then return end
-            library:SetAccent(color)
+            -- The picker already shows this colour; syncing it back mid-drag would fight the user.
+            self.Syncing = true
+            pcall(library.SetAccent, library, color)
+            self.Syncing = false
         end,
     })
 
@@ -328,6 +402,8 @@ function ThemeManager:CreateThemeManager(groupbox)
     self.Options.Accent = library.Options.ThemeManager_Accent
     self.Options.CustomName = library.Options.ThemeManager_CustomName
     self.Options.CustomList = library.Options.ThemeManager_CustomList
+
+    self:HookThemeChanges()
 
     -- Like Obsidian, building the section brings back the theme saved for this folder.
     if not self:LoadDefault() and self.DefaultTheme ~= nil then
