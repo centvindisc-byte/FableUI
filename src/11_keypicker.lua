@@ -206,6 +206,71 @@ do
     Fable.KeybindShadowSync = syncShadow
 end
 
+Fable.KeyEase = {
+    Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Fade = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+}
+
+-- Keybind list rows grow in (height 0 -> 28, contents fade and slide 6 px from the left) when a bind
+-- appears, and collapse out when it goes; the card's automatic height follows, so it resizes smoothly.
+-- While the card is hidden, rows change instantly.
+function Fable.KeyRowShow(picker, show)
+    local row = picker._listRow
+    if picker._listShown == show then return end
+    picker._listShown = show
+    picker._listTicket = (picker._listTicket or 0) + 1
+    local ticket = picker._listTicket
+    local ease = Fable.KeyEase
+    local texts = { picker._listName, picker._listMode, picker._listKey }
+    local animate = Fable.Shown(Library.KeybindFrame)
+    if not animate then
+        row.Visible = show
+        if not show then
+            picker._listOn = nil
+            row.BackgroundTransparency = 1
+        end
+        row.Size = UDim2.new(1, 0, 0, 28)
+        for _, label in ipairs(texts) do label.TextTransparency = 0 end
+        picker._listCap.BackgroundTransparency = 0
+        picker._listFace.BackgroundTransparency = 0
+        picker._listCapStroke.Transparency = 0
+        picker._listName.Position = UDim2.fromOffset(8, 0)
+        return
+    end
+    if show then
+        row.Visible = true
+        row.Size = UDim2.new(1, 0, 0, 0)
+        for _, label in ipairs(texts) do label.TextTransparency = 1 end
+        picker._listCap.BackgroundTransparency = 1
+        picker._listFace.BackgroundTransparency = 1
+        picker._listCapStroke.Transparency = 1
+        picker._listName.Position = UDim2.fromOffset(2, 0)
+        Tween(row, { Size = UDim2.new(1, 0, 0, 28) }, ease.State)
+        Tween(picker._listName, { Position = UDim2.fromOffset(8, 0) }, ease.State)
+        task.delay(0.04, function()
+            if ticket ~= picker._listTicket or Library.Unloaded then return end
+            for _, label in ipairs(texts) do Tween(label, { TextTransparency = 0 }, ease.State) end
+            Tween(picker._listCap, { BackgroundTransparency = 0 }, ease.State)
+            Tween(picker._listFace, { BackgroundTransparency = 0 }, ease.State)
+            Tween(picker._listCapStroke, { Transparency = 0 }, ease.State)
+        end)
+    else
+        picker._listOn = nil
+        for _, label in ipairs(texts) do Tween(label, { TextTransparency = 1 }, ease.Fade) end
+        Tween(picker._listCap, { BackgroundTransparency = 1 }, ease.Fade)
+        Tween(picker._listFace, { BackgroundTransparency = 1 }, ease.Fade)
+        Tween(picker._listCapStroke, { Transparency = 1 }, ease.Fade)
+        Tween(row, { BackgroundTransparency = 1 }, ease.Fade)
+        Tween(row, { Size = UDim2.new(1, 0, 0, 0) }, ease.State)
+        task.delay(0.18, function()
+            if ticket ~= picker._listTicket or Library.Unloaded then return end
+            row.Visible = false
+            row.Size = UDim2.new(1, 0, 0, 28)
+        end)
+    end
+end
+
 function Library:UpdateKeybindFrame()
     local any, active = false, 0
     for _, picker in ipairs(Fable.KeyPickers) do
@@ -214,7 +279,7 @@ function Library:UpdateKeybindFrame()
         if row then
             local show = not picker.NoUI and picker.Value ~= "None" and picker.Value ~= nil
             if picker.Mode == "Toggle" and picker.SyncToggleState and not self.ShowToggleFrameInKeybinds then show = false end
-            row.Visible = show
+            Fable.KeyRowShow(picker, show)
             if show then
                 any = true
                 local on = picker:GetState()
@@ -228,7 +293,11 @@ function Library:UpdateKeybindFrame()
                 Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
                 Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
                 Theme.Bind(row, { BackgroundColor3 = "Hover" })
-                row.BackgroundTransparency = on and 0 or 1
+                -- Active rows ease their highlight in and out.
+                if picker._listOn ~= on then
+                    picker._listOn = on
+                    Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
+                end
             end
         end
     end
@@ -322,14 +391,21 @@ function Fable.KeyPicker(parent, strip, idx, info)
             Parent = option,
         })
         U.Check(markHolder, "AccentText")
+        local markScale = Create("UIScale", { Parent = markHolder })
         local optionHit = Hitbox(option, 103)
-        optionHit.MouseEnter:Connect(function() Tween(option, { BackgroundTransparency = 0 }, "Fast") end)
-        optionHit.MouseLeave:Connect(function() Tween(option, { BackgroundTransparency = 1 }, "Fast") end)
+        optionHit.MouseEnter:Connect(function()
+            Tween(option, { BackgroundTransparency = 0 }, "Fast")
+            Tween(optionLabel, { Position = UDim2.fromOffset(10, 0) }, "Fast")
+        end)
+        optionHit.MouseLeave:Connect(function()
+            Tween(option, { BackgroundTransparency = 1 }, "Fast")
+            Tween(optionLabel, { Position = UDim2.fromOffset(8, 0) }, "Fast")
+        end)
         optionHit.MouseButton1Click:Connect(function()
             picker:SetValue({ picker.Value, mode })
             Fable.Popup.Close()
         end)
-        modeRows[mode] = { Label = optionLabel, Mark = markHolder }
+        modeRows[mode] = { Label = optionLabel, Mark = markHolder, Scale = markScale }
     end
 
     -- Keybind list row --------------------------------------------------------------------------
@@ -340,6 +416,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Visible = false,
+            ClipsDescendants = true,
             Parent = Library.KeybindContainer,
         })
         Theme.Bind(listRow, { BackgroundColor3 = "Hover" })
@@ -374,7 +451,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
             LayoutOrder = 1,
             Parent = right,
         })
-        local _, listFace, listKey = Fable.KeyCap({
+        local listCap, listFace, listKey, listCapStroke = Fable.KeyCap({
             Name = "Key",
             Height = 20,
             MinWidth = 26,
@@ -386,6 +463,8 @@ function Fable.KeyPicker(parent, strip, idx, info)
         })
         picker._listKey = listKey
         picker._listFace = listFace
+        picker._listCap = listCap
+        picker._listCapStroke = listCapStroke
         picker._listRow = listRow
     end
 
@@ -395,6 +474,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
     local consumedAt = -1
     local boundInput = nil
 
+    local sinkTarget = 0
     local function paint()
         local display = Fable.KeyDisplay(picker.Value)
         local active = picker.Value ~= "None" and picker.Mode ~= "Always" and picker:GetState()
@@ -414,15 +494,25 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Fable.KeyShade(chipLabel, "TextColor3", textToken)
         Fable.KeyShade(chipFace, "BackgroundColor3", faceToken)
         Fable.KeyShade(chipStroke, "Color", strokeToken)
-        if chipStroke.Transparency ~= strokeAlpha then Tween(chipStroke, { Transparency = strokeAlpha }, "Fast") end
-        -- Pressing sinks the face onto its lip.
+        -- While listening the pulse loop owns the stroke's transparency.
+        if not listening and chipStroke.Transparency ~= strokeAlpha then Tween(chipStroke, { Transparency = strokeAlpha }, "Fast") end
+        -- Pressing sinks the face onto its lip (eased, 80 ms).
         local sink = (pressed and not listening) and 1 or 0
-        chipFace.Position = UDim2.fromOffset(0, sink)
-        chipLabel.Position = UDim2.fromOffset(0, sink)
+        if sinkTarget ~= sink then
+            sinkTarget = sink
+            Tween(chipFace, { Position = UDim2.fromOffset(0, sink) }, Fable.KeyEase.Press)
+            Tween(chipLabel, { Position = UDim2.fromOffset(0, sink) }, Fable.KeyEase.Press)
+        end
         for mode, rowParts in pairs(modeRows) do
             local selected = mode == picker.Mode
-            Theme.Bind(rowParts.Label, { TextColor3 = selected and "AccentText" or "Text" })
-            rowParts.Mark.Visible = selected
+            Fable.KeyShade(rowParts.Label, "TextColor3", selected and "AccentText" or "Text")
+            if rowParts.Mark.Visible ~= selected then
+                rowParts.Mark.Visible = selected
+                if selected then
+                    rowParts.Scale.Scale = 0.5
+                    Tween(rowParts.Scale, { Scale = 1 }, Fable.KeyEase.State)
+                end
+            end
         end
     end
     picker._paint = paint
@@ -475,11 +565,14 @@ function Fable.KeyPicker(parent, strip, idx, info)
         listening = true
         listenStart = tick()
         paint()
-        -- Gentle breathing on the "···" while waiting for a key.
+        -- Gentle breathing on the "···" and the accent ring while waiting for a key (sine-eased, 1.2 s
+        -- cycle). Skipped while the chip is off screen; Unload disconnects it.
         local t0 = tick()
         pulseConn = RunService.RenderStepped:Connect(function()
-            local phase = (tick() - t0) * math.pi * 2 / 1.2
-            chipLabel.TextTransparency = (0.5 - 0.5 * math.cos(phase)) * 0.6
+            if Library.Unloaded or not Fable.Shown(chip) then return end
+            local wave = 0.5 - 0.5 * math.cos((tick() - t0) * math.pi * 2 / 1.2)
+            chipLabel.TextTransparency = wave * 0.6
+            chipStroke.Transparency = wave * 0.55
         end)
         table.insert(Library.Signals, pulseConn)
         -- Defer so the click that started listening is not taken as the new key.
