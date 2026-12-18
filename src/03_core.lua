@@ -70,6 +70,22 @@ function Fable.ToOverlay(point)
     return (point - origin) / Library.DPIScale
 end
 
+-- The top-bar inset. Touch InputObject positions are measured below it, while this ScreenGui (which
+-- ignores the inset) and GetMouseLocation measure from the very top of the screen.
+function Fable.GuiInset()
+    local ok, inset = pcall(function() return game:GetService("GuiService"):GetGuiInset() end)
+    if ok and typeof(inset) == "Vector2" then return inset end
+    return Vector2.new(0, 0)
+end
+
+-- Screen point of a pointer input, in the same space as AbsolutePosition.
+function Fable.PointerPoint(input)
+    if input and input.UserInputType == Enum.UserInputType.Touch then
+        return Vector2.new(input.Position.X, input.Position.Y) + Fable.GuiInset()
+    end
+    return U.MouseLocation()
+end
+
 -------------------------------------------------------------------------------------------------------
 -- Tooltip
 -------------------------------------------------------------------------------------------------------
@@ -124,7 +140,7 @@ do
     Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
     Corner(frame, 7)
     Fable.InnerStroke(Stroke(frame, "BorderStrong"))
-    Padding(frame, 6, 10, 6, 10)
+    Padding(frame, 7, 10, 7, 10)
     Create("UISizeConstraint", { MaxSize = Vector2.new(260, 400), Parent = frame })
     local label = Text({
         AutomaticSize = Enum.AutomaticSize.XY,
@@ -135,6 +151,9 @@ do
         ZIndex = 201,
         Parent = frame,
     })
+    -- The label wraps at 240 px (the frame's 260 less its padding); without this a long tip would grow
+    -- past the frame instead of wrapping inside it.
+    Create("UISizeConstraint", { MaxSize = Vector2.new(240, 400), Parent = label })
     Tooltip.Frame, Tooltip.Label = frame, label
 
     local owner, pending, shownAt = nil, 0, 0
@@ -148,6 +167,8 @@ do
             local ticket = pending
             task.delay(0.35, function()
                 if owner ~= gui or ticket ~= pending or Library.Unloaded then return end
+                -- The element may have been hidden (tab switch, closed window) while the delay ran.
+                if Fable.Shown and not Fable.Shown(gui) then owner = nil return end
                 label.Text = text
                 shownAt = os.clock()
                 -- Fades in while rising a few pixels toward the pointer offset.
@@ -168,10 +189,24 @@ do
 
     U.Connect(RunService.RenderStepped, function()
         if not frame.Visible then return end
+        -- MouseLeave never fires for an element that is hidden under the pointer, so check here.
+        if owner == nil or owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)) then
+            owner = nil
+            frame.Visible = false
+            return
+        end
+        local scale = Library.DPIScale
         local point = Fable.ToOverlay(U.MouseLocation())
+        local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
+        local size = frame.AbsoluteSize / scale
         local t = U.Clamp((os.clock() - shownAt) / 0.16, 0, 1)
         local rise = math.floor(5 * (1 - t) * (1 - t) + 0.5)
-        frame.Position = UDim2.fromOffset(math.floor(point.X + 14), math.floor(point.Y + 18 + rise))
+        -- Below and right of the pointer; flipped to the other side when it would leave the screen.
+        local x, y = point.X + 14, point.Y + 18
+        if layerSize.X > 0 and x + size.X > layerSize.X - 8 then x = point.X - size.X - 10 end
+        if layerSize.Y > 0 and y + size.Y > layerSize.Y - 8 then y = point.Y - size.Y - 10 end
+        x, y = math.max(8, x), math.max(8, y)
+        frame.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + rise + 0.5))
     end)
 end
 
@@ -299,8 +334,10 @@ function Popup.Place(panel, anchor, width, gap)
     local w = width or anchorSize.X
     local h = panel.AbsoluteSize.Y / scale / popScale
     if h <= 0 then h = panel.Size.Y.Offset end
-    local x = U.Clamp(topLeft.X + anchorSize.X - w, 6, math.max(6, layerSize.X - w - 6))
-    if width == nil then x = topLeft.X end
+    -- A given width right-aligns the panel to its anchor; otherwise it starts at the anchor's left edge.
+    -- Either way it stays 6 px inside the screen.
+    local x = width and (topLeft.X + anchorSize.X - w) or topLeft.X
+    x = U.Clamp(x, 6, math.max(6, layerSize.X - w - 6))
     local y = topLeft.Y + anchorSize.Y + gap
     if y + h > layerSize.Y - 6 then
         y = math.max(6, topLeft.Y - h - gap)
@@ -317,10 +354,7 @@ U.Connect(UserInputService.InputBegan, function(input)
         and input.UserInputType ~= Enum.UserInputType.MouseButton2 then
         return
     end
-    local point = U.MouseLocation()
-    if input.UserInputType == Enum.UserInputType.Touch then
-        point = Vector2.new(input.Position.X, input.Position.Y)
-    end
+    local point = Fable.PointerPoint(input)
     if U.Inside(current.Panel, point) then return end
     if current.Anchor and U.Inside(current.Anchor, point) then return end
     Popup.Close()
