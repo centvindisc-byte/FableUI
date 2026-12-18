@@ -360,7 +360,6 @@ function SaveManager:BuildConfigSection(tab)
     groupbox:AddInput("SaveManager_ConfigName", {
         Text = "Config name",
         Placeholder = "default",
-        Finished = true,
     })
 
     local list = self:RefreshConfigList()
@@ -381,13 +380,14 @@ function SaveManager:BuildConfigSection(tab)
     groupbox:AddButton({
         Text = "Create",
         Func = function()
-            local name = self.Options.ConfigName.Value
-            if not name or name == "" then
+            local name = tostring(self.Options.ConfigName.Value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            if name == "" then
                 library:Notify({ Title = "Config", Description = "Name the config first.", Time = 4 })
                 return
             end
             local ok, err = self:Save(name)
             refresh()
+            if ok then self.Options.ConfigList:SetValue(name) end
             library:Notify({
                 Title = "Config",
                 Description = ok and ("Created " .. name) or ("Could not create: " .. tostring(err)),

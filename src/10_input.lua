@@ -187,11 +187,9 @@ function Container:AddInput(idx, info)
         focused = false
         box.TextTruncate = Enum.TextTruncate.AtEnd
         paintField()
-        if input.Finished then
-            if enterPressed then commit(box.Text) else box.Text = input.Value end
-        else
-            commit(box.Text)
-        end
+        -- A Finished input commits when typing ends, by Enter or by clicking away, so text typed and
+        -- then followed by a button press (e.g. naming a config, then Create) is never lost.
+        commit(box.Text)
     end)
     Fable.AttachTooltip(input, field)
 

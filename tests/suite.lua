@@ -423,9 +423,9 @@ test("text input (Finished)", function()
     M.type(input.Box, "hello", { enter = true })
     eq(input.Value, "hello", "value after Enter")
     eq(#fired, 1, "changed fires once on Enter")
-    M.type(input.Box, "discarded", { enter = false })
-    eq(input.Value, "hello", "Finished input ignores text without Enter")
-    eq(input.Box.Text, "hello", "box text restored after focus lost")
+    M.type(input.Box, "kept", { enter = false })
+    eq(input.Value, "kept", "Finished input commits when focus is lost without Enter")
+    eq(input.Box.Text, "kept", "box text kept after focus lost")
     input:SetValue("set by code")
     eq(input.Box.Text, "set by code", "SetValue updates the box")
     input.Changed = nil
@@ -1105,6 +1105,8 @@ test("SaveManager: save and load round trip through the demo's config UI", funct
 
     local list = O.SaveManager_ConfigList
     check(table.find(list.Values, "alpha"), "config list should offer 'alpha' after Create")
+    eq(list.Value, "alpha", "Create selects the new config")
+    list:SetValue(nil)
     M.click(hitOf(list.Field))
     M.click(itemHit(popupPanel(), "alpha"))
     eq(list.Value, "alpha", "config list selection")
