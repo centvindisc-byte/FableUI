@@ -46,6 +46,9 @@ local FOLD = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Ou
 -- Time may also be an Instance: the toast stays until that instance is destroyed.
 function Library:Notify(a, b)
     if self.Unloaded then return end
+    -- CreateWindow{ NotifySide = "Left" } (or a script setting Library.NotifySide) only sets the field;
+    -- line the stack up with it here so toasts never slide in from one side and stack on the other.
+    if (notifyStack.AnchorPoint.X == 0) ~= (self.NotifySide == "Left") then self:SetNotifySide(self.NotifySide) end
     local info = typeof(a) == "table" and a or { Description = tostring(a), Time = b }
     local title = info.Title and tostring(info.Title) or nil
     local description = info.Description and tostring(info.Description) or (info.Text and tostring(info.Text)) or ""
@@ -75,12 +78,25 @@ function Library:Notify(a, b)
     local popScale = Create("UIScale", { Scale = 0.96, Parent = card })
     local shadow = Fable.TrackShadow(card, Fable.NotifyLayer, 18, 0)
     local canFade = card:IsA("CanvasGroup")
+    -- 14 px on every side of the text. A timed toast adds a 3 px time bar in its own band at the
+    -- bottom: 10 px under the text, 11 px above the card's edge.
+    local timed = typeof(duration) ~= "Instance"
     local body = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = card })
-    Padding(body, 12, 14, 16, 14)
-    List(body, 3)
+    Padding(body, 14, 14, timed and 24 or 14, 14)
+    List(body, 4)
 
     if title then
-        Text({ Size = UDim2.new(1, 0, 0, 18), Text = title, TextSize = 14, Weight = "SemiBold", LayoutOrder = 1, Parent = body })
+        -- Long titles wrap instead of running off the card.
+        Text({
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            Text = title,
+            TextSize = 14,
+            TextWrapped = true,
+            Weight = "SemiBold",
+            LayoutOrder = 1,
+            Parent = body,
+        })
     end
     if description ~= "" then
         Text({
@@ -99,7 +115,7 @@ function Library:Notify(a, b)
     local track = Create("Frame", {
         Name = "ProgressTrack",
         AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, 14, 1, -7),
+        Position = UDim2.new(0, 14, 1, -11),
         Size = UDim2.new(1, -28, 0, 3),
         BorderSizePixel = 0,
         Parent = card,
@@ -128,6 +144,7 @@ function Library:Notify(a, b)
 
     local notification = { Holder = holder, Card = card }
     local closed = false
+    local cardStroke = card:FindFirstChildOfClass("UIStroke")
     function notification:Destroy()
         if closed then return end
         closed = true
@@ -171,13 +188,47 @@ function Library:Notify(a, b)
     end
     Tween(card, { Position = UDim2.new() }, ENTER)
     Tween(popScale, { Scale = 1 }, ENTER)
-    if typeof(duration) == "Instance" then
+
+    -- The timer: hovering a toast holds it (the bar stops draining), leaving resumes it, and a click
+    -- dismisses it early.
+    local remaining, startedAt, drain, timerTicket = 0, nil, nil, 0
+    local function run()
+        if closed or not timed then return end
+        startedAt = os.clock()
+        timerTicket = timerTicket + 1
+        local ticket = timerTicket
+        drain = Tween(progress, { Size = UDim2.fromScale(0, 1) }, TweenInfo.new(remaining, Enum.EasingStyle.Linear))
+        task.delay(remaining, function()
+            if ticket == timerTicket then notification:Destroy() end
+        end)
+    end
+    local function hold()
+        if closed or not startedAt then return end
+        remaining = math.max(0, remaining - (os.clock() - startedAt))
+        startedAt = nil
+        timerTicket = timerTicket + 1
+        if drain then drain:Cancel() drain = nil end
+    end
+    local hit = Hitbox(card, 5)
+    hit.Name = "Dismiss"
+    hit.MouseEnter:Connect(function()
+        hold()
+        if cardStroke and not closed then Fable.TweenBind(cardStroke, { Color = "BorderStrong" }, Fable.Motion.Hover) end
+    end)
+    hit.MouseLeave:Connect(function()
+        if closed then return end
+        if cardStroke then Fable.TweenBind(cardStroke, { Color = "Border" }, Fable.Motion.Hover) end
+        -- Leave a beat to read the end of it, even if the pointer sat there until the bar ran out.
+        if timed and not startedAt then remaining = math.max(remaining, 1) run() end
+    end)
+    hit.MouseButton1Click:Connect(function() notification:Destroy() end)
+
+    if not timed then
         track.Visible = false
         duration.Destroying:Connect(function() notification:Destroy() end)
     else
-        duration = tonumber(duration) or 5
-        Tween(progress, { Size = UDim2.fromScale(0, 1) }, TweenInfo.new(duration, Enum.EasingStyle.Linear))
-        task.delay(duration, function() notification:Destroy() end)
+        remaining = tonumber(duration) or 5
+        run()
     end
     return notification
 end
