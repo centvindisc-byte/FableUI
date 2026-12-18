@@ -2097,6 +2097,24 @@ function Library:CreateWindow(info)
     -- The pill itself. Anchored at its centre so it pops in and out around its middle.
     local pillHolder, pillFace, pillShadow, _, pillStroke = capsule(20)
     pillHolder.Name = "Pill"
+    -- The pill's shadow. The soft-shadow image is a 9-slice with 49 px borders; drawn 40 px taller than
+    -- a 44 px pill (84 px), those borders (98 px) don't fit, so Roblox squeezes the corners and the
+    -- shadow turns boxy with hard edges. SliceScale shrinks the borders to the spread, so the falloff
+    -- wraps the capsule evenly; a smaller drop and a lighter tone keep it soft under a small bar.
+    local PillShadow = { Spread = 16, Drop = 4 }
+    PillShadow.Slice = PillShadow.Spread / 49
+    function PillShadow.Rest()
+        local base = tonumber(Theme.Get("ShadowTransparency")) or 0.55
+        return 1 - (1 - base) * 0.75
+    end
+    pillShadow.SliceScale = PillShadow.Slice
+    pillShadow.Size = UDim2.new(1, PillShadow.Spread * 2, 1, PillShadow.Spread * 2)
+    pillShadow.Position = UDim2.new(0.5, 0, 0.5, PillShadow.Drop)
+    Theme.Unbind(pillShadow, "ImageTransparency")
+    pillShadow.ImageTransparency = PillShadow.Rest()
+    Theme.OnRefresh(function()
+        if pillShadow.ImageTransparency < 1 then pillShadow.ImageTransparency = PillShadow.Rest() end
+    end)
     pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
     pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
     pillHolder.Visible = false
@@ -2696,7 +2714,7 @@ function Library:CreateWindow(info)
             { pillFace, "BackgroundTransparency", alpha },
             { pillStroke, "Transparency", alpha >= 1 and 1 or (PillFX.Hovered and PillFX.StrokeHover or PillFX.StrokeRest) },
             { PillFX.Fill, "GroupTransparency", alpha },
-            { pillShadow, "ImageTransparency", alpha >= 1 and 1 or Theme.Get("ShadowTransparency") },
+            { pillShadow, "ImageTransparency", alpha >= 1 and 1 or PillShadow.Rest() },
         }
         if not PillFX.IsGroup then table.remove(goals, 3) end
         for _, goal in ipairs(goals) do
@@ -2805,7 +2823,7 @@ function Library:CreateWindow(info)
         return {
             X = math.floor(p.X.Scale * layer.X + p.X.Offset), Y = math.floor(p.Y.Scale * layer.Y + p.Y.Offset),
             W = math.floor(s.X.Scale * layer.X + s.X.Offset), H = math.floor(s.Y.Scale * layer.Y + s.Y.Offset),
-            Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = WC.SHADOW_SPREAD, Drop = WC.SHADOW_DROP,
+            Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = WC.SHADOW_SPREAD, Drop = WC.SHADOW_DROP, ShadowAlpha = Glass.ShadowRest(),
             Alpha = Glass.Enabled and (tonumber(Theme.Get("GlassTransparency")) or 0) or 0,
         }
     end
@@ -2814,7 +2832,8 @@ function Library:CreateWindow(info)
         local p = pillHolder.Position
         return {
             X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
-            Fill = Theme.Get("PillBase"):Lerp(Theme.Get("SliderStart"), 1 - PillFX.GlowRest), Radius = PILL_H / 2, Spread = 20, Drop = 6,
+            Fill = Theme.Get("PillBase"):Lerp(Theme.Get("SliderStart"), 1 - PillFX.GlowRest), Radius = PILL_H / 2,
+            Spread = PillShadow.Spread, Drop = PillShadow.Drop, Slice = PillShadow.Slice, ShadowAlpha = PillShadow.Rest(),
         }
     end
 
@@ -2849,6 +2868,9 @@ function Library:CreateWindow(info)
         face.BackgroundTransparency = a.Alpha or 0
         shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
         shadow.Position = UDim2.new(0.5, 0, 0.5, a.Drop)
+        shadow.SliceScale = a.Slice or 1
+        Theme.Unbind(shadow, "ImageTransparency")
+        shadow.ImageTransparency = a.ShadowAlpha or Theme.Get("ShadowTransparency")
         ghost = holder
         U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
         U.Tween(face, { BackgroundColor3 = fillOf(b.Fill), BackgroundTransparency = b.Alpha or 0 }, MORPH)
@@ -2856,6 +2878,8 @@ function Library:CreateWindow(info)
         local last = U.Tween(shadow, {
             Size = UDim2.new(1, b.Spread * 2, 1, b.Spread * 2),
             Position = UDim2.new(0.5, 0, 0.5, b.Drop),
+            SliceScale = b.Slice or 1,
+            ImageTransparency = b.ShadowAlpha or Theme.Get("ShadowTransparency"),
         }, MORPH)
         last.Completed:Connect(function()
             if token == animToken then done() end

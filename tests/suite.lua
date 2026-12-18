@@ -723,6 +723,17 @@ test("minimise pill: gradient fill, lettering, search and hide buttons", functio
         eq(fill.Gradient.Size.X.Offset, W.Pill.Size.X.Offset * 2, "pill gradient is twice the pill width")
     end
     eq(W.Pill.Size.X.Offset % 2, 0, "pill width is even (whole-pixel edges)")
+    -- The shadow's 9-slice borders (49 px in the image, times SliceScale) must fit inside the shadow,
+    -- or Roblox squeezes the corners into a boxy, hard-edged shadow.
+    local shadow
+    for _, child in ipairs(W.Pill:GetChildren()) do
+        if child:IsA("ImageLabel") and child.ScaleType == Enum.ScaleType.Slice then shadow = child end
+    end
+    check(shadow, "pill has a shadow")
+    local border = 49 * shadow.SliceScale
+    check(border * 2 <= W.Pill.Size.Y.Offset + shadow.Size.Y.Offset, "shadow borders fit (%s px each in a %s px shadow)", tostring(border), tostring(W.Pill.Size.Y.Offset + shadow.Size.Y.Offset))
+    check(math.abs(border - shadow.Size.Y.Offset / 2) <= 1, "shadow falloff matches its spread")
+    check(shadow.ImageTransparency > 0.55 and shadow.ImageTransparency < 1, "pill shadow is soft (%s)", tostring(shadow.ImageTransparency))
     local before = W.Pill.Size.X.Offset
     W:SetPillText("Hi")
     check(W.Pill.Size.X.Offset < before, "pill narrows for shorter text")
