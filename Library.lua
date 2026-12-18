@@ -1629,13 +1629,13 @@ function Library:CreateWindow(info)
         Position = UDim2.new(0, 29 - WC.MARK / 2, 0.5, 0),
         Size = UDim2.fromOffset(WC.MARK, WC.MARK),
         BorderSizePixel = 0,
+        BackgroundTransparency = 1,
         Image = "",
         ScaleType = Enum.ScaleType.Crop,
         Parent = profile,
     })
-    Theme.Bind(avatar, { BackgroundColor3 = "Elevated" })
+    -- Rounded corners on the icon itself; no backing square or outline behind it.
     Corner(avatar, 8)
-    Stroke(avatar, "Border")
     local universe = 0
     pcall(function() universe = game.GameId end)
     if typeof(universe) == "number" and universe > 0 then
@@ -3300,9 +3300,7 @@ function Fable.NewTab(window, name, icon, description)
         BackgroundTransparency = 1,
         Parent = button,
     })
-    Theme.Bind(tile, { BackgroundColor3 = "AccentSoft" })
-    Corner(tile, 7)
-    local tileStroke = Stroke(tile, "Accent", 1, 1)
+    -- The icon stands on its own: no backing tile. Only its colour marks the active tab.
     if resolved then
         iconLabel = Create("ImageLabel", {
             AnchorPoint = Vector2.new(0.5, 0.5),
@@ -3351,8 +3349,6 @@ function Fable.NewTab(window, name, icon, description)
             Theme.Bind(label, { TextColor3 = textToken })
             Theme.Bind(iconLabel, { [iconProp] = iconToken })
         end
-        Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
-        Tween(tileStroke, { Transparency = active and 0.6 or 1 }, info)
         -- Press: the row fills solid for a beat. (A UIScale sink would shrink the row toward its top-left
         -- corner, since the list layout pins rows by that corner.)
         local fill = (active or pressed) and 0 or (hovered and 0.5 or 1)

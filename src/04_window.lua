@@ -552,13 +552,13 @@ function Library:CreateWindow(info)
         Position = UDim2.new(0, 29 - WC.MARK / 2, 0.5, 0),
         Size = UDim2.fromOffset(WC.MARK, WC.MARK),
         BorderSizePixel = 0,
+        BackgroundTransparency = 1,
         Image = "",
         ScaleType = Enum.ScaleType.Crop,
         Parent = profile,
     })
-    Theme.Bind(avatar, { BackgroundColor3 = "Elevated" })
+    -- Rounded corners on the icon itself; no backing square or outline behind it.
     Corner(avatar, 8)
-    Stroke(avatar, "Border")
     local universe = 0
     pcall(function() universe = game.GameId end)
     if typeof(universe) == "number" and universe > 0 then
