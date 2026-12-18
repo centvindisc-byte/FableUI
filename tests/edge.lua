@@ -4,8 +4,8 @@
 -- Each test loads its own copy of the library (the previous copy is unloaded by the loader itself),
 -- drives it the way real scripts do (Obsidian / FishyUI style usage) and checks the state it ends in.
 -- A failure here documents a library bug: run.py reports these as warnings unless --strict-edge is
--- passed, so a known bug never blocks a push. Tests named "BUG:" are known to fail on the current code;
--- see the comment above each one for the root cause.
+-- passed, so a known bug never blocks a push. Tests named "BUG:" failed on the code they were written
+-- against; the comment above each one gives the root cause. "Regression" tests guard bugs since fixed.
 -------------------------------------------------------------------------------------------------------
 return function(M)
 
@@ -255,9 +255,9 @@ test("BUG: slider rejects NaN", function()
     finish(L)
 end)
 
--- BUG: Transparency is stored unclamped, so SetValue(c, 5) or a hand-edited config puts the swatch,
+-- Regression (was a bug, now fixed): Transparency is stored unclamped, so SetValue(c, 5) or a hand-edited config puts the swatch,
 -- preview and alpha cursor (UDim2.fromScale(5, 0.5)) far outside their bars.
-test("BUG: colour picker clamps transparency to 0..1", function()
+test("colour picker clamps transparency to 0..1", function()
     local L, W = fresh()
     local label = W:AddTab("Alpha"):AddLeftGroupbox("Alpha"):AddLabel("c")
     label:AddColorPicker("AC", { Default = Color3.new(0, 0, 1), Transparency = 0.2 })
@@ -553,9 +553,9 @@ test("colour picker with Transparency: defaults, SetValue, alpha drag", function
     finish(L)
 end)
 
--- BUG: a toggle with Disabled = true still flips when its SyncToggleState key is pressed. The click path
+-- Regression (was a bug, now fixed): a toggle with Disabled = true still flips when its SyncToggleState key is pressed. The click path
 -- checks toggle.Disabled, but the key picker's InputBegan handler calls parent:SetValue directly.
-test("BUG: a disabled toggle ignores its keybind", function()
+test("a disabled toggle ignores its keybind", function()
     local L, W = fresh()
     local t = W:AddTab("Dis"):AddLeftGroupbox("Dis"):AddToggle("DT", { Text = "locked", Disabled = true })
     t:AddKeyPicker("DTK", { Default = "J", SyncToggleState = true })
@@ -564,10 +564,10 @@ test("BUG: a disabled toggle ignores its keybind", function()
     finish(L)
 end)
 
--- BUG: a wrapped label (AddLabel(text, true)) gets no Fable.Accessories, so the Obsidian/Linoria chain
+-- Regression (was a bug, now fixed): a wrapped label (AddLabel(text, true)) gets no Fable.Accessories, so the Obsidian/Linoria chain
 -- Groupbox:AddLabel("...", true):AddColorPicker(...) errors with "attempt to call method
 -- 'AddColorPicker' (a nil value)"; non-wrapped labels support it.
-test("BUG: a wrapped label takes :AddColorPicker / :AddKeyPicker", function()
+test("a wrapped label takes :AddColorPicker / :AddKeyPicker", function()
     local L, W = fresh()
     local box = W:AddTab("Wrap"):AddLeftGroupbox("Wrap")
     local label = box:AddLabel("A long wrapped description with a colour", true)
@@ -579,9 +579,9 @@ test("BUG: a wrapped label takes :AddColorPicker / :AddKeyPicker", function()
     finish(L)
 end)
 
--- BUG: Input Default is not run through the Numeric / MaxLength cleaner: the box is created with the raw
+-- Regression (was a bug, now fixed): Input Default is not run through the Numeric / MaxLength cleaner: the box is created with the raw
 -- text before its Text-changed handler is connected, so Value and the box keep "abc123456".
-test("BUG: input Default honours Numeric and MaxLength", function()
+test("input Default honours Numeric and MaxLength", function()
     local L, W = fresh()
     local i = W:AddTab("In"):AddLeftGroupbox("In"):AddInput("ND", { Text = "n", Numeric = true, MaxLength = 4, Default = "abc123456" })
     M.flush()
@@ -666,10 +666,10 @@ test("dependency boxes nested two levels", function()
     finish(L)
 end)
 
--- BUG: a dropdown list stays open, floating on its own, after its dropdown is hidden by a dependency
+-- Regression (was a bug, now fixed): a dropdown list stays open, floating on its own, after its dropdown is hidden by a dependency
 -- box (or SetVisible(false)). Only tab switches, minimise and the menu key close popups; neither
 -- DependencyBox:Update nor ElementBase:SetVisible calls Popup.Close for popups anchored inside.
-test("BUG: hiding a dropdown closes its open list", function()
+test("hiding a dropdown closes its open list", function()
     local L, W = fresh()
     local tab = W:AddTab("Hide")
     local box = tab:AddLeftGroupbox("Hide")

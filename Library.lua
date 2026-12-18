@@ -2949,6 +2949,7 @@ function Fable.NewTab(window, name, icon, description)
         TextSize = 13,
         Weight = "SemiBold",
         Color = "Danger",
+        TextTruncate = Enum.TextTruncate.AtEnd,
         LayoutOrder = 1,
         Parent = warning,
     })
@@ -3175,7 +3176,8 @@ function Tab:AddGroupbox(side, name, icon)
     local inner = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = frame })
     List(inner, 0)
 
-    -- Header: 38 px, a 13 px title, and a hairline rule that separates it from the controls.
+    -- Header: 38 px, a title at the same size as the rows below it (so the box name never reads weaker
+    -- than its own controls), and a hairline rule that separates it from them.
     local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, 38), LayoutOrder = 1, Parent = inner })
     local headerInner = Box({ Size = UDim2.new(1, 0, 1, -1), Parent = header })
     Padding(headerInner, 0, 14, 0, 14)
@@ -3195,7 +3197,7 @@ function Tab:AddGroupbox(side, name, icon)
         Position = UDim2.fromOffset(image and 22 or 0, 0),
         Size = UDim2.new(1, image and -22 or 0, 1, 0),
         Text = tostring(name or "Groupbox"),
-        TextSize = 13,
+        TextSize = 14,
         Weight = "SemiBold",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = headerInner,
