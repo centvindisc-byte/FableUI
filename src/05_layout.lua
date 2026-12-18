@@ -346,6 +346,9 @@ function Tab:UpdateWarningBox(info)
     local w = self._warning
     w.Title.Text = info.Title ~= nil and tostring(info.Title) or "Notice"
     if info.Text ~= nil then w.Text.Text = tostring(info.Text) end
+    -- An empty title or body takes no room, so the box never carries a blank line and a stray gap.
+    w.Title.Visible = w.Title.Text ~= ""
+    w.Text.Visible = w.Text.Text ~= ""
     local normal = info.IsNormal == true
     Theme.Bind(w.Frame, { BackgroundColor3 = normal and "Elevated" or "DangerSoft" })
     Theme.Bind(w.Stroke, { Color = normal and "Border" or "Danger" })
@@ -398,11 +401,12 @@ function Tab:ApplySearch(text)
             for _, page in ipairs(box.Tabs) do
                 if searchContainer(page, query) then any = true end
             end
-            box.Frame.Visible = query == "" or any
+            box.Frame.Visible = not box.Hidden and (query == "" or any)
         else
             local nameMatch = query ~= "" and string.find(string.lower(box.Name or ""), query, 1, true) ~= nil
             local any = searchContainer(box, nameMatch and "" or query)
-            box.Frame.Visible = query == "" or any or nameMatch
+            -- A box hidden with SetVisible(false) stays hidden whatever the search says.
+            box.Frame.Visible = not box.Hidden and (query == "" or any or nameMatch)
         end
     end
 end
@@ -466,17 +470,29 @@ local function boxFrame(tab, side, name)
     return frame
 end
 
-local function contentFrame(parent, top)
+-- A box's control area: 14 px side insets (the same as the header title), 4 px between rows.
+local function contentFrame(parent, top, bottom)
     local content = Box({
         Name = "Content",
-        Position = UDim2.fromOffset(0, top),
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         Parent = parent,
     })
-    Padding(content, 0, 14, 12, 14)
-    List(content, 4)
-    return content
+    local padding = Padding(content, top, 14, bottom, 14)
+    local layout = List(content, 4)
+    -- With no visible rows the padding folds away (and the header rule with it), so an empty box is a
+    -- tidy titled card instead of a header over a blank band.
+    local function fold(rule)
+        local function update()
+            local empty = layout.AbsoluteContentSize.Y <= 0
+            padding.PaddingTop = UDim.new(0, empty and 0 or top)
+            padding.PaddingBottom = UDim.new(0, empty and 0 or bottom)
+            if rule then rule.Visible = not empty end
+        end
+        layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(update)
+        update()
+    end
+    return content, fold
 end
 
 function Tab:AddGroupbox(side, name, icon)
@@ -519,10 +535,10 @@ function Tab:AddGroupbox(side, name, icon)
     })
     Theme.Bind(rule, { BackgroundColor3 = "Border" })
 
-    local content = contentFrame(inner, 0)
+    -- 10 px of air between the rule and the first control, 12 px under the last one.
+    local content, fold = contentFrame(inner, 10, 12)
     content.LayoutOrder = 2
-    -- Air between the rule and the first control.
-    content:FindFirstChildOfClass("UIPadding").PaddingTop = UDim.new(0, 10)
+    fold(rule)
 
     local box = Fable.NewContainer(content, self)
     box.Name = tostring(name or "Groupbox")
@@ -530,11 +546,16 @@ function Tab:AddGroupbox(side, name, icon)
     box.Veil = Fable.Veil(frame, "Surface", 8)
     box.Title = title
     box.Side = side
+    box.Hidden = false
     function box:SetTitle(text)
         self.Name = tostring(text)
         title.Text = self.Name
     end
-    function box:SetVisible(visible) frame.Visible = visible ~= false end
+    function box:SetVisible(visible)
+        self.Hidden = visible == false
+        frame.Visible = not self.Hidden
+        self.Tab:_refreshBoxes()
+    end
     table.insert(self.Boxes, box)
     self.Groupboxes[box.Name] = box
     return box
@@ -549,11 +570,12 @@ function Tab:AddRightGroupbox(name, icon) return self:AddGroupbox("Right", name,
 function Tab:AddTabbox(side, name)
     local frame = boxFrame(self, side, name)
     List(frame, 0)
-    local top = Box({ Name = "Top", Size = UDim2.new(1, 0, 0, 52), LayoutOrder = 1, Parent = frame })
+    -- 12 px above the segmented control, 12 px below it, and the same 14 px side inset as the controls.
+    local top = Box({ Name = "Top", Size = UDim2.new(1, 0, 0, 54), LayoutOrder = 1, Parent = frame })
     local segment = Create("Frame", {
         Name = "Segments",
-        Position = UDim2.fromOffset(12, 12),
-        Size = UDim2.new(1, -24, 0, 30),
+        Position = UDim2.fromOffset(14, 12),
+        Size = UDim2.new(1, -28, 0, 30),
         BorderSizePixel = 0,
         Parent = top,
     })
@@ -568,7 +590,7 @@ function Tab:AddTabbox(side, name)
         Parent = segment,
     })
     Theme.Bind(pill, { BackgroundColor3 = "Elevated" })
-    Corner(pill, 5)
+    Corner(pill, 4)
     Stroke(pill, "BorderStrong")
     local buttons = Box({ Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = segment })
     local buttonLayout = List(buttons, 0, Enum.FillDirection.Horizontal)
@@ -615,7 +637,8 @@ function Tab:AddTabbox(side, name)
     end
 
     function tabbox:AddTab(tabName)
-        local content = contentFrame(body, 0)
+        local content, fold = contentFrame(body, 0, 12)
+        fold(nil)
         content.Visible = false
         local page = Fable.NewContainer(content, tabbox.Owner)
         page.Name = tostring(tabName)
@@ -660,7 +683,12 @@ function Tab:AddTabbox(side, name)
         Fable.Reveal(tabbox.Veil, 0, 0.18)
     end
 
-    function tabbox:SetVisible(visible) frame.Visible = visible ~= false end
+    tabbox.Hidden = false
+    function tabbox:SetVisible(visible)
+        self.Hidden = visible == false
+        frame.Visible = not self.Hidden
+        self.Owner:_refreshBoxes()
+    end
 
     tabbox.Veil = Fable.Veil(body, "Surface", 8)
     table.insert(self.Boxes, tabbox)
@@ -743,9 +771,9 @@ function Container:AddDependencyBox()
         frame.AutomaticSize = Enum.AutomaticSize.None
         frame.ClipsDescendants = true
         frame.Size = UDim2.new(1, 0, 0, 0)
-        local connection
-        connection = Library:GiveSignal(RunService.Heartbeat:Connect(function()
-            connection:Disconnect()
+        -- One frame later the layout has measured the contents. U.Once keeps Library.Signals from
+        -- collecting a dead connection every time a box opens.
+        U.Once(RunService.Heartbeat, function()
             if ticket ~= expandTicket or Library.Unloaded or frame.Parent == nil then return end
             local height = math.floor(depLayout.AbsoluteContentSize.Y / Library.DPIScale + 0.5)
             if height <= 0 then settle() return end
@@ -753,7 +781,7 @@ function Container:AddDependencyBox()
             task.delay(Fable.Motion.State.Time, function()
                 if ticket == expandTicket and frame.Parent then settle() end
             end)
-        end))
+        end)
     end
 
     function box:SetVisible(visible)
