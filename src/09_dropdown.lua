@@ -1,7 +1,7 @@
 -------------------------------------------------------------------------------------------------------
 -- Dropdown (single, multi, searchable, player and team lists)
 -------------------------------------------------------------------------------------------------------
-local ITEM_H, MAX_ITEMS = 30, 8
+local ITEM_H, ITEM_GAP, MAX_ITEMS = 28, 2, 8
 
 -- Player and team lists. Players show as "DisplayName (@Name)"; the value stays the user name.
 local function specialValues(kind, excludeLocal)
@@ -104,6 +104,8 @@ function Container:AddDropdown(idx, info)
 
     -- Popup list --------------------------------------------------------------------------------
     local panel = Fable.Panel({ Name = "DropdownList", Clip = true })
+    Theme.Bind(panel, { BackgroundColor3 = "Elevated" })
+    Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99)
     Padding(panel, 4, 4, 4, 4)
     local searchBox
     local listTop = 0
@@ -114,8 +116,9 @@ function Container:AddDropdown(idx, info)
             ZIndex = 101,
             Parent = panel,
         })
-        Theme.Bind(searchFrame, { BackgroundColor3 = "Elevated" })
+        Theme.Bind(searchFrame, { BackgroundColor3 = "Surface" })
         Corner(searchFrame, 6)
+        Stroke(searchFrame, "Border")
         searchBox = Text({
             Class = "TextBox",
             Position = UDim2.fromOffset(9, 0),
@@ -135,14 +138,14 @@ function Container:AddDropdown(idx, info)
         Size = UDim2.new(1, 0, 1, -listTop),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ScrollBarThickness = 3,
+        ScrollBarThickness = 2,
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ZIndex = 101,
         Parent = panel,
     })
     Theme.Bind(list, { ScrollBarImageColor3 = "BorderStrong" })
-    List(list, 1)
+    List(list, ITEM_GAP)
     local empty = Text({
         Size = UDim2.new(1, 0, 0, ITEM_H),
         Text = "No results",
@@ -156,6 +159,7 @@ function Container:AddDropdown(idx, info)
     })
 
     local items = {}
+    local fieldHovered = false
 
     local function nameOf(value)
         return dropdown.DisplayNames[value] or tostring(value)
@@ -169,7 +173,7 @@ function Container:AddDropdown(idx, info)
     local function paintItem(item)
         local selected = isSelected(item.Value)
         local disabled = dropdown.DisabledValues[item.Value] == true
-        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "Accent" or "Text") })
+        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "AccentText" or "Text") })
         item.Check.Visible = selected
         item.Frame.BackgroundTransparency = item.Hovered and not disabled and 0 or 1
     end
@@ -194,7 +198,8 @@ function Container:AddDropdown(idx, info)
         display.Text = text
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
         if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
-        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent" or "Border" })
+        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
+            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") })
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -230,7 +235,7 @@ function Container:AddDropdown(idx, info)
 
     local function sizePanel()
         local shown = math.max(1, math.min(filter(), dropdown.MaxVisibleDropdownItems))
-        local height = shown * (ITEM_H + 1) + 8 + listTop
+        local height = shown * (ITEM_H + ITEM_GAP) - ITEM_GAP + 8 + listTop
         panel.Size = UDim2.fromOffset(field.AbsoluteSize.X / Library.DPIScale, height)
     end
 
@@ -247,7 +252,7 @@ function Container:AddDropdown(idx, info)
                 ZIndex = 102,
                 Parent = list,
             })
-            Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
+            Theme.Bind(frame, { BackgroundColor3 = "Hover" })
             Corner(frame, 5)
             local itemLabel = Text({
                 Position = UDim2.fromOffset(10, 0),
@@ -265,7 +270,7 @@ function Container:AddDropdown(idx, info)
                 ZIndex = 103,
                 Parent = frame,
             })
-            local check = U.Check(checkHolder, "Accent")
+            local check = U.Check(checkHolder, "AccentText")
             for _, bar in ipairs(check:GetChildren()) do bar.ZIndex = 104 end
             local itemHit = Hitbox(frame, 105)
             local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false }
@@ -293,6 +298,8 @@ function Container:AddDropdown(idx, info)
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
+    hit.MouseEnter:Connect(function() fieldHovered = true paint() end)
+    hit.MouseLeave:Connect(function() fieldHovered = false paint() end)
     Fable.AttachTooltip(dropdown, hit)
     if searchBox then
         searchBox:GetPropertyChangedSignal("Text"):Connect(function()

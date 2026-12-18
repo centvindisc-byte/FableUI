@@ -37,19 +37,21 @@ function Fable.ColorPicker(parent, strip, idx, info)
     -- Swatch -------------------------------------------------------------------------------------
     local swatch = Create("Frame", {
         Name = "ColorPicker",
-        Size = UDim2.fromOffset(32, 22),
+        Size = UDim2.fromOffset(20, 20),
         BorderSizePixel = 0,
         LayoutOrder = 2,
         BackgroundColor3 = default,
         Parent = strip,
     })
-    Corner(swatch, 6)
+    Corner(swatch, 5)
     local swatchStroke = Stroke(swatch, "BorderStrong")
     local swatchHit = Hitbox(swatch, 3)
 
     -- Popover ------------------------------------------------------------------------------------
-    local height = 12 + 18 + 8 + FIELD_H + 10 + 12 + (picker.HasAlpha and 22 or 0) + 10 + 30 + 12
+    local height = 12 + 18 + 8 + FIELD_H + 10 + 10 + (picker.HasAlpha and 20 or 0) + 10 + 30 + 12
     local panel = Fable.Panel({ Name = "ColorPicker", Size = UDim2.fromOffset(PICKER_W, height) })
+    Theme.Bind(panel, { BackgroundColor3 = "Elevated" })
+    Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99)
     Padding(panel, 12, 12, 12, 12)
 
     Text({
@@ -109,13 +111,13 @@ function Fable.ColorPicker(parent, strip, idx, info)
         local frame = Create("Frame", {
             Name = name,
             Position = UDim2.fromOffset(0, y),
-            Size = UDim2.new(1, 0, 0, 12),
+            Size = UDim2.new(1, 0, 0, 10),
             BackgroundColor3 = Color3.new(1, 1, 1),
             BorderSizePixel = 0,
             ZIndex = 101,
             Parent = panel,
         })
-        Corner(frame, 6)
+        Corner(frame, 5)
         local cursor = Create("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0, 0.5),
@@ -136,14 +138,14 @@ function Fable.ColorPicker(parent, strip, idx, info)
 
     local alphaBar, alphaCursor, alphaHit, alphaGradient
     if picker.HasAlpha then
-        alphaBar, alphaCursor, alphaHit = bar(hueY + 22, "Alpha")
+        alphaBar, alphaCursor, alphaHit = bar(hueY + 20, "Alpha")
         alphaGradient = Create("UIGradient", {
             Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
             Parent = alphaBar,
         })
     end
 
-    local footerY = hueY + 22 + (picker.HasAlpha and 22 or 0)
+    local footerY = hueY + 20 + (picker.HasAlpha and 20 or 0)
     local preview = Create("Frame", {
         Position = UDim2.fromOffset(0, footerY),
         Size = UDim2.fromOffset(30, 30),
@@ -160,7 +162,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         ZIndex = 101,
         Parent = panel,
     })
-    Theme.Bind(hexFrame, { BackgroundColor3 = "Elevated" })
+    Theme.Bind(hexFrame, { BackgroundColor3 = "Surface" })
     Corner(hexFrame, 6)
     local hexStroke = Stroke(hexFrame, "Border")
     local hexBox = Text({

@@ -49,8 +49,9 @@ function Library:Notify(a, b)
         Parent = holder,
     })
     Theme.Bind(card, { BackgroundColor3 = "Surface" })
-    Corner(card, 9)
+    Corner(card, 8)
     Stroke(card, "Border")
+    Fable.TrackShadow(card, Fable.NotifyLayer, 18, 0)
     local body = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = card })
     Padding(body, 12, 14, 14, 14)
     List(body, 3)
@@ -79,6 +80,7 @@ function Library:Notify(a, b)
         Parent = card,
     })
     Theme.Bind(progress, { BackgroundColor3 = "Accent" })
+    progress.BackgroundTransparency = 0.3
     progress.Name = "Progress"
 
     if info.SoundId then

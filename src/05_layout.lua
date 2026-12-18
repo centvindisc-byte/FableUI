@@ -18,7 +18,7 @@ function Fable.TrackShadow(target, layer, spread, zindex)
     shadow.AnchorPoint = Vector2.new(0, 0)
     shadow.Visible = false
     local function sync()
-        if target.Parent == nil then return end
+        if target.Parent == nil or shadow.Parent == nil then return end
         local scale = Library.DPIScale
         local pos = (target.AbsolutePosition - layer.AbsolutePosition) / scale
         local size = target.AbsoluteSize / scale
@@ -35,8 +35,13 @@ function Fable.TrackShadow(target, layer, spread, zindex)
     for _, property in ipairs({ "AbsolutePosition", "AbsoluteSize", "Visible" }) do
         target:GetPropertyChangedSignal(property):Connect(sync)
     end
+    local root = layer.Parent or layer
+    local function gone()
+        if shadow.Parent then shadow:Destroy() end
+    end
+    target.Destroying:Connect(gone)
     target.AncestryChanged:Connect(function()
-        if target.Parent == nil then shadow:Destroy() else sync() end
+        if not target:IsDescendantOf(root) then gone() else sync() end
     end)
     sync()
     return shadow
