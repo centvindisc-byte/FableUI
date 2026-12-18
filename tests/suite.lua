@@ -686,17 +686,20 @@ test("menu keybind hides and shows the window", function()
     end
 end)
 
-test("minimise pill: gradient fill, ping and pill text", function()
+test("minimise pill: gradient fill, lettering, search and hide buttons", function()
     local L = lib()
     local W = L.Window
-    if not W._PingLabel then M.note("pill test skipped: no ping label") return end
     W:Minimize()
     M.advance(0.8)
     check(M.isShown(W.Pill), "pill shown after minimising")
-    check(string.find(W._PingLabel.Text, "42", 1, true) and string.find(W._PingLabel.Text, "ms", 1, true), "ping reads 42 ms, got " .. tostring(W._PingLabel.Text))
-    local text = W._PillLabel.Text
-    check(string.find(text, "KEYLESS", 1, true) and string.find(text, "discord.gg/fablehub", 1, true), "default pill text, got " .. tostring(text))
-    check(W._PillBars == nil, "audio bars removed from the pill")
+    check(W.Pill:FindFirstChild("Ping", true) == nil and W.Pill:FindFirstChild("PingLabel", true) == nil, "ping removed from the pill")
+    eq(W._PillLabel.Text, "discord.gg/fablehub", "pill text after the chip")
+    eq(W._PillChip.ChipLabel.Text, "KEYLESS", "chip text")
+    check(W._PillLabel:FindFirstChildOfClass("UIGradient"), "pill lettering has its tint")
+    check(W._PillLabel.Parent:FindFirstChild("PillLabelShadow"), "pill lettering has its shadow")
+    local buttons = W._PillButtons
+    check(buttons and buttons.Search and buttons.Hide, "pill has search and hide buttons")
+    check(M.isShown(buttons.Search.Hit) and M.isShown(buttons.Hide.Hit), "pill buttons on screen")
     local fill = W._PillFill
     check(fill and fill.Name == "Fill", "pill has a gradient fill")
     check(fill and fill:FindFirstChild("Gradient") and fill:FindFirstChild("Pixels"), "pill gradient and pixel layers exist")
@@ -707,14 +710,61 @@ test("minimise pill: gradient fill, ping and pill text", function()
         check(g.Offset.X ~= o1, "pill gradient flows while shown")
         eq(fill.Gradient.Size.X.Offset, W.Pill.Size.X.Offset * 2, "pill gradient is twice the pill width")
     end
+    eq(W.Pill.Size.X.Offset % 2, 0, "pill width is even (whole-pixel edges)")
     local before = W.Pill.Size.X.Offset
     W:SetPillText("Hi")
     check(W.Pill.Size.X.Offset < before, "pill narrows for shorter text")
+    check(not W._PillChip.Visible, "no chip without a '|'")
     W:SetPillText("KEYLESS | discord.gg/fablehub")
     eq(W.Pill.Size.X.Offset, before, "pill width back to default")
-    W:Restore()
+
+    -- Hide: the pill slides shut toward its left end, then disappears; the menu key brings it back.
+    local x0 = M.absRect(W.Pill)
+    M.click(buttons.Hide.Hit)
+    eq(L.Toggled, false, "hide button hides the interface")
+    eq(W.Minimized, true, "still minimised after hiding the pill")
+    -- (The mock jumps a tween to its goal at once and completes it after its duration, so mid-slide the
+    -- pill already has the knob's width; Roblox eases it there.)
+    M.advance(0.2)
+    local mx, _, mw = M.absRect(W.Pill)
+    check(W.Pill.Visible and mw == 44, "pill mid-slide narrows to the knob (%s)", tostring(mw))
+    eq(W.Pill.AnchorPoint.X, 0, "slides about its left end")
+    check(math.abs(mx - x0) <= 1, "the left end stays put while it slides shut (%s vs %s)", tostring(mx), tostring(x0))
+    M.advance(0.6)
+    check(not W.Pill.Visible, "pill gone after sliding shut")
+    eq(W.Pill.AnchorPoint, Vector2.new(0.5, 0.5), "pill back on its centre anchor")
+    M.tapKey("RightControl")
+    M.advance(0.04)
+    local sx, _, sw = M.absRect(W.Pill)
+    check(W.Pill.Visible and sw == 44, "pill opens from the knob (%s)", tostring(sw))
+    eq(sx, x0, "the knob appears at the pill's left end")
+    eq(W.Pill.AnchorPoint.X, 0, "slides open about its left end")
     M.advance(0.8)
-    eq(W.Root.Visible, true, "window back after restore")
+    local ox, _, fw = M.absRect(W.Pill)
+    eq(fw, before, "pill back to full width")
+    eq(ox, x0, "pill back where it was")
+    eq(W.Pill.AnchorPoint, Vector2.new(0.5, 0.5), "centre anchor after opening")
+    for _, entry in ipairs({ W._PillLabel, W._PillChip.ChipLabel }) do
+        eq(entry.TextTransparency, 0, "pill text shown after opening: " .. entry.Name)
+    end
+
+    -- Hide mid-open and open mid-hide settle cleanly.
+    M.click(buttons.Hide.Hit) M.advance(0.05) M.tapKey("RightControl") M.advance(0.05)
+    M.tapKey("RightControl") M.advance(0.05) M.tapKey("RightControl")
+    M.advance(1)
+    check(W.Pill.Visible and L.Toggled, "pill shown after a hide/show burst")
+    eq(M.absRect(W.Pill), x0, "pill in place after the burst")
+    local _, _, bw = M.absRect(W.Pill)
+    eq(bw, before, "pill full width after the burst")
+
+    -- Search: restores the window and puts the cursor in its search box.
+    M.click(buttons.Search.Hit)
+    M.advance(1)
+    eq(W.Minimized, false, "search button restores the window")
+    eq(W.Root.Visible, true, "window back after search")
+    eq(M.focusedBox(), W.SearchBox, "search box focused")
+    W.SearchBox:ReleaseFocus()
+    M.flush()
     check(not W.Pill.Visible, "pill hidden after restore")
 end)
 
@@ -877,7 +927,8 @@ local function strayCheck(label)
                         end
                     elseif under(g, L.Window.Pill) then
                         if not L.Window.Minimized then bad(g, "pill shown while the window is open", x0, y0, x1, y1) end
-                        if g.Name ~= "ImageLabel" and y0 < inset then bad(g, "pill under the top bar", x0, y0, x1, y1) end
+                        -- Placed automatically the pill stays below the top bar; dragged, it may go anywhere.
+                        if g.Name ~= "ImageLabel" and y0 < inset and not S.pillDragged then bad(g, "pill under the top bar", x0, y0, x1, y1) end
                     else
                         bad(g, "stray surface in the window layer (a morph capsule left behind?)", x0, y0, x1, y1)
                     end
@@ -974,13 +1025,18 @@ test("no stray or leftover surfaces around the window (open, tabs, popups, minim
         M.leave(minimiseHit)
         settle(0.1)
     end
-    -- Minimise, drag the pill to the very top of the screen, restore.
+    -- Minimise (the pill lands below the top bar), then drag it into the top-left corner: it goes all
+    -- the way, flush with both edges. Restore.
     W:Minimize()
     settle(0.8)
     strayCheck("minimised")
     local x, y = M.center(W._PillHit)
-    M.drag(W._PillHit, x, y, x, 0, 4)
+    M.drag(W._PillHit, x, y, 0, 0, 4)
     settle(0.3)
+    S.pillDragged = true
+    local px, py = M.absRect(W.Pill)
+    eq(px, 0, "pill dragged to the corner: left edge")
+    eq(py, 0, "pill dragged to the corner: top edge")
     strayCheck("pill dragged to the top")
     W:Restore()
     settle(0.8)

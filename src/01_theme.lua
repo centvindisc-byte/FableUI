@@ -88,6 +88,10 @@ function Theme.Derive(base)
     -- Text and hairlines laid over the slider gradient (the minimised pill): white on every theme.
     t.OnGradient = Color3.new(1, 1, 1)
     t.OnGradientDanger = Color3.fromRGB(255, 190, 194)
+    -- Pill lettering: a pale tint of the gradient's light end for the bottom of the letters, and a deep
+    -- shade of its dark end for the soft shadow under them.
+    t.OnGradientSoft = Color3.new(1, 1, 1):Lerp(t.SliderEnd, 0.42)
+    t.OnGradientShadow = t.SliderStart:Lerp(Color3.new(0, 0, 0), 0.55)
     -- Liquid glass (the window): how much of the game shows through the window's fill (content, and
     -- the half-step more solid sidebar), the soft light from the top edge, the 1 px specular line, the
     -- lit top of the rim, a lighter shadow under glass, and the BlurEffect size behind the window.

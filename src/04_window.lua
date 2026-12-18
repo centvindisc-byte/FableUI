@@ -1240,6 +1240,44 @@ function Library:CreateWindow(info)
         return entry
     end
 
+    -- Text on the gradient. Plain flat white read as cheap against the moving violet, so pill text is
+    -- drawn like lettering on glass: a soft top-lit tint (white fading to a pale shade of the slider's
+    -- light end) over a faint drop shadow in a deep shade of the gradient, which keeps it crisp on the
+    -- bright parts of the fill. PillUI holds the pill's newer parts (CreateWindow is near Luau's local
+    -- limit, so they live in one table).
+    local PillUI = { Token = 0, Hinted = false }
+    function PillUI.Lettering(props, fades, rest)
+        local shadow = Text({
+            Name = (props.Name or "Text") .. "Shadow",
+            AnchorPoint = props.AnchorPoint,
+            Position = props.Position and (props.Position + UDim2.fromOffset(0, 1)) or UDim2.fromOffset(0, 1),
+            Size = props.Size,
+            Text = "",
+            TextSize = props.TextSize,
+            Weight = props.Weight,
+            Color = "OnGradientShadow",
+            TextXAlignment = props.TextXAlignment,
+            TextTruncate = props.TextTruncate,
+            RichText = false,
+            ZIndex = (props.ZIndex or 23) - 1,
+            Parent = props.Parent,
+        })
+        local label = Text(props)
+        local tint = Create("UIGradient", { Rotation = 90, Parent = label })
+        local function paintTint()
+            tint.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+                ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
+                ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
+            })
+        end
+        paintTint()
+        Theme.OnRefresh(paintTint)
+        table.insert(fades, { label, "TextTransparency", rest or 0 })
+        table.insert(fades, { shadow, "TextTransparency", 0.5 })
+        return label, shadow
+    end
+
     -- 1. The logo (or the title, when there is no logo).
     local logoColumn = column("Mark", PILL_LOGO_W, 22)
     local pillMarkObject
@@ -1261,7 +1299,10 @@ function Library:CreateWindow(info)
             table.insert(logoColumn.Fades, { pillMarkObject, "ImageTransparency", 0 })
         else
             local width = math.min(160, math.ceil(U.TextWidth(Window.Title, 15, Fable.Fonts.SemiBold)) + 2)
-            pillMarkObject = Text({
+            -- Title lettering and its shadow share one holder, so a rebuild removes both.
+            pillMarkObject = Box({ Size = UDim2.fromScale(1, 1), ZIndex = 23, Parent = logoColumn.Frame })
+            local _, markShadow = PillUI.Lettering({
+                Name = "Title",
                 AnchorPoint = Vector2.new(0, 0.5),
                 Position = UDim2.fromScale(0, 0.5),
                 Size = UDim2.fromOffset(width, 20),
@@ -1270,11 +1311,12 @@ function Library:CreateWindow(info)
                 Weight = "SemiBold",
                 Color = "OnGradient",
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                ZIndex = 23,
-                Parent = logoColumn.Frame,
-            })
+                RichText = false,
+                ZIndex = 24,
+                Parent = pillMarkObject,
+            }, logoColumn.Fades)
+            markShadow.Text = Window.Title
             logoColumn.Width = width
-            table.insert(logoColumn.Fades, { pillMarkObject, "TextTransparency", 0 })
         end
     end
 
@@ -1291,78 +1333,213 @@ function Library:CreateWindow(info)
         return entry
     end
 
-    -- 2. Live ping: the number in white (a soft red when it gets high), "ms" a little dimmer.
-    local pingDivider = hairline("PingRule")
-    local pingWidth = math.ceil(U.TextWidth("999 ms", PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
-    local pingColumn = column("Ping", pingWidth, 20)
-    local pingLabel = Text({
-        Name = "PingLabel",
-        Size = UDim2.fromScale(1, 1),
-        Text = "",
-        TextSize = PILL_TEXT,
-        Weight = "Bold",
-        Color = "OnGradient",
-        TextXAlignment = Enum.TextXAlignment.Center,
-        ZIndex = 23,
-        Parent = pingColumn.Frame,
-    })
-    table.insert(pingColumn.Fades, { pingLabel, "TextTransparency", 0 })
-    local pingValue
-    local function paintPing()
-        local number = pingValue and tostring(pingValue) or "--"
-        local token = (pingValue and pingValue >= 250) and "OnGradientDanger" or "OnGradient"
-        pingLabel.Text = '<font color="' .. hexOf(token) .. '">' .. number .. '</font><font transparency="0.25"> ms</font>'
-    end
-    paintPing()
-    Theme.OnRefresh(paintPing)
-
-    local statsService
-    local function readPing()
-        local ok, seconds = pcall(function() return LocalPlayer:GetNetworkPing() end)
-        if ok and typeof(seconds) == "number" and seconds > 0 then return math.floor(seconds * 1000 + 0.5) end
-        local okStats, ms = pcall(function()
-            statsService = statsService or cloneref(game:GetService("Stats"))
-            return statsService.Network.ServerStatsItem["Data Ping"]:GetValue()
-        end)
-        if okStats and typeof(ms) == "number" and ms > 0 then return math.floor(ms + 0.5) end
-        return nil
-    end
-
-    -- 3. The pill text in white: the part before the first "|" at full strength, the rest a touch dimmer.
+    -- 2. The pill text: the part before the first "|" sits in a small frosted chip (a badge, like
+    -- "KEYLESS"), the rest follows as lettering.
     local textDivider = hairline("TextRule")
-    local textColumn = column("Text", 10, 20)
-    local pillLabel = Text({
-        Name = "PillLabel",
-        Size = UDim2.fromScale(1, 1),
-        Text = "",
-        TextSize = PILL_TEXT,
-        Weight = "Bold",
-        Color = "OnGradient",
+    local textColumn = column("Text", 10, 22)
+    PillUI.Chip = Create("Frame", {
+        Name = "Chip",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.fromScale(0, 0.5),
+        Size = UDim2.fromOffset(10, 20),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.84,
+        BorderSizePixel = 0,
         ZIndex = 23,
         Parent = textColumn.Frame,
     })
-    table.insert(textColumn.Fades, { pillLabel, "TextTransparency", 0 })
+    Corner(PillUI.Chip, 10)
+    PillUI.ChipStroke = Create("UIStroke", {
+        Color = Color3.new(1, 1, 1),
+        Transparency = 0.7,
+        Thickness = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Parent = PillUI.Chip,
+    })
+    PillUI.ChipLabel = Text({
+        Name = "ChipLabel",
+        Size = UDim2.fromScale(1, 1),
+        Text = "",
+        TextSize = PILL_TEXT - 3,
+        Weight = "Bold",
+        Color = "OnGradient",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        RichText = false,
+        ZIndex = 24,
+        Parent = PillUI.Chip,
+    })
+    local pillLabel
+    pillLabel, PillUI.TextShadow = PillUI.Lettering({
+        Name = "PillLabel",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.fromScale(0, 0.5),
+        Size = UDim2.fromOffset(10, 20),
+        Text = "",
+        TextSize = PILL_TEXT,
+        Weight = "Bold",
+        Color = "OnGradient",
+        RichText = false,
+        ZIndex = 24,
+        Parent = textColumn.Frame,
+    }, textColumn.Fades)
+    table.insert(textColumn.Fades, { PillUI.Chip, "BackgroundTransparency", 0.84 })
+    table.insert(textColumn.Fades, { PillUI.ChipStroke, "Transparency", 0.7 })
+    table.insert(textColumn.Fades, { PillUI.ChipLabel, "TextTransparency", 0 })
     local function paintPillText()
         local text = Window.PillText
         if text == false or text == nil then text = "" end
         text = tostring(text)
         local lead, rest = string.match(text, "^%s*(.-)%s*|%s*(.-)%s*$")
-        if lead and lead ~= "" then
-            pillLabel.Text = escapeRich(lead) .. '<font transparency="0.3">  |  </font><font transparency="0.08">' .. escapeRich(rest) .. "</font>"
-            textColumn.Width = math.ceil(U.TextWidth(lead .. "  |  " .. rest, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
-        else
-            pillLabel.Text = escapeRich(text)
-            textColumn.Width = math.ceil(U.TextWidth(text, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+        if not lead or lead == "" then lead, rest = nil, (string.gsub(text, "^%s+", "")) end
+        local x = 0
+        PillUI.Chip.Visible = lead ~= nil
+        if lead then
+            local chipW = math.ceil(U.TextWidth(lead, PILL_TEXT - 2, Fable.Fonts.Bold)) + 18
+            PillUI.Chip.Size = UDim2.fromOffset(chipW, 20)
+            PillUI.ChipLabel.Text = lead
+            x = chipW + ((rest ~= "") and 9 or 0)
         end
+        local restW = rest ~= "" and (math.ceil(U.TextWidth(rest, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4) or 0
+        for _, label in ipairs({ pillLabel, PillUI.TextShadow }) do
+            label.Text = rest
+            label.Visible = rest ~= ""
+            label.Size = UDim2.fromOffset(restW, 20)
+        end
+        pillLabel.Position = UDim2.new(0, x, 0.5, 0)
+        PillUI.TextShadow.Position = UDim2.new(0, x, 0.5, 1)
+        textColumn.Width = x + restW
         local shown = text ~= ""
         textColumn.Shown, textDivider.Shown = shown, shown
     end
     Theme.OnRefresh(paintPillText)
 
+    -- 3. Two round buttons on the right end: search (opens the window with the search box ready) and
+    -- hide (slides the pill shut; the menu key or the mobile button brings it back).
+    local BUTTON = 26
+    PillUI.Actions = column("Actions", BUTTON * 2 + 6, BUTTON)
+    hairline("ActionsRule")
+    -- The hairline goes before the buttons: swap the two columns just added.
+    pillColumns[#pillColumns], pillColumns[#pillColumns - 1] = pillColumns[#pillColumns - 1], pillColumns[#pillColumns]
+    PillUI.Buttons = {}
+    function PillUI.Button(name, x, tip, onClick)
+        local face = Create("Frame", {
+            Name = name,
+            Position = UDim2.fromOffset(x, 0),
+            Size = UDim2.fromOffset(BUTTON, BUTTON),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BackgroundTransparency = 0.86,
+            BorderSizePixel = 0,
+            ZIndex = 23,
+            Parent = PillUI.Actions.Frame,
+        })
+        Corner(face, BUTTON / 2)
+        local stroke = Create("UIStroke", {
+            Color = Color3.new(1, 1, 1), Transparency = 0.76, Thickness = 1,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = face,
+        })
+        local scale = Create("UIScale", { Scale = 1, Parent = face })
+        local hit = Hitbox(face, 27)
+        hit.Name = name .. "Hit"
+        local entry = { Face = face, Stroke = stroke, Hit = hit, Hovered = false }
+        table.insert(PillUI.Actions.Fades, { face, "BackgroundTransparency", 0.86 })
+        table.insert(PillUI.Actions.Fades, { stroke, "Transparency", 0.76 })
+        local function paint()
+            U.Tween(face, { BackgroundTransparency = entry.Hovered and 0.72 or 0.86 }, PILL_HOVER)
+            U.Tween(stroke, { Transparency = entry.Hovered and 0.6 or 0.76 }, PILL_HOVER)
+        end
+        hit.MouseEnter:Connect(function() entry.Hovered = true paint() end)
+        hit.MouseLeave:Connect(function()
+            entry.Hovered = false
+            paint()
+            U.Tween(scale, { Scale = 1 }, PILL_PRESS)
+        end)
+        hit.MouseButton1Down:Connect(function() U.Tween(scale, { Scale = 0.88 }, PILL_PRESS) end)
+        hit.MouseButton1Up:Connect(function() U.Tween(scale, { Scale = 1 }, PILL_HOVER) end)
+        hit.MouseButton1Click:Connect(function()
+            if Library.Unloaded or not Window.Minimized then return end
+            onClick()
+        end)
+        Tooltip.Attach(hit, function() return type(tip) == "function" and tip() or tip end)
+        PillUI.Buttons[name] = entry
+        return entry
+    end
+    -- A glyph stroke: a small white bar, faded with the buttons.
+    function PillUI.Bar(parent, props)
+        props.BackgroundColor3 = Color3.new(1, 1, 1)
+        props.BorderSizePixel = 0
+        props.ZIndex = 24
+        props.Parent = parent
+        local bar = Create("Frame", props)
+        Corner(bar, 1)
+        table.insert(PillUI.Actions.Fades, { bar, "BackgroundTransparency", 0 })
+        return bar
+    end
+
+    function PillUI.KeyName()
+        local bind = Library.ToggleKeybind
+        local name = typeof(bind) == "EnumItem" and bind.Name or (typeof(bind) == "table" and bind.Value) or nil
+        if name == nil or name == "" or name == "None" then return nil end
+        return (tostring(name):gsub("(%l)(%u)", "%1 %2"))
+    end
+
+    local searchButton = PillUI.Button("Search", 0, "Search", function()
+        Window:Restore(function()
+            pcall(function() searchBox:CaptureFocus() end)
+        end)
+    end)
+    -- Magnifier: a ring and a short handle at 45 degrees.
+    local ring = Create("Frame", {
+        Name = "Ring",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, -1, 0.5, -1),
+        Size = UDim2.fromOffset(9, 9),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 24,
+        Parent = searchButton.Face,
+    })
+    Corner(ring, 5)
+    local ringStroke = Create("UIStroke", {
+        Color = Color3.new(1, 1, 1), Thickness = 1.75, Transparency = 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = ring,
+    })
+    table.insert(PillUI.Actions.Fades, { ringStroke, "Transparency", 0 })
+    PillUI.Bar(searchButton.Face, {
+        Name = "Handle",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 4, 0.5, 4),
+        Size = UDim2.fromOffset(2, 5),
+        Rotation = -45,
+    })
+
+    local hideButton = PillUI.Button("Hide", BUTTON + 6, function()
+        local key = PillUI.KeyName()
+        return key and ("Hide (" .. key .. " brings it back)") or "Hide"
+    end, function()
+        Library:Toggle(false)
+        -- The first time, say how to get it back.
+        if not PillUI.Hinted then
+            PillUI.Hinted = true
+            local key = PillUI.KeyName()
+            local how = Fable.MobileButton and "Tap the round button to bring it back."
+                or (key and ("Press " .. key .. " to bring it back.") or "Call Library:Toggle(true) to bring it back.")
+            Library:Notify({ Title = "Hidden", Description = how, Time = 4 })
+        end
+    end)
+    PillUI.Bar(hideButton.Face, {
+        Name = "Minus",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(10, 2),
+    })
+
     -- Lays the columns out left to right and sizes the pill to fit, keeping its centre where it is.
+    -- The round buttons sit as far from the right end as from the top, so their curve follows the
+    -- pill's. The width is kept even so the pill's edges land on whole pixels.
     local function layoutPill()
         local x = PILL_PAD
         local first = true
+        local last
         for _, entry in ipairs(pillColumns) do
             entry.Frame.Visible = entry.Shown
             if entry.Shown then
@@ -1372,9 +1549,12 @@ function Library:CreateWindow(info)
                 entry.Frame.Size = UDim2.fromOffset(entry.Width, entry.Frame.Size.Y.Offset)
                 entry.Frame.Position = UDim2.new(0, x, 0.5, 0)
                 x = x + entry.Width
+                last = entry
             end
         end
-        pillW = math.floor(x + PILL_PAD + 0.5)
+        local pad = last == PillUI.Actions and math.floor((PILL_H - BUTTON) / 2) or PILL_PAD
+        pillW = math.floor(x + pad + 0.5)
+        if pillW % 2 == 1 then pillW = pillW + 1 end
         pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
         PillFX.Layout(pillW)
     end
@@ -1427,20 +1607,10 @@ function Library:CreateWindow(info)
         end
     end
 
-    -- One loop drives the gradient (every frame) and the ping (twice a second), only while the pill shows.
-    local nextPing = 0
+    -- One loop drives the gradient, every frame, only while the pill shows.
     U.Connect(RunService.Heartbeat, function()
         if Library.Unloaded or not pillHolder.Visible then return end
-        local now = os.clock()
-        PillFX.Step(now)
-        if now >= nextPing then
-            nextPing = now + 0.5
-            local value = readPing()
-            if value ~= pingValue then
-                pingValue = value
-                paintPing()
-            end
-        end
+        PillFX.Step(os.clock())
     end)
 
     local pillHit = Hitbox(pillFace, 25)
@@ -1488,15 +1658,19 @@ function Library:CreateWindow(info)
         return viewport / Library.DPIScale
     end
 
-    -- Keeps the pill fully on screen, 8 px from every edge and 8 px below Roblox's top bar, so the dark
-    -- capsule never sits on (or under) the bar's buttons.
-    local function clampPill()
+    -- Keeps the pill fully on screen. Dragged, it goes all the way into any edge or corner, the top
+    -- one included (over Roblox's top bar, if that's where it's put). Placed automatically (the first
+    -- minimise), it keeps 8 px from the edges and sits below the top bar so it never covers its buttons.
+    local function clampPill(keepClear)
         local layer = layerSize()
         local p = pillHolder.Position
-        local halfW, halfH = pillW / 2, PILL_H / 2
-        local top = math.ceil(Fable.TopInset() / Library.DPIScale) + 8
-        local x = math.clamp(p.X.Offset, 8 + halfW, math.max(8 + halfW, layer.X - halfW - 8))
-        local y = math.clamp(p.Y.Offset, top + halfH, math.max(top + halfH, layer.Y - halfH - 8))
+        local halfW, halfH = math.floor(pillW / 2), PILL_H / 2
+        local margin = keepClear == true and 8 or 0
+        local top = keepClear == true and (math.ceil(Fable.TopInset() / Library.DPIScale) + 8) or 0
+        local right = math.floor(layer.X) - (pillW - halfW) - margin
+        local bottom = math.floor(layer.Y) - halfH - margin
+        local x = math.clamp(p.X.Offset, margin + halfW, math.max(margin + halfW, right))
+        local y = math.clamp(p.Y.Offset, top + halfH, math.max(top + halfH, bottom))
         if x ~= p.X.Offset or y ~= p.Y.Offset then pillHolder.Position = UDim2.fromOffset(x, y) end
     end
 
@@ -1506,7 +1680,7 @@ function Library:CreateWindow(info)
     pillHit.InputBegan:Connect(function(input)
         if U.IsPointer(input) then pressPosition = pillHolder.Position end
     end)
-    U.Draggable(pillHolder, pillHit, clampPill)
+    U.Draggable(pillHolder, pillHit, function() clampPill() end)
     pillHit.MouseButton1Click:Connect(function()
         local now = pillHolder.Position
         if pressPosition and (math.abs(now.X.Offset - pressPosition.X.Offset) > 3 or math.abs(now.Y.Offset - pressPosition.Y.Offset) > 3) then
@@ -1540,8 +1714,10 @@ function Library:CreateWindow(info)
     local function placePill(win)
         if not pillMoved then
             pillHolder.Position = UDim2.fromOffset(win.X + math.floor(win.W / 2), win.Y + PILL_H / 2)
+            clampPill(true)
+        else
+            clampPill()
         end
-        clampPill()
     end
 
     local animToken = 0
@@ -1699,8 +1875,98 @@ function Library:CreateWindow(info)
         end)
     end
 
+    -- Slide shut / slide open: the pill closes like a slider running back to zero. Its contents fade
+    -- from the right, then the fill retracts toward the left end until only a round knob is left,
+    -- and the knob shrinks away. Opening plays it forwards: the knob pops in at the left end, the fill
+    -- runs out to full width and the contents slide in. While it moves the pill is anchored at its
+    -- left edge (so the left end stays put) and clips its contents; PillUI.Settle puts it back.
+    PillUI.SlideShut = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+    PillUI.SlideOpen = TweenInfo.new(0.4, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    PillUI.KnobOut = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    PillUI.KnobIn = TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    PillUI.Tweens = {}
+    function PillUI.Tween(instance, goals, info)
+        local tween = U.Tween(instance, goals, info)
+        table.insert(PillUI.Tweens, tween)
+        return tween
+    end
+    function PillUI.LeftAnchor()
+        if pillHolder.AnchorPoint.X == 0 then return end
+        local p = pillHolder.Position
+        pillHolder.AnchorPoint = Vector2.new(0, 0.5)
+        pillHolder.Position = UDim2.fromOffset(p.X.Offset - math.floor(pillW / 2), p.Y.Offset)
+        pillFace.ClipsDescendants = true
+    end
+    -- Ends any slide at once: centre anchor, full width, full size.
+    function PillUI.Settle()
+        PillUI.Token = PillUI.Token + 1
+        local running = PillUI.Tweens
+        PillUI.Tweens = {}
+        for _, tween in ipairs(running) do pcall(function() tween:Cancel() end) end
+        if pillHolder.AnchorPoint.X == 0 then
+            local p = pillHolder.Position
+            pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+            pillHolder.Position = UDim2.fromOffset(p.X.Offset + math.floor(pillW / 2), p.Y.Offset)
+        end
+        pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
+        pillFace.ClipsDescendants = false
+        pillScale.Scale = 1
+    end
+    function PillUI.Close(done)
+        PillUI.Settle()
+        local token = PillUI.Token
+        if not pillHolder.Visible then
+            if done then done() end
+            return
+        end
+        -- Contents out, right to left.
+        local count = #pillColumns
+        for index, entry in ipairs(pillColumns) do
+            local delay = (count - index) * 0.018
+            local info = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, delay)
+            for _, fade in ipairs(entry.Fades) do PillUI.Tween(fade[1], { [fade[2]] = 1 }, info) end
+        end
+        PillUI.LeftAnchor()
+        PillUI.Tween(pillHolder, { Size = UDim2.fromOffset(PILL_H, PILL_H) }, PillUI.SlideShut).Completed:Connect(function()
+            if token ~= PillUI.Token then return end
+            pillChrome(1, PillUI.KnobOut)
+            PillUI.Tween(pillScale, { Scale = 0.55 }, PillUI.KnobOut).Completed:Connect(function()
+                if token ~= PillUI.Token then return end
+                pillHolder.Visible = false
+                PillUI.Settle()
+                if done then done() end
+            end)
+        end)
+    end
+    function PillUI.Open()
+        PillUI.Settle()
+        local token = PillUI.Token
+        clampPill()
+        for _, entry in ipairs(pillColumns) do
+            for _, fade in ipairs(entry.Fades) do fade[1][fade[2]] = 1 end
+        end
+        PillUI.LeftAnchor()
+        pillHolder.Size = UDim2.fromOffset(PILL_H, PILL_H)
+        pillScale.Scale = 0.55
+        pillChrome(1)
+        pillHolder.Visible = true
+        pillChrome(0, PillUI.KnobIn)
+        PillUI.Tween(pillScale, { Scale = 1 }, PillUI.KnobIn)
+        task.delay(0.08, function()
+            if token ~= PillUI.Token or Library.Unloaded then return end
+            PillUI.Tween(pillHolder, { Size = UDim2.fromOffset(pillW, PILL_H) }, PillUI.SlideOpen).Completed:Connect(function()
+                if token == PillUI.Token then PillUI.Settle() end
+            end)
+            -- The contents start sliding in while the fill is still running out.
+            task.delay(0.16, function()
+                if token == PillUI.Token and not Library.Unloaded then revealPill() end
+            end)
+        end)
+    end
+
     local function settleHidden()
         animToken = animToken + 1
+        PillUI.Settle()
         settleOpen()
         clearGhost()
         veil.Visible = false
@@ -1726,7 +1992,6 @@ function Library:CreateWindow(info)
         placePill(from)
         pillHovered = false
         paintPill(false)
-        nextPing = 0
         Glass.SetBlur(false)
         if not Library.Toggled then
             root.Visible = false
@@ -1748,7 +2013,8 @@ function Library:CreateWindow(info)
         end)
     end
 
-    function Window:Restore()
+    -- onRestored (optional) runs once the window is fully back, e.g. to focus its search box.
+    function Window:Restore(onRestored)
         if not self.Minimized or Library.Unloaded then return end
         self.Minimized = false
         settleHidden()
@@ -1772,6 +2038,7 @@ function Library:CreateWindow(info)
                 U.Tween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
                     if token == animToken then veil.Visible = false end
                 end)
+                if typeof(onRestored) == "function" then task.spawn(onRestored) end
             end)
         end
         -- The pill's contents fade out first, then its capsule grows back into the window.
@@ -1798,7 +2065,8 @@ function Library:CreateWindow(info)
     Window.Pill = pillHolder
     Window._PillHit = pillHit
     Window._PillLabel = pillLabel
-    Window._PingLabel = pingLabel
+    Window._PillButtons = PillUI.Buttons
+    Window._PillChip = PillUI.Chip
     Window._PillFill = PillFX.Fill
 
     Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
@@ -1904,18 +2172,9 @@ function Library:CreateWindow(info)
             Glass.SetBlur(false)
             root.Visible = false
             if visible then
-                pillHolder.Visible = true
-                pillScale.Scale = 0.94
-                pillChrome(1)
-                pillChrome(0, U.Ease.Base)
-                U.Tween(pillScale, { Scale = 1 }, "Base")
-                revealPill()
+                PillUI.Open()
             else
-                fadePillContents(U.Ease.Fast)
-                pillChrome(1, U.Ease.Fast)
-                U.Tween(pillScale, { Scale = 0.94 }, "Fast").Completed:Connect(function()
-                    if not Library.Toggled then pillHolder.Visible = false end
-                end)
+                PillUI.Close()
             end
         else
             pillHolder.Visible = false
