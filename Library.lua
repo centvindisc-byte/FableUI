@@ -3415,6 +3415,15 @@ function Container:AddDependencyBox()
         self.Visible = visible
         Fable.RefreshElement(self)
         self:_motion(was, visible)
+        -- Nested boxes depend on this one, so they re-evaluate whenever it flips (a script may set up
+        -- the inner box first, while this one still read as shown).
+        if was ~= visible then self:_updateNested() end
+    end
+
+    function box:_updateNested()
+        for _, element in ipairs(self.Elements) do
+            if element.Type == "DependencyBox" and element.Update then element:Update() end
+        end
     end
 
     -- Opening a dependency box unfolds it: the height grows from 0 to its contents (clipped meanwhile),
@@ -3451,6 +3460,7 @@ function Container:AddDependencyBox()
         self.Visible = visible ~= false
         Fable.RefreshElement(self)
         self:_motion(was, self.Visible)
+        if was ~= self.Visible then self:_updateNested() end
     end
 
     table.insert(Library.DependencyBoxes, box)
@@ -5741,45 +5751,64 @@ function Container:AddInput(idx, info)
         Visible = info.Visible,
     })
 
+    -- Same geometry as the dropdown and the slider: an 18 px caption, 6 px gap, a 28 px field with
+    -- radius 9; without a caption the field sits centred in a standard 30 px row.
+    local G = Fable.Metrics
     local hasLabel = input.Text ~= nil and input.Text ~= ""
-    local row = Fable.NewRow(self, hasLabel and 56 or 32, input)
+    local row = Fable.NewRow(self, hasLabel and (G.Caption + G.CaptionGap + G.Field) or G.Row, input)
     local label
     if hasLabel then
-        label = Text({ Size = UDim2.new(1, 0, 0, 20), Text = input.Text, TextTruncate = Enum.TextTruncate.AtEnd, Parent = row })
+        label = Text({
+            Size = UDim2.new(1, 0, 0, G.Caption),
+            Text = input.Text,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+            Parent = row,
+        })
+    end
+    local anchorY = hasLabel and 1 or 0.5
+    local function fieldAt(x, grow)
+        grow = grow or 0
+        return UDim2.new(0, x - grow, anchorY, hasLabel and grow or 0)
     end
     local field = Create("Frame", {
         Name = "Field",
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.fromScale(0, 1),
-        Size = UDim2.new(1, 0, 0, 32),
+        AnchorPoint = Vector2.new(0, anchorY),
+        Position = fieldAt(0),
+        Size = UDim2.new(1, 0, 0, G.Field),
         BorderSizePixel = 0,
         ClipsDescendants = true,
         Parent = row,
     })
     Theme.Bind(field, { BackgroundColor3 = "Elevated" })
-    Corner(field, 7)
+    Corner(field, G.FieldRadius)
     local stroke = Stroke(field, "Border")
-    -- Focus halo: a soft 2 px accent ring just outside the field (a sibling, since the field clips).
+    -- Focus halo: a soft 2 px accent ring just outside the field (a sibling, since the field clips),
+    -- its radius 2 px larger so the two curves stay concentric.
     local halo = Create("Frame", {
         Name = "FocusRing",
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, -2, 1, 2),
-        Size = UDim2.new(1, 4, 0, 36),
+        AnchorPoint = Vector2.new(0, anchorY),
+        Position = fieldAt(0, 2),
+        Size = UDim2.new(1, 4, 0, G.Field + 4),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Parent = row,
     })
-    Corner(halo, 9)
+    Corner(halo, G.FieldRadius + 2)
     local haloStroke = Stroke(halo, "Accent", 2, 1)
+    -- Typed text is plain text (RichText off, so "<b>" stays "<b>") and clips at the box's own edge,
+    -- keeping the same 12 px inset on the right; at rest long text ends in "…".
     local box = Text({
         Class = "TextBox",
-        Position = UDim2.fromOffset(11, 0),
-        Size = UDim2.new(1, -22, 1, 0),
+        Position = UDim2.fromOffset(G.FieldInset, 0),
+        Size = UDim2.new(1, -2 * G.FieldInset, 1, 0),
         Text = input.Value,
         PlaceholderText = input.Placeholder,
         ClearTextOnFocus = info.ClearTextOnFocus == true,
         TextSize = 13,
-        TextTruncate = Enum.TextTruncate.None,
+        RichText = false,
+        ClipsDescendants = true,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = field,
     })
     Theme.Bind(box, { PlaceholderColor3 = "TextFaint" })
@@ -5805,7 +5834,8 @@ function Container:AddInput(idx, info)
         local steps = { 3, -3, 2, -1, 0 }
         local function stepAt(i)
             if ticket ~= shakeTicket or Library.Unloaded then return end
-            Tween(field, { Position = UDim2.new(0, steps[i], 1, 0) }, IN.IN_SHAKE)
+            Tween(field, { Position = fieldAt(steps[i]) }, IN.IN_SHAKE)
+            Tween(halo, { Position = fieldAt(steps[i], 2) }, IN.IN_SHAKE)
             if i < #steps then task.delay(0.04, function() stepAt(i + 1) end) end
         end
         stepAt(1)
@@ -5814,8 +5844,8 @@ function Container:AddInput(idx, info)
     -- Reset (EmptyReset or the previous value): the restored text fades in and drops 4 px into place.
     local function playReset()
         box.TextTransparency = 1
-        box.Position = UDim2.fromOffset(11, -4)
-        Tween(box, { TextTransparency = 0, Position = UDim2.fromOffset(11, 0) }, IN.IN_STATE)
+        box.Position = UDim2.fromOffset(G.FieldInset, -4)
+        Tween(box, { TextTransparency = 0, Position = UDim2.fromOffset(G.FieldInset, 0) }, IN.IN_STATE)
     end
 
     local function clean(text)
@@ -5867,11 +5897,14 @@ function Container:AddInput(idx, info)
         if input.Disabled then box:ReleaseFocus() return end
         editing = true
         focused = true
+        -- While typing the caret needs the whole line, so the "…" comes off.
+        box.TextTruncate = Enum.TextTruncate.None
         paintField()
     end)
     box.FocusLost:Connect(function(enterPressed)
         editing = false
         focused = false
+        box.TextTruncate = Enum.TextTruncate.AtEnd
         paintField()
         if input.Finished then
             if enterPressed then commit(box.Text) else box.Text = input.Value end
