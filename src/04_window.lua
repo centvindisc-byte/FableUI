@@ -2296,6 +2296,10 @@ function Library:CreateWindow(info)
         if Fable.KeyMatches(input, keyName) then Library:Toggle() end
     end)
 
+    -- The "join our Discord" popup (src/15_gate.lua); CreateWindow{ JoinGate = false } leaves it out.
+    if Library.JoinGate and Library.JoinGate.Destroy then pcall(function() Library.JoinGate:Destroy() end) end
+    Library.JoinGate = Fable.SetupGate and Fable.SetupGate(Window, info) or nil
+
     if info.AutoShow ~= false then
         task.defer(function() Library:Toggle(true) end)
     end
