@@ -27,6 +27,45 @@ function Fable.Shown(gui)
     return false
 end
 
+-- Theme.Bind, but the instance eases to the token's colour instead of snapping. The binding is
+-- recorded first, so a later theme switch still repaints it.
+function Fable.BindTween(instance, map, info)
+    local entry = Theme.Registry[instance]
+    if not entry then
+        entry = {}
+        Theme.Registry[instance] = entry
+    end
+    local goals = {}
+    for property, token in pairs(map) do
+        entry[property] = token
+        goals[property] = Theme.Tokens[token]
+    end
+    return Tween(instance, goals, info or HOVER_EASE)
+end
+
+-- Like U.HoverFill (same tokens and return value), but the fill fades between states: 0.12 s for
+-- hover, 0.08 s for press.
+local PRESS_EASE = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+function Fable.HoverTween(target, hitbox, tokens, isEnabled)
+    tokens = tokens or {}
+    local rest, hover, pressedToken = tokens[1] or "Elevated", tokens[2] or "Hover", tokens[3] or "Pressed"
+    local state = { Hovered = false, Pressed = false }
+    local function paint(info)
+        local token = rest
+        if not isEnabled or isEnabled() then
+            if state.Pressed then token = pressedToken elseif state.Hovered then token = hover end
+        end
+        Fable.BindTween(target, { BackgroundColor3 = token }, info or HOVER_EASE)
+    end
+    hitbox.MouseEnter:Connect(function() state.Hovered = true paint() end)
+    hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint() end)
+    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint(PRESS_EASE) end)
+    hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint() end)
+    Theme.Bind(target, { BackgroundColor3 = rest })
+    state.Paint = function() paint() end
+    return state
+end
+
 -- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
 -- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
 local Flow = { Items = {}, Conn = nil }

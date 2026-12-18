@@ -2,6 +2,9 @@
 -- Dropdown (single, multi, searchable, player and team lists)
 -------------------------------------------------------------------------------------------------------
 local ITEM_H, ITEM_GAP, MAX_ITEMS = 28, 2, 8
+local DD_FADE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local DD_STATE = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local DD_STAGGER, DD_STAGGER_COUNT = 0.018, 8
 
 -- Player and team lists. Players show as "DisplayName (@Name)"; the value stays the user name.
 local function specialValues(kind, excludeLocal)
@@ -99,7 +102,7 @@ function Container:AddDropdown(idx, info)
     chevron.AnchorPoint = Vector2.new(1, 0.5)
     chevron.Position = UDim2.new(1, -10, 0.5, 1)
     local hit = Hitbox(field, 2)
-    local fill = U.HoverFill(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
+    local fill = Fable.HoverTween(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
     dropdown.Label, dropdown.Field, dropdown.Display = label, field, display
 
     -- Popup list --------------------------------------------------------------------------------
@@ -118,7 +121,7 @@ function Container:AddDropdown(idx, info)
         })
         Theme.Bind(searchFrame, { BackgroundColor3 = "Surface" })
         Corner(searchFrame, 6)
-        Stroke(searchFrame, "Border")
+        local searchStroke = Stroke(searchFrame, "Border")
         searchBox = Text({
             Class = "TextBox",
             Position = UDim2.fromOffset(9, 0),
@@ -131,6 +134,9 @@ function Container:AddDropdown(idx, info)
             Parent = searchFrame,
         })
         Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
+        -- Focus ring: the hairline eases to the accent while typing and back when focus leaves.
+        searchBox.Focused:Connect(function() Fable.BindTween(searchStroke, { Color = "Accent" }, DD_FADE) end)
+        searchBox.FocusLost:Connect(function() Fable.BindTween(searchStroke, { Color = "Border" }, DD_FADE) end)
         listTop = 34
     end
     local list = Create("ScrollingFrame", {
@@ -173,9 +179,46 @@ function Container:AddDropdown(idx, info)
     local function paintItem(item)
         local selected = isSelected(item.Value)
         local disabled = dropdown.DisabledValues[item.Value] == true
-        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "AccentText" or "Text") })
-        item.Check.Visible = selected
-        item.Frame.BackgroundTransparency = item.Hovered and not disabled and 0 or 1
+        local hot = item.Hovered and not disabled
+        -- Only start tweens when something changed: paint() runs over every row.
+        local token = disabled and "TextFaint" or (selected and "AccentText" or "Text")
+        if item.Token ~= token then
+            item.Token = token
+            Fable.BindTween(item.Label, { TextColor3 = token }, DD_FADE)
+        end
+        -- Hover: the highlight fades in and the label nudges 2 px right.
+        if item.Hot ~= hot then
+            item.Hot = hot
+            Tween(item.Frame, { BackgroundTransparency = hot and 0 or 1 }, DD_FADE)
+            if not item.Revealing then
+                Tween(item.Label, { Position = UDim2.fromOffset(hot and 12 or 10, 0) }, DD_FADE)
+            end
+        end
+        -- Selection: the check pops in (scale + fade) or fades out.
+        local check, scale = item.Check, item.CheckScale
+        if item.Selected == nil then
+            check.Visible = selected
+        elseif selected ~= item.Selected then
+            item.CheckTicket = (item.CheckTicket or 0) + 1
+            local ticket = item.CheckTicket
+            if selected then
+                check.Visible = true
+                scale.Scale = 0.5
+                for _, bar in ipairs(item.CheckBars) do bar.BackgroundTransparency = 1 end
+                Tween(scale, { Scale = 1 }, DD_STATE)
+                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 0 }, DD_FADE) end
+            else
+                Tween(scale, { Scale = 0.6 }, DD_FADE)
+                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 1 }, DD_FADE) end
+                task.delay(0.12, function()
+                    if item.CheckTicket ~= ticket or Library.Unloaded then return end
+                    check.Visible = false
+                    scale.Scale = 1
+                    for _, bar in ipairs(item.CheckBars) do bar.BackgroundTransparency = 0 end
+                end)
+            end
+        end
+        item.Selected = selected
     end
 
     local function displayText()
@@ -198,8 +241,8 @@ function Container:AddDropdown(idx, info)
         display.Text = text
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
         if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
-        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
-            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") })
+        Fable.BindTween(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
+            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD_FADE)
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -271,9 +314,15 @@ function Container:AddDropdown(idx, info)
                 Parent = frame,
             })
             local check = U.Check(checkHolder, "AccentText")
-            for _, bar in ipairs(check:GetChildren()) do bar.ZIndex = 104 end
+            local bars = {}
+            for _, bar in ipairs(check:GetChildren()) do
+                bar.ZIndex = 104
+                table.insert(bars, bar)
+            end
+            local checkScale = Create("UIScale", { Parent = check })
             local itemHit = Hitbox(frame, 105)
-            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false }
+            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
+                CheckBars = bars, CheckScale = checkScale }
             itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
             itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
             itemHit.MouseButton1Click:Connect(function() select(value) end)
@@ -283,6 +332,36 @@ function Container:AddDropdown(idx, info)
         if Fable.Popup.IsOpen(panel) then sizePanel() end
     end
 
+    -- Staggered reveal: the first rows fade in and rise 4 px, about 18 ms apart.
+    local revealTicket = 0
+    local function reveal()
+        revealTicket = revealTicket + 1
+        local ticket = revealTicket
+        local order = 0
+        for _, item in ipairs(items) do
+            if item.Frame.Visible then
+                order = order + 1
+                local labelGoal = UDim2.fromOffset(item.Hovered and 12 or 10, 0)
+                if order > DD_STAGGER_COUNT then
+                    item.Revealing = false
+                    item.Label.TextTransparency = 0
+                    item.Label.Position = labelGoal
+                else
+                    item.Revealing = true
+                    item.Label.TextTransparency = 1
+                    item.Label.Position = UDim2.fromOffset(10, 4)
+                    local delay = (order - 1) * DD_STAGGER
+                    local function run()
+                        if ticket ~= revealTicket or Library.Unloaded then return end
+                        item.Revealing = false
+                        Tween(item.Label, { TextTransparency = 0, Position = UDim2.fromOffset(item.Hovered and 12 or 10, 0) }, DD_STATE)
+                    end
+                    if delay <= 0 then run() else task.delay(delay, run) end
+                end
+            end
+        end
+    end
+
     local function open()
         if dropdown.Disabled then return end
         if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
@@ -290,10 +369,11 @@ function Container:AddDropdown(idx, info)
         sizePanel()
         Fable.Popup.Place(panel, field)
         Fable.Popup.Open(panel, field, function()
-            Tween(chevron, { Rotation = 0 }, "Fast")
+            Tween(chevron, { Rotation = 0 }, DD_STATE)
             paint()
         end)
-        Tween(chevron, { Rotation = 180 }, "Fast")
+        Tween(chevron, { Rotation = 180 }, DD_STATE)
+        reveal()
         paint()
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
