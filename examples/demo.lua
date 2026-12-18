@@ -7,9 +7,13 @@
 --   loadstring(game:HttpGet("https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/examples/demo.lua"))()
 -------------------------------------------------------------------------------------------------------
 local repo = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/"
-local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
-local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
-local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+-- The "?t=" suffix skips GitHub's five-minute cache, so every run gets the newest push.
+local function fetch(path)
+    return game:HttpGet(repo .. path .. "?t=" .. tostring(os.time()))
+end
+local Library = loadstring(fetch("Library.lua"))()
+local ThemeManager = loadstring(fetch("addons/ThemeManager.lua"))()
+local SaveManager = loadstring(fetch("addons/SaveManager.lua"))()
 
 local Options, Toggles = Library.Options, Library.Toggles
 

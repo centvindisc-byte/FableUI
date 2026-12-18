@@ -10,15 +10,17 @@ SaveManager and ThemeManager work the same way.
 
 ```lua
 local repo = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/"
-local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
-local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
-local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+-- "?t=" skips GitHub's five-minute cache so you always get the newest version.
+local function fetch(path) return game:HttpGet(repo .. path .. "?t=" .. os.time()) end
+local Library = loadstring(fetch("Library.lua"))()
+local ThemeManager = loadstring(fetch("addons/ThemeManager.lua"))()
+local SaveManager = loadstring(fetch("addons/SaveManager.lua"))()
 ```
 
 Try the demo, which shows every element:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/examples/demo.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/examples/demo.lua?t=" .. os.time()))()
 ```
 
 ## Quick start

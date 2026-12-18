@@ -34,7 +34,7 @@ do
 end
 
 local Library = {
-    Version = "1.0.0",
+    Version = "1.4.0",
     Name = "Fable",
 
     Options = {},
@@ -7787,5 +7787,6 @@ end
 
 ENV.FableLibrary = Library
 ENV.Library = ENV.Library or Library
+print("[FableUI] loaded v" .. Library.Version)
 return Library
 
