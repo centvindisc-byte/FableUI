@@ -602,9 +602,31 @@ test("menu keybind hides and shows the window", function()
     end
     if closeHit then
         M.click(closeHit)
-        eq(L.Toggled, false, "minimise button hides")
-        L:Toggle(true)
+        M.advance(0.6)
+        eq(L.Window.Minimized, true, "minimise button minimises")
+        eq(L.Window.Root.Visible, false, "window hidden while minimised")
+        check(M.isShown(L.Window.Pill), "pill shown after minimising")
+        check(L.Window.Pill:FindFirstChild("FableMorph") == nil and S.F.WindowLayer:FindFirstChild("FableMorph") == nil, "morph capsule cleaned up")
+        -- The menu key hides and shows the pill while minimised.
+        M.tapKey("RightControl")
         M.advance(0.5)
+        check(not M.isShown(L.Window.Pill), "menu key hides the pill")
+        M.tapKey("RightControl")
+        M.advance(0.5)
+        check(M.isShown(L.Window.Pill), "menu key shows the pill again")
+        eq(L.Window.Root.Visible, false, "window stays folded while the pill shows")
+        -- Clicking the pill restores the window where it was.
+        local before = L.Window.Root.Position
+        M.click(L.Window._PillHit)
+        M.advance(0.6)
+        eq(L.Window.Minimized, false, "pill click restores")
+        eq(L.Window.Root.Visible, true, "window visible after restore")
+        check(not L.Window.Pill.Visible, "pill hidden after restore")
+        eq(L.Window.Root.Position, before, "window keeps its position")
+        L.Window:Minimize()
+        L.Window:Restore()
+        M.advance(0.6)
+        eq(L.Window.Root.Visible, true, "Minimize then Restore leaves the window open")
     else
         M.note("menu keybind test: could not identify the minimise button (window header redesigned?)")
     end
@@ -889,6 +911,14 @@ test("FishyUI parity: palette, buttons, dropdown values, OnChanged, notify", fun
     eq(L.ActivityLog[1].title, "Timed", "notify feeds the activity log")
     M.advance(1.6)
     check(note.Holder.Parent == nil, "Notify honours the seconds argument")
+    local shadows, cards = 0, 0
+    for _, child in ipairs(S.F.NotifyLayer:GetChildren()) do
+        if child.Name == "Shadow" then shadows = shadows + 1 end
+    end
+    for _, child in ipairs(S.F.NotifyStack:GetChildren()) do
+        if child:IsA("GuiObject") then cards = cards + 1 end
+    end
+    eq(shadows, cards, "toast shadows go away with their toasts")
 end)
 
 test("API smoke test on an extra tab", function()

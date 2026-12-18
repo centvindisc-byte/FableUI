@@ -1267,12 +1267,8 @@ function Library:CreateWindow(info)
         Tween(closeStroke, { Transparency = 1 }, "Fast")
         Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
     end)
-    closeHit.MouseButton1Click:Connect(function() Library:Toggle(false) end)
-    Tooltip.Attach(closeHit, function()
-        local key = Library.ToggleKeybind
-        local name = key and (typeof(key) == "EnumItem" and key.Name or key.Value) or nil
-        return name and ("Hide  ·  " .. tostring(name)) or "Hide"
-    end)
+    closeHit.MouseButton1Click:Connect(function() Window:Minimize() end)
+    Tooltip.Attach(closeHit, function() return "Minimise" end)
 
     -- Search: filters the current tab's elements by their label.
     local search = Create("Frame", {
@@ -1393,6 +1389,282 @@ function Library:CreateWindow(info)
     end
     if info.Resizable == false then grip.Visible = false end
 
+    -- Minimise: the window folds into a small floating pill that carries the logo ---------------------
+    -- Sequence: a veil in the window's own colour fades the content out, a plain capsule then morphs
+    -- from the window's rectangle into the pill (size, corner, fill and shadow together), and the pill
+    -- takes its place. Restoring plays the same steps backwards.
+    local PILL_W, PILL_H = 168, 44
+    local PILL_LOGO_H = 20
+    local PILL_LOGO_W = math.floor(PILL_LOGO_H * 640 / 139 + 0.5)
+    local MORPH = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    local VEIL_IN = TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local VEIL_OUT = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local MARK_IN = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.1)
+    local MARK_OUT = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+    local veil = Create("Frame", {
+        Name = "Veil",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 60,
+        Visible = false,
+        Parent = root,
+    })
+    Theme.Bind(veil, { BackgroundColor3 = "Background" })
+    local veilCorner = Corner(veil, radius)
+
+    -- A capsule: a shadow behind a filled, stroked face, as siblings so the shadow never tints the fill.
+    local function capsule(zindex)
+        local holder = Box({ ZIndex = zindex, Parent = Fable.WindowLayer })
+        local shadow = U.Shadow(holder, 20, zindex)
+        local face = Create("Frame", { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, ZIndex = zindex + 1, Parent = holder })
+        local corner = Corner(face, PILL_H / 2)
+        local stroke = Stroke(face, "Border")
+        return holder, face, shadow, corner, stroke
+    end
+
+    -- The logo (or the title, when there is no logo) centred in a capsule face.
+    local function pillMark(face, zindex)
+        if Window.Logo then
+            local image = Create("ImageLabel", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(PILL_LOGO_W, PILL_LOGO_H),
+                BackgroundTransparency = 1,
+                Image = Window.Logo,
+                ScaleType = Enum.ScaleType.Fit,
+                ZIndex = zindex,
+                Parent = face,
+            })
+            return image, "ImageTransparency"
+        end
+        local label = Text({
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(PILL_W - 64, 20),
+            Text = Window.Title,
+            TextSize = 14,
+            Weight = "SemiBold",
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = zindex,
+            Parent = face,
+        })
+        return label, "TextTransparency"
+    end
+
+    -- The pill itself. Anchored at its centre so it pops in and out around its middle.
+    local pillHolder, pillFace, _, _, pillStroke = capsule(20)
+    pillHolder.Name = "Pill"
+    pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+    pillHolder.Size = UDim2.fromOffset(PILL_W, PILL_H)
+    pillHolder.Visible = false
+    Theme.Bind(pillFace, { BackgroundColor3 = "Surface" })
+    local pillScale = Create("UIScale", { Scale = 1, Parent = pillHolder })
+    local pillMarkHolder = Box({ Size = UDim2.fromScale(1, 1), ZIndex = 22, Parent = pillFace })
+    local pillMarkObject, pillMarkProp
+    local function buildPillMark()
+        if pillMarkObject then pillMarkObject:Destroy() end
+        pillMarkObject, pillMarkProp = pillMark(pillMarkHolder, 22)
+    end
+    buildPillMark()
+    table.insert(Window._LogoTargets, function() buildPillMark() end)
+
+    -- Restore affordance on the right: a small expand glyph.
+    local expandIcon
+    local expandResolved = Fable.ResolveIcon("maximize-2")
+    if expandResolved then
+        expandIcon = Create("ImageLabel", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -15, 0.5, 0),
+            Size = UDim2.fromOffset(13, 13),
+            BackgroundTransparency = 1,
+            ZIndex = 22,
+            Parent = pillFace,
+        })
+        Fable.ApplyIcon(expandIcon, expandResolved)
+        Theme.Bind(expandIcon, { ImageColor3 = "TextFaint" })
+    else
+        local chevron = U.Chevron(pillFace, 7, "TextFaint")
+        chevron.AnchorPoint = Vector2.new(1, 0.5)
+        chevron.Position = UDim2.new(1, -14, 0.5, 0)
+        chevron.Rotation = 180
+        chevron.ZIndex = 22
+        for _, bar in ipairs(chevron:GetChildren()) do
+            if bar:IsA("GuiObject") then bar.ZIndex = 22 end
+        end
+    end
+    local pillHit = Hitbox(pillFace, 25)
+    pillHit.Name = "PillHit"
+
+    local pillHovered = false
+    local function paintPill()
+        Theme.Bind(pillStroke, { Color = pillHovered and "BorderStrong" or "Border" })
+        Theme.Bind(pillFace, { BackgroundColor3 = pillHovered and "Elevated" or "Surface" })
+        if expandIcon then Theme.Bind(expandIcon, { ImageColor3 = pillHovered and "Text" or "TextFaint" }) end
+    end
+    pillHit.MouseEnter:Connect(function() pillHovered = true paintPill() end)
+    pillHit.MouseLeave:Connect(function() pillHovered = false paintPill() end)
+
+    -- Drag to move; a press that barely moves is a click and restores the window.
+    local pillMoved = false
+    local pressPosition
+    pillHit.InputBegan:Connect(function(input)
+        if U.IsPointer(input) then pressPosition = pillHolder.Position end
+    end)
+    U.Draggable(pillHolder, pillHit)
+    pillHit.MouseButton1Click:Connect(function()
+        local now = pillHolder.Position
+        if pressPosition and (math.abs(now.X.Offset - pressPosition.X.Offset) > 3 or math.abs(now.Y.Offset - pressPosition.Y.Offset) > 3) then
+            pillMoved = true
+            return
+        end
+        Window:Restore()
+    end)
+
+    local function layerSize()
+        local viewport = Fable.WindowLayer.AbsoluteSize
+        if viewport.X <= 0 then
+            local camera = workspace.CurrentCamera
+            viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
+        end
+        return viewport / Library.DPIScale
+    end
+
+    local function windowRect()
+        local layer = layerSize()
+        local p, s = root.Position, root.Size
+        return {
+            X = math.floor(p.X.Scale * layer.X + p.X.Offset), Y = math.floor(p.Y.Scale * layer.Y + p.Y.Offset),
+            W = math.floor(s.X.Scale * layer.X + s.X.Offset), H = math.floor(s.Y.Scale * layer.Y + s.Y.Offset),
+            Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = 34,
+        }
+    end
+
+    local function pillRect()
+        local p = pillHolder.Position
+        return {
+            X = p.X.Offset - PILL_W / 2, Y = p.Y.Offset - PILL_H / 2, W = PILL_W, H = PILL_H,
+            Fill = "Surface", Radius = PILL_H / 2, Spread = 20,
+        }
+    end
+
+    -- First minimise: the pill sits centred on the window's top edge. After that it stays wherever it
+    -- was dragged, kept on screen.
+    local function placePill(win)
+        local layer = layerSize()
+        local x, y
+        if pillMoved then
+            x, y = pillHolder.Position.X.Offset - PILL_W / 2, pillHolder.Position.Y.Offset - PILL_H / 2
+        else
+            x, y = win.X + math.floor((win.W - PILL_W) / 2), win.Y
+        end
+        x = math.floor(math.clamp(x, 8, math.max(8, layer.X - PILL_W - 8)))
+        y = math.floor(math.clamp(y, 8, math.max(8, layer.Y - PILL_H - 8)))
+        pillHolder.Position = UDim2.fromOffset(x + PILL_W / 2, y + PILL_H / 2)
+    end
+
+    local animToken = 0
+    local ghost
+    local function clearGhost()
+        if ghost then ghost:Destroy() ghost = nil end
+    end
+
+    -- Morphs a bare capsule from one rectangle to another, then calls done (unless superseded).
+    local function morph(a, b, markIn, done)
+        clearGhost()
+        local token = animToken
+        local holder, face, shadow, corner = capsule(18)
+        holder.Name = "FableMorph"
+        holder.Position = UDim2.fromOffset(a.X, a.Y)
+        holder.Size = UDim2.fromOffset(a.W, a.H)
+        face.BackgroundColor3 = Theme.Get(a.Fill)
+        corner.CornerRadius = UDim.new(0, a.Radius)
+        shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
+        ghost = holder
+        local mark, prop = pillMark(face, 20)
+        mark[prop] = markIn and 1 or 0
+        U.Tween(mark, { [prop] = markIn and 0 or 1 }, markIn and MARK_IN or MARK_OUT)
+        U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
+        U.Tween(face, { BackgroundColor3 = Theme.Get(b.Fill) }, MORPH)
+        U.Tween(corner, { CornerRadius = UDim.new(0, b.Radius) }, MORPH)
+        local last = U.Tween(shadow, { Size = UDim2.new(1, b.Spread * 2, 1, b.Spread * 2) }, MORPH)
+        last.Completed:Connect(function()
+            if token == animToken then done() end
+        end)
+    end
+
+    local function settleHidden()
+        animToken = animToken + 1
+        clearGhost()
+        veil.Visible = false
+        veil.BackgroundTransparency = 1
+    end
+
+    function Window:Minimize()
+        if self.Minimized or Library.Unloaded then return end
+        self.Minimized = true
+        Fable.Popup.Close()
+        Fable.Tooltip.Frame.Visible = false
+        pcall(function() searchBox:ReleaseFocus() end)
+        local from = windowRect()
+        placePill(from)
+        settleHidden()
+        pillHovered = false
+        paintPill()
+        if not Library.Toggled then
+            root.Visible = false
+            pillHolder.Visible = false
+            return
+        end
+        local token = animToken
+        popScale.Scale = 1
+        veil.Visible = true
+        U.Tween(veil, { BackgroundTransparency = 0 }, VEIL_IN).Completed:Connect(function()
+            if token ~= animToken then return end
+            root.Visible = false
+            veil.Visible = false
+            veil.BackgroundTransparency = 1
+            morph(from, pillRect(), true, function()
+                pillScale.Scale = 1
+                pillHolder.Visible = true
+                clearGhost()
+            end)
+        end)
+    end
+
+    function Window:Restore()
+        if not self.Minimized or Library.Unloaded then return end
+        self.Minimized = false
+        settleHidden()
+        local from, to = pillRect(), windowRect()
+        pillHolder.Visible = false
+        root.Visible = false
+        if not Library.Toggled then
+            root.Visible = false
+            return
+        end
+        local token = animToken
+        morph(from, to, false, function()
+            popScale.Scale = 1
+            veil.BackgroundTransparency = 0
+            veil.Visible = true
+            root.Visible = true
+            clearGhost()
+            U.Tween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
+                if token == animToken then veil.Visible = false end
+            end)
+        end)
+    end
+
+    function Window:IsMinimized()
+        return self.Minimized == true
+    end
+
+    Window.Pill = pillHolder
+    Window._PillHit = pillHit
+
     Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
     Window.SearchBox = searchBox
     Window._Labels = {
@@ -1422,6 +1694,7 @@ function Library:CreateWindow(info)
 
     function Window:SetCornerRadius(value)
         rootCorner.CornerRadius = UDim.new(0, value)
+        veilCorner.CornerRadius = UDim.new(0, value)
     end
 
     function Window:SetAlwaysOnTop(value)
@@ -1459,15 +1732,31 @@ function Library:CreateWindow(info)
     function Window:_setVisible(visible)
         Fable.Popup.Close()
         Fable.Tooltip.Frame.Visible = false
-        if visible then
-            root.Visible = true
-            popScale.Scale = 0.97
-            U.Tween(popScale, { Scale = 1 }, "Base")
+        settleHidden()
+        if self.Minimized then
+            -- Minimised: the menu key shows and hides the pill instead of the window.
+            root.Visible = false
+            if visible then
+                pillHolder.Visible = true
+                pillScale.Scale = 0.94
+                U.Tween(pillScale, { Scale = 1 }, "Base")
+            else
+                U.Tween(pillScale, { Scale = 0.94 }, "Fast").Completed:Connect(function()
+                    if not Library.Toggled then pillHolder.Visible = false end
+                end)
+            end
         else
-            local tween = U.Tween(popScale, { Scale = 0.97 }, "Fast")
-            tween.Completed:Connect(function()
-                if not Library.Toggled then root.Visible = false end
-            end)
+            pillHolder.Visible = false
+            if visible then
+                root.Visible = true
+                popScale.Scale = 0.97
+                U.Tween(popScale, { Scale = 1 }, "Base")
+            else
+                local tween = U.Tween(popScale, { Scale = 0.97 }, "Fast")
+                tween.Completed:Connect(function()
+                    if not Library.Toggled then root.Visible = false end
+                end)
+            end
         end
         if Fable.MobileButton then Fable.MobileButton.Visible = not visible end
     end
@@ -1578,7 +1867,7 @@ function Fable.TrackShadow(target, layer, spread, zindex)
     shadow.AnchorPoint = Vector2.new(0, 0)
     shadow.Visible = false
     local function sync()
-        if target.Parent == nil then return end
+        if target.Parent == nil or shadow.Parent == nil then return end
         local scale = Library.DPIScale
         local pos = (target.AbsolutePosition - layer.AbsolutePosition) / scale
         local size = target.AbsoluteSize / scale
@@ -1595,8 +1884,13 @@ function Fable.TrackShadow(target, layer, spread, zindex)
     for _, property in ipairs({ "AbsolutePosition", "AbsoluteSize", "Visible" }) do
         target:GetPropertyChangedSignal(property):Connect(sync)
     end
+    local root = layer.Parent or layer
+    local function gone()
+        if shadow.Parent then shadow:Destroy() end
+    end
+    target.Destroying:Connect(gone)
     target.AncestryChanged:Connect(function()
-        if target.Parent == nil then shadow:Destroy() else sync() end
+        if not target:IsDescendantOf(root) then gone() else sync() end
     end)
     sync()
     return shadow
@@ -3207,7 +3501,7 @@ end
 -------------------------------------------------------------------------------------------------------
 -- Dropdown (single, multi, searchable, player and team lists)
 -------------------------------------------------------------------------------------------------------
-local ITEM_H, MAX_ITEMS = 30, 8
+local ITEM_H, ITEM_GAP, MAX_ITEMS = 28, 2, 8
 
 -- Player and team lists. Players show as "DisplayName (@Name)"; the value stays the user name.
 local function specialValues(kind, excludeLocal)
@@ -3310,6 +3604,8 @@ function Container:AddDropdown(idx, info)
 
     -- Popup list --------------------------------------------------------------------------------
     local panel = Fable.Panel({ Name = "DropdownList", Clip = true })
+    Theme.Bind(panel, { BackgroundColor3 = "Elevated" })
+    Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99)
     Padding(panel, 4, 4, 4, 4)
     local searchBox
     local listTop = 0
@@ -3320,8 +3616,9 @@ function Container:AddDropdown(idx, info)
             ZIndex = 101,
             Parent = panel,
         })
-        Theme.Bind(searchFrame, { BackgroundColor3 = "Elevated" })
+        Theme.Bind(searchFrame, { BackgroundColor3 = "Surface" })
         Corner(searchFrame, 6)
+        Stroke(searchFrame, "Border")
         searchBox = Text({
             Class = "TextBox",
             Position = UDim2.fromOffset(9, 0),
@@ -3341,14 +3638,14 @@ function Container:AddDropdown(idx, info)
         Size = UDim2.new(1, 0, 1, -listTop),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ScrollBarThickness = 3,
+        ScrollBarThickness = 2,
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ZIndex = 101,
         Parent = panel,
     })
     Theme.Bind(list, { ScrollBarImageColor3 = "BorderStrong" })
-    List(list, 1)
+    List(list, ITEM_GAP)
     local empty = Text({
         Size = UDim2.new(1, 0, 0, ITEM_H),
         Text = "No results",
@@ -3362,6 +3659,7 @@ function Container:AddDropdown(idx, info)
     })
 
     local items = {}
+    local fieldHovered = false
 
     local function nameOf(value)
         return dropdown.DisplayNames[value] or tostring(value)
@@ -3375,7 +3673,7 @@ function Container:AddDropdown(idx, info)
     local function paintItem(item)
         local selected = isSelected(item.Value)
         local disabled = dropdown.DisabledValues[item.Value] == true
-        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "Accent" or "Text") })
+        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "AccentText" or "Text") })
         item.Check.Visible = selected
         item.Frame.BackgroundTransparency = item.Hovered and not disabled and 0 or 1
     end
@@ -3400,7 +3698,8 @@ function Container:AddDropdown(idx, info)
         display.Text = text
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
         if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
-        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent" or "Border" })
+        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
+            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") })
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -3436,7 +3735,7 @@ function Container:AddDropdown(idx, info)
 
     local function sizePanel()
         local shown = math.max(1, math.min(filter(), dropdown.MaxVisibleDropdownItems))
-        local height = shown * (ITEM_H + 1) + 8 + listTop
+        local height = shown * (ITEM_H + ITEM_GAP) - ITEM_GAP + 8 + listTop
         panel.Size = UDim2.fromOffset(field.AbsoluteSize.X / Library.DPIScale, height)
     end
 
@@ -3453,7 +3752,7 @@ function Container:AddDropdown(idx, info)
                 ZIndex = 102,
                 Parent = list,
             })
-            Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
+            Theme.Bind(frame, { BackgroundColor3 = "Hover" })
             Corner(frame, 5)
             local itemLabel = Text({
                 Position = UDim2.fromOffset(10, 0),
@@ -3471,7 +3770,7 @@ function Container:AddDropdown(idx, info)
                 ZIndex = 103,
                 Parent = frame,
             })
-            local check = U.Check(checkHolder, "Accent")
+            local check = U.Check(checkHolder, "AccentText")
             for _, bar in ipairs(check:GetChildren()) do bar.ZIndex = 104 end
             local itemHit = Hitbox(frame, 105)
             local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false }
@@ -3499,6 +3798,8 @@ function Container:AddDropdown(idx, info)
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
+    hit.MouseEnter:Connect(function() fieldHovered = true paint() end)
+    hit.MouseLeave:Connect(function() fieldHovered = false paint() end)
     Fable.AttachTooltip(dropdown, hit)
     if searchBox then
         searchBox:GetPropertyChangedSignal("Text"):Connect(function()
@@ -4406,19 +4707,21 @@ function Fable.ColorPicker(parent, strip, idx, info)
     -- Swatch -------------------------------------------------------------------------------------
     local swatch = Create("Frame", {
         Name = "ColorPicker",
-        Size = UDim2.fromOffset(32, 22),
+        Size = UDim2.fromOffset(20, 20),
         BorderSizePixel = 0,
         LayoutOrder = 2,
         BackgroundColor3 = default,
         Parent = strip,
     })
-    Corner(swatch, 6)
+    Corner(swatch, 5)
     local swatchStroke = Stroke(swatch, "BorderStrong")
     local swatchHit = Hitbox(swatch, 3)
 
     -- Popover ------------------------------------------------------------------------------------
-    local height = 12 + 18 + 8 + FIELD_H + 10 + 12 + (picker.HasAlpha and 22 or 0) + 10 + 30 + 12
+    local height = 12 + 18 + 8 + FIELD_H + 10 + 10 + (picker.HasAlpha and 20 or 0) + 10 + 30 + 12
     local panel = Fable.Panel({ Name = "ColorPicker", Size = UDim2.fromOffset(PICKER_W, height) })
+    Theme.Bind(panel, { BackgroundColor3 = "Elevated" })
+    Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99)
     Padding(panel, 12, 12, 12, 12)
 
     Text({
@@ -4478,13 +4781,13 @@ function Fable.ColorPicker(parent, strip, idx, info)
         local frame = Create("Frame", {
             Name = name,
             Position = UDim2.fromOffset(0, y),
-            Size = UDim2.new(1, 0, 0, 12),
+            Size = UDim2.new(1, 0, 0, 10),
             BackgroundColor3 = Color3.new(1, 1, 1),
             BorderSizePixel = 0,
             ZIndex = 101,
             Parent = panel,
         })
-        Corner(frame, 6)
+        Corner(frame, 5)
         local cursor = Create("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0, 0.5),
@@ -4505,14 +4808,14 @@ function Fable.ColorPicker(parent, strip, idx, info)
 
     local alphaBar, alphaCursor, alphaHit, alphaGradient
     if picker.HasAlpha then
-        alphaBar, alphaCursor, alphaHit = bar(hueY + 22, "Alpha")
+        alphaBar, alphaCursor, alphaHit = bar(hueY + 20, "Alpha")
         alphaGradient = Create("UIGradient", {
             Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
             Parent = alphaBar,
         })
     end
 
-    local footerY = hueY + 22 + (picker.HasAlpha and 22 or 0)
+    local footerY = hueY + 20 + (picker.HasAlpha and 20 or 0)
     local preview = Create("Frame", {
         Position = UDim2.fromOffset(0, footerY),
         Size = UDim2.fromOffset(30, 30),
@@ -4529,7 +4832,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         ZIndex = 101,
         Parent = panel,
     })
-    Theme.Bind(hexFrame, { BackgroundColor3 = "Elevated" })
+    Theme.Bind(hexFrame, { BackgroundColor3 = "Surface" })
     Corner(hexFrame, 6)
     local hexStroke = Stroke(hexFrame, "Border")
     local hexBox = Text({
@@ -4799,8 +5102,9 @@ function Library:Notify(a, b)
         Parent = holder,
     })
     Theme.Bind(card, { BackgroundColor3 = "Surface" })
-    Corner(card, 9)
+    Corner(card, 8)
     Stroke(card, "Border")
+    Fable.TrackShadow(card, Fable.NotifyLayer, 18, 0)
     local body = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = card })
     Padding(body, 12, 14, 14, 14)
     List(body, 3)
@@ -4829,6 +5133,7 @@ function Library:Notify(a, b)
         Parent = card,
     })
     Theme.Bind(progress, { BackgroundColor3 = "Accent" })
+    progress.BackgroundTransparency = 0.3
     progress.Name = "Progress"
 
     if info.SoundId then
