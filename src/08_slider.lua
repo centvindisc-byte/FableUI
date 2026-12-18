@@ -1,16 +1,21 @@
 -------------------------------------------------------------------------------------------------------
 -- Slider
 --
--- Label and value on one line, the track underneath. The filled part of the track is a violet
--- gradient with fine diagonal hatching over it. Both the gradient and the hatching are laid out at the
--- width of the whole track and revealed by the fill, so neither stretches as the value moves: the
--- colour under any point of the track is always the same. The fill is a CanvasGroup so its rounded
--- ends clip the hatching cleanly. The value is editable: click it and type.
+-- A thick squircle track: label on the left and the value on the right above it, the bar underneath.
+-- The filled part is a violet gradient with fine diagonal hatching and a faint top sheen. Gradient and
+-- hatching are laid out at the width of the whole track and revealed by the fill, so neither stretches
+-- as the value moves. The handle is a slim vertical grip riding just inside the fill's edge. The fill is
+-- a CanvasGroup so its rounded ends clip the hatching cleanly. The value is editable: click it and type.
+-- Geometry is computed in whole pixels of the track's own (unscaled) width.
 -------------------------------------------------------------------------------------------------------
-local TRACK_H, THUMB = 8, 14
-local RING_HOVER, RING_DRAG = 24, 26
-local STRIPE_PITCH, STRIPE_W, STRIPE_ANGLE = 7, 2, 45
-local SLIDE = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local SLIDER_H, SLIDER_H_COMPACT = 28, 26
+local SLIDER_RADIUS = 9
+local FILL_MIN = 14          -- the fill never shrinks below this, so the grip always has a seat
+local GRIP_W, GRIP_W_DRAG, GRIP_INSET = 4, 6, 7
+local STRIPE_PITCH, STRIPE_W, STRIPE_ANGLE = 8, 2, 45
+local SHEEN_REST, SHEEN_HOVER, SHEEN_DRAG = 0.9, 0.84, 0.8
+local SLIDE = TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local INSTANT = TweenInfo.new(0)
 
 -- A rounded fill that clips its children to its corners. Falls back to a clipping frame where
 -- CanvasGroup is unavailable; the hatching then squares off at the very ends, nothing worse.
@@ -23,10 +28,10 @@ local function clippingFill(parent)
     group.Name = "Fill"
     group.BackgroundTransparency = 1
     group.BorderSizePixel = 0
-    group.Size = UDim2.fromScale(0, 1)
+    group.Size = UDim2.new(0, FILL_MIN, 1, 0)
     group.ZIndex = 1
     group.Parent = parent
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = group })
+    Create("UICorner", { CornerRadius = UDim.new(0, SLIDER_RADIUS), Parent = group })
     return group
 end
 
@@ -53,10 +58,13 @@ function Container:AddSlider(idx, info)
     slider.Value = U.Clamp(U.Round(default, slider.Rounding), slider.Min, slider.Max)
 
     local compact = slider.Compact
-    local row = Fable.NewRow(self, compact and 26 or 44, slider)
+    local trackH = compact and SLIDER_H_COMPACT or SLIDER_H
+    local gripH = trackH - 10
+    -- Full: an 18 px caption line, a 6 px gap, then the 28 px bar. Compact: the bar alone, value beside it.
+    local row = Fable.NewRow(self, compact and 30 or (18 + 6 + trackH), slider)
 
     local label = Text({
-        Size = UDim2.new(1, -96, 0, 20),
+        Size = UDim2.new(1, -96, 0, 18),
         Text = slider.Text,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Visible = not compact,
@@ -67,7 +75,7 @@ function Container:AddSlider(idx, info)
     local valueBox = Text({
         Class = "TextBox",
         AnchorPoint = Vector2.new(1, 0),
-        Position = compact and UDim2.new(1, 6, 0.5, -11) or UDim2.new(1, 6, 0, -1),
+        Position = compact and UDim2.new(1, 6, 0.5, -11) or UDim2.new(1, 6, 0, -2),
         Size = UDim2.fromOffset(compact and 60 or 92, 22),
         Text = "",
         TextSize = 13,
@@ -78,26 +86,26 @@ function Container:AddSlider(idx, info)
         Parent = row,
     })
     Theme.Bind(valueBox, { BackgroundColor3 = "Elevated" })
-    Corner(valueBox, 5)
+    Corner(valueBox, 6)
     Padding(valueBox, 0, 6, 0, 6)
+    local valueStroke = Stroke(valueBox, "BorderStrong")
+    valueStroke.Enabled = false
 
     local trackHolder = Box({
         Name = "Track",
         AnchorPoint = Vector2.new(0, compact and 0.5 or 1),
         Position = compact and UDim2.fromScale(0, 0.5) or UDim2.fromScale(0, 1),
-        Size = compact and UDim2.new(1, -68, 0, 20) or UDim2.new(1, 0, 0, 20),
+        Size = compact and UDim2.new(1, -68, 0, trackH) or UDim2.new(1, 0, 0, trackH),
         Parent = row,
     })
     local track = Create("Frame", {
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.new(1, 0, 0, TRACK_H),
+        Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
         Parent = trackHolder,
     })
     Theme.Bind(track, { BackgroundColor3 = "SliderTrack" })
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = track })
-    Stroke(track, "Border")
+    Corner(track, SLIDER_RADIUS)
+    local trackStroke = Stroke(track, "Border")
 
     local fill = clippingFill(track)
     -- Gradient and hatching are both as wide as the track (sized in layout()), anchored at its left.
@@ -111,55 +119,65 @@ function Container:AddSlider(idx, info)
     local gradient = Create("UIGradient", { Parent = base })
     local pattern = Box({ Name = "Pattern", Size = UDim2.new(0, 0, 1, 0), ZIndex = 2, Parent = fill })
     local stripes = {}
-
-    -- Focus ring behind the thumb: hidden at rest, a soft lilac halo on hover, a little wider on drag.
-    local ring = Create("Frame", {
-        Name = "Ring",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0, 0.5),
-        Size = UDim2.fromOffset(THUMB, THUMB),
+    -- A faint light from above: white fading out by mid-height. Hover and drag lift it a touch.
+    local sheen = Create("Frame", {
+        Name = "Sheen",
+        Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
-        BackgroundTransparency = 1,
-        ZIndex = 2,
-        Parent = track,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = SHEEN_REST,
+        ZIndex = 3,
+        Parent = fill,
     })
-    Theme.Bind(ring, { BackgroundColor3 = "SliderEnd" })
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = ring })
+    Create("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(0.55, 1),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = sheen,
+    })
 
-    -- The thumb: a solid knob with a 2 px cut-out ring in the surface colour, so it stays crisp against
-    -- the light end of the gradient and against the empty track alike.
+    -- The grip: a slim vertical squircle seated just inside the fill's edge, with a hairline shadow
+    -- so it stays crisp against the light end of the gradient.
     local thumb = Create("Frame", {
         Name = "Thumb",
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0, 0.5),
-        Size = UDim2.fromOffset(THUMB, THUMB),
+        Position = UDim2.new(0, FILL_MIN - GRIP_INSET, 0.5, 0),
+        Size = UDim2.fromOffset(GRIP_W, gripH),
         BorderSizePixel = 0,
         ZIndex = 3,
         Parent = track,
     })
     Theme.Bind(thumb, { BackgroundColor3 = "Knob" })
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = thumb })
+    Corner(thumb, 2)
     local thumbStroke = Create("UIStroke", {
-        Thickness = 2,
+        Thickness = 1,
+        Transparency = 0.72,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         Parent = thumb,
     })
-    Theme.Bind(thumbStroke, { Color = "Surface" })
+    Theme.Bind(thumbStroke, { Color = "Shadow" })
 
-    -- Lays the gradient and hatching out at the track's width in local (unscaled) units. The scale is
-    -- read off the track's own height so UIScale on the window (DPI, the open animation) is accounted for.
+    -- Track width in local (unscaled) pixels, read off the track's own height so UIScale on the window
+    -- (DPI, the open animation) is accounted for. Zero until the track has been laid out.
+    local localWidth = 0
+    local place
+
     local function layout()
         local abs = track.AbsoluteSize
         if abs.X <= 0 or abs.Y <= 0 then return end
-        local width = math.floor(abs.X * TRACK_H / abs.Y + 0.5)
+        local width = math.floor(abs.X * trackH / abs.Y + 0.5)
+        localWidth = width
         base.Size = UDim2.new(0, width, 1, 0)
         pattern.Size = UDim2.new(0, width, 1, 0)
-        local needed = math.ceil((width + TRACK_H * 2) / STRIPE_PITCH) + 1
+        local needed = math.ceil((width + trackH * 2) / STRIPE_PITCH) + 1
         for index = #stripes + 1, needed do
             local stripe = Create("Frame", {
                 AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0, (index - 1) * STRIPE_PITCH - TRACK_H, 0.5, 0),
-                Size = UDim2.fromOffset(STRIPE_W, TRACK_H * 2),
+                Position = UDim2.new(0, (index - 1) * STRIPE_PITCH - trackH, 0.5, 0),
+                Size = UDim2.fromOffset(STRIPE_W, trackH * 2),
                 Rotation = STRIPE_ANGLE,
                 BorderSizePixel = 0,
                 ZIndex = 2,
@@ -169,6 +187,7 @@ function Container:AddSlider(idx, info)
             stripes[index] = stripe
         end
         for index, stripe in ipairs(stripes) do stripe.Visible = index <= needed end
+        if place then place(false) end
     end
     track:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
     task.defer(layout)
@@ -176,7 +195,7 @@ function Container:AddSlider(idx, info)
     slider.Label, slider.Track, slider.ValueBox = label, track, valueBox
     slider.Fill, slider.Thumb = fill, thumb
 
-    local hovered, dragging = false, false
+    local hovered, dragging, instant = false, false, false
 
     local function displayValue()
         if slider.FormatDisplayValue then
@@ -195,24 +214,28 @@ function Container:AddSlider(idx, info)
         local disabled = slider.Disabled
         local focused = valueBox:IsFocused()
         valueBox.BackgroundTransparency = focused and 0 or 1
+        valueStroke.Enabled = focused
         local valueToken = disabled and "TextFaint" or ((focused or dragging or hovered) and "Text" or "TextMuted")
         Theme.Bind(valueBox, { TextColor3 = valueToken })
         Theme.Bind(label, { TextColor3 = disabled and "TextFaint" or "Text" })
     end
 
-    -- Interaction state: the ring around the thumb, then the text.
+    -- Interaction state: track brightens and its hairline firms up on hover, the sheen lifts, the grip
+    -- widens a little while held.
     local function paintState(animate)
         local disabled = slider.Disabled
         local active = not disabled and (dragging or hovered)
-        local ringSize = (dragging and not disabled) and RING_DRAG or (active and RING_HOVER or THUMB)
-        local goal = {
-            Size = UDim2.fromOffset(ringSize, ringSize),
-            BackgroundTransparency = disabled and 1 or (dragging and 0.78 or (hovered and 0.86 or 1)),
-        }
+        Theme.Bind(track, { BackgroundColor3 = active and "Hover" or "SliderTrack" })
+        Theme.Bind(trackStroke, { Color = active and "BorderStrong" or "Border" })
+        local sheenGoal = { BackgroundTransparency = disabled and 1
+            or (dragging and SHEEN_DRAG or (hovered and SHEEN_HOVER or SHEEN_REST)) }
+        local gripGoal = { Size = UDim2.fromOffset((dragging and not disabled) and GRIP_W_DRAG or GRIP_W, gripH) }
         if animate then
-            Tween(ring, goal, "Fast")
+            Tween(sheen, sheenGoal, "Fast")
+            Tween(thumb, gripGoal, "Fast")
         else
-            ring.Size, ring.BackgroundTransparency = goal.Size, goal.BackgroundTransparency
+            sheen.BackgroundTransparency = sheenGoal.BackgroundTransparency
+            thumb.Size = gripGoal.Size
         end
         paintText()
     end
@@ -222,22 +245,37 @@ function Container:AddSlider(idx, info)
         local a = Theme.Get(disabled and "TextFaint" or "SliderStart")
         local b = Theme.Get(disabled and "TextFaint" or "SliderEnd")
         gradient.Color = ColorSequence.new(a, b)
-        base.BackgroundTransparency = disabled and 0.55 or 0
+        base.BackgroundTransparency = disabled and 0.6 or 0
         pattern.Visible = not disabled
         Theme.Bind(thumb, { BackgroundColor3 = disabled and "KnobOff" or "Knob" })
     end
 
-    local function paint(animate)
+    -- Places the fill and the grip. The fill runs from FILL_MIN to the full width; the grip's centre
+    -- sits GRIP_INSET in from the fill's end, so it travels from GRIP_INSET to width - GRIP_INSET.
+    place = function(animate)
         local range = slider.Max - slider.Min
         local alpha = range == 0 and 0 or (slider.Value - slider.Min) / range
-        -- The thumb travels from its own radius to the far end minus it, so it never overhangs the row;
-        -- the fill ends under the thumb's centre.
-        local r = THUMB / 2
-        local x = UDim.new(alpha, r - 2 * r * alpha)
-        local infoTween = animate and SLIDE or TweenInfo.new(0)
-        Tween(fill, { Size = UDim2.new(x, UDim.new(1, 0)) }, infoTween)
-        Tween(thumb, { Position = UDim2.new(x, UDim.new(0.5, 0)) }, infoTween)
-        Tween(ring, { Position = UDim2.new(x, UDim.new(0.5, 0)) }, infoTween)
+        local fillSize, gripPos
+        if localWidth > 0 then
+            local w = math.floor(FILL_MIN + alpha * (localWidth - FILL_MIN) + 0.5)
+            fillSize = UDim2.new(0, w, 1, 0)
+            gripPos = UDim2.new(0, w - GRIP_INSET, 0.5, 0)
+        else
+            local offset = math.floor(FILL_MIN * (1 - alpha) + 0.5)
+            fillSize = UDim2.new(alpha, offset, 1, 0)
+            gripPos = UDim2.new(alpha, offset - GRIP_INSET, 0.5, 0)
+        end
+        local tweenInfo = (animate and not instant) and SLIDE or INSTANT
+        Tween(fill, { Size = fillSize }, tweenInfo)
+        Tween(thumb, { Position = gripPos }, tweenInfo)
+        if tweenInfo == INSTANT then
+            fill.Size = fillSize
+            thumb.Position = gripPos
+        end
+    end
+
+    local function paint(animate)
+        place(animate)
         if not valueBox:IsFocused() then valueBox.Text = displayValue() end
         paintFill()
         paintText()
@@ -278,10 +316,7 @@ function Container:AddSlider(idx, info)
         self.Disabled = disabled == true
         valueBox.TextEditable = not self.Disabled
         if self.Disabled and valueBox:IsFocused() then valueBox:ReleaseFocus() end
-        if self.Disabled and dragging then
-            dragging = false
-            thumb.Size = UDim2.fromOffset(THUMB, THUMB)
-        end
+        if self.Disabled then dragging = false end
         paint(false)
         paintState(false)
     end
@@ -289,22 +324,23 @@ function Container:AddSlider(idx, info)
     -- Dragging ------------------------------------------------------------------------------------
     local hit = Hitbox(trackHolder, 4)
 
+    -- Maps the pointer to the grip's centre.
     local function fromPoint(x)
         local width = track.AbsoluteSize.X
         if width <= 0 then return end
-        local unit = track.AbsoluteSize.Y / TRACK_H
+        local unit = track.AbsoluteSize.Y / trackH
         if unit <= 0 then unit = Library.DPIScale end
-        local inset = (THUMB / 2) * unit
-        local span = width - inset * 2
+        local span = width - FILL_MIN * unit
         local alpha = 0
-        if span > 0 then alpha = U.Clamp((x - track.AbsolutePosition.X - inset) / span, 0, 1) end
+        if span > 0 then
+            alpha = U.Clamp((x - track.AbsolutePosition.X - GRIP_INSET * unit) / span, 0, 1)
+        end
         slider:SetValue(slider.Min + (slider.Max - slider.Min) * alpha)
     end
 
     hit.InputBegan:Connect(function(input)
         if slider.Disabled or not U.IsPointer(input) then return end
         dragging = true
-        Tween(thumb, { Size = UDim2.fromOffset(THUMB + 2, THUMB + 2) }, "Fast")
         paintState(true)
         fromPoint(input.Position.X)
     end)
@@ -317,12 +353,16 @@ function Container:AddSlider(idx, info)
         paintState(true)
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then fromPoint(input.Position.X) end
+        if dragging and U.IsMove(input) then
+            -- While held, the fill and value track the pointer with no easing.
+            instant = true
+            fromPoint(input.Position.X)
+            instant = false
+        end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if dragging and U.IsPointer(input) then
             dragging = false
-            Tween(thumb, { Size = UDim2.fromOffset(THUMB, THUMB) }, "Fast")
             paintState(true)
         end
     end)
@@ -342,8 +382,12 @@ function Container:AddSlider(idx, info)
         paintText()
     end)
 
-    Theme.OnRefresh(function() paint(false) end)
+    Theme.OnRefresh(function()
+        paint(false)
+        paintState(false)
+    end)
     paint(false)
+    paintState(false)
     if slider.Disabled then slider:SetDisabled(true) end
 
     if idx then Library.Options[idx] = slider end
