@@ -6030,10 +6030,12 @@ end
 --   cap   (the lip colour, stroke, min size)
 --   face  (the key's top surface, 2 px shorter than the cap)
 --   label (key text, centred on the face; direct child of cap)
+-- The cap's width comes from an invisible copy of the text plus padding, while the visible label spans
+-- the whole cap, so a one-letter key is centred on a min-width cap instead of sitting 2 px left.
 function Fable.KeyCap(props)
     local height = props.Height or 24
     local minWidth = props.MinWidth or 32
-    local radius = props.Radius or 7
+    local radius = props.Radius or 8
     local lip = props.Lip or 2
     local cap = Create("Frame", {
         Name = props.Name or "KeyCap",
@@ -6059,18 +6061,30 @@ function Fable.KeyCap(props)
     Corner(face, radius)
     local label = Text({
         Name = "Key",
-        Size = UDim2.new(0, 0, 1, -lip),
-        AutomaticSize = Enum.AutomaticSize.X,
+        Size = UDim2.new(1, 0, 1, -lip),
         Text = props.Text or "",
         TextSize = props.TextSize or 12,
         Weight = "SemiBold",
         Color = "TextMuted",
         TextXAlignment = Enum.TextXAlignment.Center,
+        RichText = false,
         ZIndex = 2,
         Parent = cap,
     })
     local pad = props.PadX or 10
-    Padding(label, 0, pad, 0, pad)
+    local sizer = Box({ Name = "Sizer", Size = UDim2.fromOffset(0, height - lip), AutomaticSize = Enum.AutomaticSize.X, Parent = cap })
+    local measure = Text({
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Text = label.Text,
+        TextSize = props.TextSize or 12,
+        Weight = "SemiBold",
+        RichText = false,
+        TextTransparency = 1,
+        Parent = sizer,
+    })
+    Padding(measure, 0, pad, 0, pad)
+    label:GetPropertyChangedSignal("Text"):Connect(function() measure.Text = label.Text end)
     return cap, face, label, stroke
 end
 
@@ -6123,9 +6137,29 @@ do
     })
     local rule = Create("Frame", { Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = 2, Parent = frame })
     Theme.Bind(rule, { BackgroundColor3 = "Border" })
-    local body = Box({ Name = "Body", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 3, Parent = frame })
+    -- The body grows with its rows up to eight of them (6 + 8 x 30 - 2 + 6 = 250 px), then scrolls, so a
+    -- script with many binds never pushes the card off the screen.
+    local body = Create("ScrollingFrame", {
+        Name = "Body",
+        Size = UDim2.new(1, 0, 0, 40),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 2,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 3,
+        Parent = frame,
+    })
+    Theme.Bind(body, { ScrollBarImageColor3 = "BorderStrong" })
     Padding(body, 6, 6, 6, 6)
-    List(body, 2)
+    local bodyLayout = List(body, 2)
+    local function fitBody()
+        local content = math.floor(bodyLayout.AbsoluteContentSize.Y / (Library.DPIScale or 1) + 0.5)
+        body.Size = UDim2.new(1, 0, 0, math.min(math.max(content, 28) + 12, 250))
+    end
+    bodyLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(fitBody)
+    fitBody()
     local none = Text({
         Size = UDim2.new(1, 0, 0, 28),
         Text = "No keybinds",
@@ -6283,9 +6317,9 @@ function Fable.KeyPicker(parent, strip, idx, info)
     -- Keycap chip -------------------------------------------------------------------------------
     local chip, chipFace, chipLabel, chipStroke = Fable.KeyCap({
         Name = "KeyPicker",
-        Height = 24,
+        Height = Fable.Metrics.Accessory,
         MinWidth = 32,
-        Radius = 7,
+        Radius = Fable.Metrics.AccessoryRadius,
         TextSize = 12,
         PadX = 10,
         Visible = not picker.NoUI,
@@ -6380,12 +6414,15 @@ function Fable.KeyPicker(parent, strip, idx, info)
             Weight = "Medium",
             Color = "TextMuted",
             TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
             Parent = listRow,
         })
+        -- Right edge 6 px in, so with the body padding the keycaps end 12 px from the card's edge,
+        -- under the header's count; the names start at 14 px, under the header's title.
         local right = Box({
             Name = "Right",
             AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, -4, 0.5, 0),
+            Position = UDim2.new(1, -6, 0.5, 0),
             Size = UDim2.fromOffset(0, 20),
             AutomaticSize = Enum.AutomaticSize.X,
             Parent = listRow,
@@ -6406,12 +6443,20 @@ function Fable.KeyPicker(parent, strip, idx, info)
             Name = "Key",
             Height = 20,
             MinWidth = 26,
-            Radius = 6,
+            Radius = 7,
             TextSize = 11,
             PadX = 7,
             LayoutOrder = 2,
             Parent = right,
         })
+        -- The name takes whatever the mode and keycap leave (8 px gap), so long key names never overlap it.
+        local function fitName()
+            local width = right.AbsoluteSize.X / (Library.DPIScale or 1)
+            if width <= 0 then width = 98 end
+            picker._listName.Size = UDim2.new(1, -(8 + 8 + 6 + math.floor(width + 0.5)), 1, 0)
+        end
+        right:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitName)
+        fitName()
         picker._listKey = listKey
         picker._listFace = listFace
         picker._listCap = listCap
@@ -6587,6 +6632,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         paint()
     end)
     Tooltip.Attach(chipHit, function() return "Click to rebind  ·  right-click for mode" end)
+    Fable.FollowAnchor(menu, chip, function() Fable.Popup.Place(menu, chip, 136) end)
 
     -- Global input: run the bound behaviour.
     U.Connect(UserInputService.InputBegan, function(input, processed)
@@ -7431,6 +7477,7 @@ function Library:SetFont(font)
     if not family then return false end
     U.SetFamily(family)
     self.FontFamily = typeof(font) == "string" and font or tostring(family)
+    if family == "rbxasset://fonts/families/BuilderSans.json" then self.FontFamily = "BuilderSans" end
     self.Scheme.Font = Fable.Fonts.Regular
     return true
 end
@@ -7441,8 +7488,14 @@ end
 
 function Library:SetDPIScale(percent)
     percent = tonumber(percent) or 100
+    if percent ~= percent then percent = 100 end
     if percent > 5 then percent = percent / 100 end
+    -- 30%..300%: a zero or negative scale would divide every pointer position by zero.
+    percent = U.Clamp(percent, 0.3, 3)
     self.DPIScale = percent
+    -- A popup or tooltip placed at the old scale would sit in the wrong spot, so close them.
+    Fable.Popup.Close()
+    Fable.Tooltip.Frame.Visible = false
     if self.Window then
         self.Window:_rescale()
     else
@@ -7454,6 +7507,7 @@ end
 -- Watermark: a small chip in the top-left corner (Linoria parity)
 -------------------------------------------------------------------------------------------------------
 do
+    -- 30 px tall, 12 px side insets, 8 px corners like the groupboxes; a 6 px accent dot leads the text.
     local chip = Create("Frame", {
         Name = "Watermark",
         Position = UDim2.fromOffset(18, 18),
@@ -7466,7 +7520,7 @@ do
     })
     Theme.Bind(chip, { BackgroundColor3 = "Surface" })
     Corner(chip, 8)
-    Stroke(chip, "Border")
+    local stroke = Stroke(chip, "Border")
     Padding(chip, 0, 12, 0, 12)
     local layout = List(chip, 8, Enum.FillDirection.Horizontal)
     layout.VerticalAlignment = Enum.VerticalAlignment.Center
@@ -7482,9 +7536,36 @@ do
         LayoutOrder = 2,
         Parent = chip,
     })
-    U.Draggable(chip, Hitbox(chip, 31))
+    local hit = Hitbox(chip, 31)
+    U.Draggable(chip, hit)
+    -- Hover lifts the hairline a step, like every other surface you can grab.
+    hit.MouseEnter:Connect(function() Fable.TweenBind(stroke, { Color = "BorderStrong" }, Fable.Motion.Hover) end)
+    hit.MouseLeave:Connect(function() Fable.TweenBind(stroke, { Color = "Border" }, Fable.Motion.Hover) end)
     Library.Watermark = chip
     Library.WatermarkText = label
+
+    -- Showing and hiding fade the chip, its hairline, dot and text together (no CanvasGroup, so the
+    -- always-on text stays as crisp as the rest of the interface).
+    local parts = { { chip, "BackgroundTransparency" }, { stroke, "Transparency" }, { dot, "BackgroundTransparency" }, { label, "TextTransparency" } }
+    local ticket = 0
+    function Fable.FadeWatermark(visible)
+        ticket = ticket + 1
+        local mine = ticket
+        if visible then
+            if not chip.Visible then
+                for _, part in ipairs(parts) do part[1][part[2]] = 1 end
+                chip.Visible = true
+            end
+            for _, part in ipairs(parts) do Tween(part[1], { [part[2]] = 0 }, Fable.Motion.State) end
+        elseif chip.Visible then
+            for _, part in ipairs(parts) do Tween(part[1], { [part[2]] = 1 }, Fable.Motion.Close) end
+            task.delay(Fable.Motion.Close.Time, function()
+                if mine ~= ticket or chip.Parent == nil then return end
+                chip.Visible = false
+                for _, part in ipairs(parts) do part[1][part[2]] = 0 end
+            end)
+        end
+    end
 end
 
 function Library:SetWatermark(text)
@@ -7492,7 +7573,7 @@ function Library:SetWatermark(text)
 end
 
 function Library:SetWatermarkVisibility(visible)
-    self.Watermark.Visible = visible == true
+    Fable.FadeWatermark(visible == true)
 end
 
 -------------------------------------------------------------------------------------------------------
@@ -7544,6 +7625,8 @@ function Library:Unload()
     end
     pcall(function() ScreenGui:Destroy() end)
     if ENV.FableLibrary == self then ENV.FableLibrary = nil end
+    -- Otherwise the next load would keep handing out this dead copy through getgenv().Library.
+    if ENV.Library == self then ENV.Library = nil end
 end
 
 -- Restore the remembered theme, if any.
