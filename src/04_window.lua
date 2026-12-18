@@ -525,17 +525,20 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(headerRule, { BackgroundColor3 = "Border" })
 
+    -- Title (18 px rendered, 22 px line) over the description (14 px, 16 px line) with a 4 px gap: the
+    -- 42 px block sits exactly in the middle of the header, -21 .. +21 around its centre line.
+    local TITLE_Y, TITLE_ALONE_Y, DESCRIPTION_Y = -21, -11, 5
     local tabTitle = Text({
-        Position = UDim2.new(0, 0, 0.5, -19),
-        Size = UDim2.new(1, -260, 0, 20),
+        Position = UDim2.new(0, 0, 0.5, TITLE_Y),
+        Size = UDim2.new(1, -260, 0, 22),
         Text = "",
-        TextSize = 16,
+        TextSize = 17,
         Weight = "SemiBold",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = header,
     })
     local tabDescription = Text({
-        Position = UDim2.new(0, 0, 0.5, 2),
+        Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y),
         Size = UDim2.new(1, -260, 0, 16),
         Text = "",
         TextSize = 13,
@@ -622,8 +625,8 @@ function Library:CreateWindow(info)
         local ringStroke = Create("UIStroke", { Thickness = 1.5, Parent = ring })
         Theme.Bind(ringStroke, { Color = "TextFaint" })
         local handle = Create("Frame", {
-            Position = UDim2.fromOffset(8, 10),
-            Size = UDim2.fromOffset(5, 1.5),
+            Position = UDim2.fromOffset(8, 9),
+            Size = UDim2.fromOffset(5, 2),
             Rotation = 45,
             BorderSizePixel = 0,
             Parent = lens,
@@ -676,6 +679,7 @@ function Library:CreateWindow(info)
         ZIndex = 5,
         Parent = root,
     })
+    local gripDots = {}
     for index, offset in ipairs({ { 10, 4 }, { 10, 10 }, { 4, 10 } }) do
         local dot = Create("Frame", {
             Position = UDim2.fromOffset(offset[1] - 1, offset[2] - 1),
@@ -687,8 +691,17 @@ function Library:CreateWindow(info)
         })
         Corner(dot, 1)
         Theme.Bind(dot, { BackgroundColor3 = "TextFaint" })
+        gripDots[index] = dot
     end
     local gripHit = Hitbox(grip, 6)
+    -- The dots brighten while the grip is hovered or held.
+    local gripHovered, gripHeld = false, false
+    local function paintGrip()
+        local token = (gripHovered or gripHeld) and "Text" or "TextFaint"
+        for _, dot in ipairs(gripDots) do Fable.TweenToken(dot, "BackgroundColor3", token, Fable.Motion.Hover) end
+    end
+    gripHit.MouseEnter:Connect(function() gripHovered = true paintGrip() end)
+    gripHit.MouseLeave:Connect(function() gripHovered = false paintGrip() end)
 
     -- Dragging (brand area and header) and resizing --------------------------------------------------
     local brandHit = Hitbox(brand, 2)
@@ -715,6 +728,8 @@ function Library:CreateWindow(info)
         gripHit.InputBegan:Connect(function(input)
             if not U.IsPointer(input) then return end
             resizing = true
+            gripHeld = true
+            paintGrip()
             startPoint = Vector2.new(input.Position.X, input.Position.Y)
             startSize = root.AbsoluteSize / Library.DPIScale
         end)
@@ -726,7 +741,11 @@ function Library:CreateWindow(info)
             root.Size = UDim2.fromOffset(math.floor(w), math.floor(h))
         end)
         U.Connect(UserInputService.InputEnded, function(input)
-            if U.IsPointer(input) then resizing = false end
+            if U.IsPointer(input) and resizing then
+                resizing = false
+                gripHeld = false
+                paintGrip()
+            end
         end)
     end
     if info.Resizable == false then grip.Visible = false end
@@ -1396,6 +1415,12 @@ function Library:CreateWindow(info)
     function Window:SetTitle(text)
         self.Title = tostring(text)
         titleLabel.Text = self.Title
+        -- Without a logo the pill shows the title too.
+        if not self.Logo then
+            buildPillMark()
+            layoutPill()
+        end
+        if Fable.MobileLetter then Fable.MobileLetter.Text = string.upper(string.sub(self.Title, 1, 1)) end
     end
 
     -- The script's footer text no longer takes the footer's second line (that shows the discord);
@@ -1492,10 +1517,27 @@ function Library:CreateWindow(info)
     end
 
     -- Header text follows the active tab.
+    -- The header text eases in (fade and a 4 px rise) when the tab changes, instead of jumping.
+    local headerTab
     function Window:_showHeader(tab)
+        local changed = headerTab ~= nil and headerTab ~= tab
+        headerTab = tab
         tabTitle.Text = tab.Name
         tabDescription.Text = tab.Description or ""
-        tabTitle.Position = (tab.Description and tab.Description ~= "") and UDim2.new(0, 0, 0.5, -19) or UDim2.new(0, 0, 0.5, -10)
+        local hasDescription = tab.Description ~= nil and tab.Description ~= ""
+        local titleY = hasDescription and TITLE_Y or TITLE_ALONE_Y
+        tabDescription.Visible = hasDescription
+        if not changed then
+            tabTitle.Position = UDim2.new(0, 0, 0.5, titleY)
+            tabDescription.Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y)
+            return
+        end
+        local info = Fable.Motion.State
+        tabTitle.TextTransparency, tabDescription.TextTransparency = 1, 1
+        tabTitle.Position = UDim2.new(0, 0, 0.5, titleY + 4)
+        tabDescription.Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y + 4)
+        Tween(tabTitle, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, titleY) }, info)
+        Tween(tabDescription, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y) }, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.03))
     end
 
     if self.IsMobile then Fable.CreateMobileButton() end
