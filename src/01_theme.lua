@@ -85,6 +85,9 @@ function Theme.Derive(base)
     t.Pattern = Color3.new(1, 1, 1)
     t.PatternTransparency = light and 0.78 or 0.84
     t.SliderTrack = light and t.Elevated:Lerp(t.Text, 0.06) or t.Elevated
+    -- Text and hairlines laid over the slider gradient (the minimised pill): white on every theme.
+    t.OnGradient = Color3.new(1, 1, 1)
+    t.OnGradientDanger = Color3.fromRGB(255, 190, 194)
     t.Glow = t.SliderEnd
     t.Shadow = Color3.new(0, 0, 0)
     t.ShadowTransparency = light and 0.86 or 0.55

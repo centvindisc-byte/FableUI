@@ -685,7 +685,7 @@ test("menu keybind hides and shows the window", function()
     end
 end)
 
-test("minimise pill: audio bars, ping and pill text", function()
+test("minimise pill: gradient fill, ping and pill text", function()
     local L = lib()
     local W = L.Window
     if not W._PingLabel then M.note("pill test skipped: no ping label") return end
@@ -695,9 +695,16 @@ test("minimise pill: audio bars, ping and pill text", function()
     check(string.find(W._PingLabel.Text, "42", 1, true) and string.find(W._PingLabel.Text, "ms", 1, true), "ping reads 42 ms, got " .. tostring(W._PingLabel.Text))
     local text = W._PillLabel.Text
     check(string.find(text, "KEYLESS", 1, true) and string.find(text, "discord.gg/fablehub", 1, true), "default pill text, got " .. tostring(text))
-    for _, bar in ipairs(W._PillBars) do
-        local h = bar.Size.Y.Offset
-        check(h >= 4 and h <= 16, "bar height in range, got " .. tostring(h))
+    check(W._PillBars == nil, "audio bars removed from the pill")
+    local fill = W._PillFill
+    check(fill and fill.Name == "Fill", "pill has a gradient fill")
+    check(fill and fill:FindFirstChild("Gradient") and fill:FindFirstChild("Pixels"), "pill gradient and pixel layers exist")
+    if fill and fill:FindFirstChild("Gradient") then
+        local g = fill.Gradient:FindFirstChildOfClass("UIGradient")
+        local o1 = g.Offset.X
+        M.advance(0.4)
+        check(g.Offset.X ~= o1, "pill gradient flows while shown")
+        eq(fill.Gradient.Size.X.Offset, W.Pill.Size.X.Offset * 2, "pill gradient is twice the pill width")
     end
     local before = W.Pill.Size.X.Offset
     W:SetPillText("Hi")

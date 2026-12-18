@@ -162,6 +162,9 @@ function Theme.Derive(base)
     t.Pattern = Color3.new(1, 1, 1)
     t.PatternTransparency = light and 0.78 or 0.84
     t.SliderTrack = light and t.Elevated:Lerp(t.Text, 0.06) or t.Elevated
+    -- Text and hairlines laid over the slider gradient (the minimised pill): white on every theme.
+    t.OnGradient = Color3.new(1, 1, 1)
+    t.OnGradientDanger = Color3.fromRGB(255, 190, 194)
     t.Glow = t.SliderEnd
     t.Shadow = Color3.new(0, 0, 0)
     t.ShadowTransparency = light and 0.86 or 0.55
@@ -1829,16 +1832,16 @@ function Library:CreateWindow(info)
     end
     if info.Resizable == false then grip.Visible = false end
 
-    -- Minimise: the window folds into a floating "now playing" pill ------------------------------------
-    -- Left to right: animated audio bars, the Fable logo, a hairline, live ping, a hairline, then the
-    -- pill text ("KEYLESS | discord.gg/fablehub" by default, CreateWindow{ PillText = ... } to change).
+    -- Minimise: the window folds into a floating gradient pill ---------------------------------------
+    -- The pill wears the slider's fill: a flowing violet gradient under a crisp pixel grid, a soft
+    -- highlight sweeping through it and a faint light from above. On top, left to right: the Fable logo,
+    -- a hairline, live ping, a hairline, then the pill text ("KEYLESS | discord.gg/fablehub" by default,
+    -- CreateWindow{ PillText = ... } to change), all in white.
     -- Sequence: a veil in the window's own colour fades the content out, a plain capsule morphs from the
     -- window's rectangle into the pill (size, corner, fill and shadow together), then the pill's
     -- contents fade and slide in one column after another. Restoring plays it backwards.
     local PILL_H = 44
     local PILL_PAD, PILL_GAP = 14, 12
-    local BAR_COUNT, BAR_W, BAR_GAP, BAR_MIN, BAR_MAX = 4, 3, 2, 4, 16
-    local BARS_W = BAR_COUNT * BAR_W + (BAR_COUNT - 1) * BAR_GAP
     local PILL_LOGO_H = 18
     local PILL_LOGO_W = math.floor(PILL_LOGO_H * 640 / 139 + 0.5)
     local PILL_TEXT = 13
@@ -1875,10 +1878,6 @@ function Library:CreateWindow(info)
         return holder, face, shadow, corner, stroke
     end
 
-    local function tweenToken(instance, property, token)
-        Fable.TweenToken(instance, property, token, PILL_HOVER)
-    end
-
     local function hexOf(token)
         local c = Theme.Get(token) or Color3.new(1, 1, 1)
         return string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
@@ -1894,8 +1893,212 @@ function Library:CreateWindow(info)
     pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
     pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
     pillHolder.Visible = false
-    Theme.Bind(pillFace, { BackgroundColor3 = "Surface" })
+    Theme.Bind(pillFace, { BackgroundColor3 = "SliderStart" })
     local pillScale = Create("UIScale", { Scale = 1, Parent = pillHolder })
+    -- A white rim instead of the themed hairline: it reads as a lit edge on the gradient.
+    Theme.Unbind(pillStroke, "Color")
+    pillStroke.Color = Color3.new(1, 1, 1)
+
+    -- The gradient fill (everything for it lives in one table: CreateWindow is near Luau's local limit).
+    -- A CanvasGroup clips the gradient, pixels and highlights to the capsule. The gradient is twice the
+    -- pill's width and repeats every pill width, so sliding its Offset by half a turn loops seamlessly.
+    local PillFX = {
+        Pitch = 4, GroupRows = 7, Cycle = 3.2, Sweep = 0.55, SparkCount = 6,
+        StrokeRest = 0.8, StrokeHover = 0.62, ShineRest = 0.76, ShineHover = 0.64,
+        SheenRest = 0.88, SheenHover = 0.82, Scrim = 0.76,
+        Groups = {}, Sparks = {}, Width = -1, Hovered = false,
+    }
+    PillFX.Rest = { Stroke = PillFX.StrokeRest }
+    function PillFX.Canvas(props)
+        local ok, group = pcall(Instance.new, "CanvasGroup")
+        local isGroup = ok and group ~= nil
+        if not isGroup then group = Instance.new("Frame") end
+        group.BackgroundTransparency = 1
+        group.BorderSizePixel = 0
+        for key, value in pairs(props) do group[key] = value end
+        return group, isGroup
+    end
+    function PillFX.Layer(name, zindex, transparency, parent)
+        return Create("Frame", {
+            Name = name,
+            Size = UDim2.fromScale(1, 1),
+            BorderSizePixel = 0,
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BackgroundTransparency = transparency,
+            ZIndex = zindex,
+            Parent = parent,
+        })
+    end
+    function PillFX.Sequence(points)
+        local list = {}
+        for _, point in ipairs(points) do table.insert(list, NumberSequenceKeypoint.new(point[1], point[2])) end
+        return NumberSequence.new(list)
+    end
+    do
+        local fill, isGroup = PillFX.Canvas({ Name = "Fill", Size = UDim2.fromScale(1, 1), ZIndex = 21, Parent = pillFace })
+        PillFX.Fill, PillFX.IsGroup = fill, isGroup
+        if isGroup then
+            Corner(fill, PILL_H / 2)
+            PillFX.Base = PillFX.Layer("Gradient", 1, 0, fill)
+            PillFX.Gradient = Create("UIGradient", { Parent = PillFX.Base })
+        else
+            -- No CanvasGroup: the gradient goes on the face itself (still rounded), without the extras.
+            fill.Visible = false
+            pillFace.BackgroundColor3 = Color3.new(1, 1, 1)
+            Theme.Unbind(pillFace, "BackgroundColor3")
+            PillFX.Gradient = Create("UIGradient", { Parent = pillFace })
+        end
+        -- A faint dark scrim, a touch deeper at the bottom, so the white text stays crisp on the light end.
+        local scrim = PillFX.Layer("Scrim", 2, PillFX.Scrim, fill)
+        scrim.BackgroundColor3 = Color3.new(0, 0, 0)
+        Create("UIGradient", { Rotation = 90, Transparency = PillFX.Sequence({ { 0, 0.35 }, { 1, 0 } }), Parent = scrim })
+        -- The pixel grid: columns of white cells cut into rows by a hard-banded mask. A mask takes at most
+        -- seven rows, so the grid is stacked from bands of up to seven rows.
+        local pixels, pixelsIsGroup = PillFX.Canvas({ Name = "Pixels", Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = fill })
+        Create("UIGradient", {
+            Transparency = PillFX.Sequence({ { 0, 0 }, { 0.28, 0.45 }, { 0.72, 0.45 }, { 1, 0 } }),
+            Parent = pixels,
+        })
+        pixels.Visible = isGroup and pixelsIsGroup
+        PillFX.Pixels = pixels
+        -- Twinkling cells on the same grid (positioned by the loop).
+        for index = 1, PillFX.SparkCount do
+            local spark = Create("Frame", {
+                Name = "Spark",
+                Size = UDim2.fromOffset(PillFX.Pitch - 1, PillFX.Pitch - 1),
+                BorderSizePixel = 0,
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                BackgroundTransparency = 1,
+                ZIndex = 4,
+                Parent = fill,
+            })
+            PillFX.Sparks[index] = { Frame = spark, Start = 0, Length = 1, Column = -1, Row = 0 }
+        end
+        -- The highlight band: a soft white slash that sweeps across once per cycle.
+        PillFX.Shine = PillFX.Layer("Shine", 5, PillFX.ShineRest, fill)
+        PillFX.ShineGradient = Create("UIGradient", {
+            Rotation = 14,
+            Offset = Vector2.new(-1, 0),
+            Transparency = PillFX.Sequence({
+                { 0, 1 }, { 0.36, 1 }, { 0.47, 0.25 }, { 0.5, 0 }, { 0.53, 0.25 }, { 0.64, 1 }, { 1, 1 },
+            }),
+            Parent = PillFX.Shine,
+        })
+        -- A faint light from above, fading out by mid-height.
+        PillFX.Sheen = PillFX.Layer("Sheen", 6, PillFX.SheenRest, fill)
+        Create("UIGradient", { Rotation = 90, Transparency = PillFX.Sequence({ { 0, 0 }, { 0.55, 1 }, { 1, 1 } }), Parent = PillFX.Sheen })
+    end
+
+    -- Colours: start -> cool violet -> end -> warm orchid -> start, twice over the double-width gradient.
+    function PillFX.Paint()
+        -- The light end is pulled a little toward the deep end so white text keeps its contrast.
+        local a = Theme.Get("SliderStart")
+        local b = Theme.Get("SliderEnd"):Lerp(a, 0.28)
+        local h, sat, v = a:Lerp(b, 0.5):ToHSV()
+        local cool = Color3.fromHSV((h - 0.04) % 1, sat, math.min(1, v * 1.04))
+        local warm = Color3.fromHSV((h + 0.05) % 1, sat, math.min(1, v * 1.08))
+        local points = {}
+        for index, color in ipairs({ a, cool, b, warm, a, cool, b, warm, a }) do
+            points[index] = ColorSequenceKeypoint.new((index - 1) / 8, color)
+        end
+        PillFX.Gradient.Color = ColorSequence.new(points)
+        local patternT = tonumber(Theme.Get("PatternTransparency")) or 0.84
+        if PillFX.IsGroup then PillFX.Pixels.GroupTransparency = U.Clamp(patternT - (PillFX.Hovered and 0.12 or 0.06), 0, 1) end
+    end
+    PillFX.Paint()
+    Theme.OnRefresh(function() PillFX.Paint() end)
+
+    -- Hard-edged bands for one stack of pixel rows: opaque on cell rows, clear on the 1 px gaps.
+    function PillFX.RowMask(rows, pitch)
+        local span = rows * pitch - 1
+        local points = { { 0, 0 } }
+        for g = 1, rows - 1 do
+            local gap = g * pitch - 1
+            table.insert(points, { (gap - 0.5) / span, 0 })
+            table.insert(points, { (gap + 0.5) / span, 1 })
+            table.insert(points, { (gap + 1.5) / span, 0 })
+        end
+        table.insert(points, { 1, 0 })
+        return PillFX.Sequence(points)
+    end
+
+    -- Lays the gradient and the pixel grid out for the pill's width (whole local pixels).
+    function PillFX.Layout(width)
+        if width == PillFX.Width then return end
+        PillFX.Width = width
+        if PillFX.Base then PillFX.Base.Size = UDim2.new(0, width * 2, 1, 0) end
+        if not PillFX.Pixels.Visible then return end
+        local pitch = PillFX.Pitch
+        local rows = math.floor((PILL_H + 1) / pitch)
+        local span = rows * pitch - 1
+        PillFX.Top = math.floor((PILL_H - span) / 2)
+        PillFX.RowCount = rows
+        PillFX.ColumnCount = math.ceil(width / pitch)
+        local y, stack = PillFX.Top, 1
+        local remaining = rows
+        while remaining > 0 do
+            local count = math.min(PillFX.GroupRows, remaining)
+            local group = PillFX.Groups[stack]
+            if not group then
+                local frame = PillFX.Canvas({ Name = "Rows", Parent = PillFX.Pixels })
+                group = { Frame = frame, Mask = Create("UIGradient", { Rotation = 90, Parent = frame }), Columns = {}, Count = 0 }
+                PillFX.Groups[stack] = group
+            end
+            if group.Count ~= count then
+                group.Count = count
+                group.Mask.Transparency = PillFX.RowMask(count, pitch)
+            end
+            group.Frame.Visible = true
+            group.Frame.Position = UDim2.fromOffset(0, y)
+            group.Frame.Size = UDim2.fromOffset(width, count * pitch - 1)
+            for index = #group.Columns + 1, PillFX.ColumnCount do
+                group.Columns[index] = Create("Frame", {
+                    Position = UDim2.fromOffset((index - 1) * pitch, 0),
+                    Size = UDim2.new(0, pitch - 1, 1, 0),
+                    BorderSizePixel = 0,
+                    BackgroundColor3 = Color3.new(1, 1, 1),
+                    Parent = group.Frame,
+                })
+            end
+            for index, column in ipairs(group.Columns) do column.Visible = index <= PillFX.ColumnCount end
+            y = y + count * pitch
+            remaining = remaining - count
+            stack = stack + 1
+        end
+        for index = stack, #PillFX.Groups do PillFX.Groups[index].Frame.Visible = false end
+    end
+
+    -- One animation frame: colours flow, the highlight sweeps, a few cells twinkle.
+    function PillFX.Step(t)
+        local phase = (t % PillFX.Cycle) / PillFX.Cycle
+        if PillFX.Base then PillFX.Gradient.Offset = Vector2.new(phase * 0.5 - 0.5, 0) end
+        if not PillFX.IsGroup then return end
+        local sweep = phase / PillFX.Sweep
+        if sweep <= 1 then
+            local eased = sweep * sweep * (3 - 2 * sweep)
+            PillFX.ShineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
+        else
+            PillFX.ShineGradient.Offset = Vector2.new(-1, 0)
+        end
+        local columns, rows = PillFX.ColumnCount or 0, PillFX.RowCount or 0
+        if columns < 12 or rows <= 0 or not PillFX.Pixels.Visible then return end
+        local pitch = PillFX.Pitch
+        for _, spark in ipairs(PillFX.Sparks) do
+            local age = (t - spark.Start) / spark.Length
+            if age >= 1 or age < 0 or spark.Column < 0 then
+                local first = spark.Column < 0
+                -- Keep clear of the rounded ends, where the corner would clip a cell.
+                spark.Column = math.random(5, columns - 6)
+                spark.Row = math.random(0, rows - 1)
+                spark.Length = 0.8 + math.random() * 0.9
+                spark.Start = first and (t - math.random() * spark.Length) or t
+                spark.Frame.Position = UDim2.fromOffset(spark.Column * pitch, PillFX.Top + spark.Row * pitch)
+                age = (t - spark.Start) / spark.Length
+            end
+            local pulse = math.sin(math.pi * U.Clamp(age, 0, 1))
+            spark.Frame.BackgroundTransparency = 1 - 0.5 * pulse * pulse
+        end
+    end
 
     -- Each column of the pill lives in its own holder so it can slide in on its own beat.
     -- fades: { instance, property, resting value } for everything that fades with the column.
@@ -1914,33 +2117,7 @@ function Library:CreateWindow(info)
         return entry
     end
 
-    -- 1. Audio bars, bottom-aligned like a now-playing indicator, each tinted with the slider gradient.
-    local barsColumn = column("Bars", BARS_W, BAR_MAX)
-    local bars, barGradients = {}, {}
-    for index = 1, BAR_COUNT do
-        local bar = Create("Frame", {
-            Name = "Bar" .. index,
-            AnchorPoint = Vector2.new(0, 1),
-            Position = UDim2.new(0, (index - 1) * (BAR_W + BAR_GAP), 1, 0),
-            Size = UDim2.fromOffset(BAR_W, BAR_MIN + 4),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            BorderSizePixel = 0,
-            ZIndex = 23,
-            Parent = barsColumn.Frame,
-        })
-        Corner(bar, 2)
-        local gradient = Create("UIGradient", { Rotation = 90, Parent = bar })
-        bars[index], barGradients[index] = bar, gradient
-        table.insert(barsColumn.Fades, { bar, "BackgroundTransparency", 0 })
-    end
-    local function paintBars()
-        local sequence = ColorSequence.new(Theme.Get("SliderEnd"), Theme.Get("SliderStart"))
-        for _, gradient in ipairs(barGradients) do gradient.Color = sequence end
-    end
-    paintBars()
-    Theme.OnRefresh(paintBars)
-
-    -- 2. The logo (or the title, when there is no logo).
+    -- 1. The logo (or the title, when there is no logo).
     local logoColumn = column("Mark", PILL_LOGO_W, 22)
     local pillMarkObject
     local function buildPillMark()
@@ -1968,6 +2145,7 @@ function Library:CreateWindow(info)
                 Text = Window.Title,
                 TextSize = 14,
                 Weight = "SemiBold",
+                Color = "OnGradient",
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 ZIndex = 23,
                 Parent = logoColumn.Frame,
@@ -1985,12 +2163,12 @@ function Library:CreateWindow(info)
             ZIndex = 23,
             Parent = entry.Frame,
         })
-        Theme.Bind(line, { BackgroundColor3 = "BorderStrong" })
-        table.insert(entry.Fades, { line, "BackgroundTransparency", 0 })
+        Theme.Bind(line, { BackgroundColor3 = "OnGradient" })
+        table.insert(entry.Fades, { line, "BackgroundTransparency", 0.7 })
         return entry
     end
 
-    -- 3. Live ping: the number in Text (Danger when it gets high), "ms" in TextMuted.
+    -- 2. Live ping: the number in white (a soft red when it gets high), "ms" a little dimmer.
     local pingDivider = hairline("PingRule")
     local pingWidth = math.ceil(U.TextWidth("999 ms", PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
     local pingColumn = column("Ping", pingWidth, 20)
@@ -2000,7 +2178,7 @@ function Library:CreateWindow(info)
         Text = "",
         TextSize = PILL_TEXT,
         Weight = "Bold",
-        Color = "TextMuted",
+        Color = "OnGradient",
         TextXAlignment = Enum.TextXAlignment.Center,
         ZIndex = 23,
         Parent = pingColumn.Frame,
@@ -2009,8 +2187,8 @@ function Library:CreateWindow(info)
     local pingValue
     local function paintPing()
         local number = pingValue and tostring(pingValue) or "--"
-        local token = (pingValue and pingValue >= 250) and "Danger" or "Text"
-        pingLabel.Text = '<font color="' .. hexOf(token) .. '">' .. number .. "</font> ms"
+        local token = (pingValue and pingValue >= 250) and "OnGradientDanger" or "OnGradient"
+        pingLabel.Text = '<font color="' .. hexOf(token) .. '">' .. number .. '</font><font transparency="0.25"> ms</font>'
     end
     paintPing()
     Theme.OnRefresh(paintPing)
@@ -2027,7 +2205,7 @@ function Library:CreateWindow(info)
         return nil
     end
 
-    -- 4. The pill text: the part before the first "|" in AccentText, the rest in TextMuted.
+    -- 3. The pill text in white: the part before the first "|" at full strength, the rest a touch dimmer.
     local textDivider = hairline("TextRule")
     local textColumn = column("Text", 10, 20)
     local pillLabel = Text({
@@ -2036,7 +2214,7 @@ function Library:CreateWindow(info)
         Text = "",
         TextSize = PILL_TEXT,
         Weight = "Bold",
-        Color = "TextMuted",
+        Color = "OnGradient",
         ZIndex = 23,
         Parent = textColumn.Frame,
     })
@@ -2047,7 +2225,7 @@ function Library:CreateWindow(info)
         text = tostring(text)
         local lead, rest = string.match(text, "^%s*(.-)%s*|%s*(.-)%s*$")
         if lead and lead ~= "" then
-            pillLabel.Text = '<font color="' .. hexOf("AccentText") .. '">' .. escapeRich(lead) .. "</font>  |  " .. escapeRich(rest)
+            pillLabel.Text = escapeRich(lead) .. '<font transparency="0.3">  |  </font><font transparency="0.08">' .. escapeRich(rest) .. "</font>"
             textColumn.Width = math.ceil(U.TextWidth(lead .. "  |  " .. rest, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
         else
             pillLabel.Text = escapeRich(text)
@@ -2075,6 +2253,7 @@ function Library:CreateWindow(info)
         end
         pillW = math.floor(x + PILL_PAD + 0.5)
         pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
+        PillFX.Layout(pillW)
     end
 
     buildPillMark()
@@ -2111,9 +2290,11 @@ function Library:CreateWindow(info)
     local function pillChrome(alpha, tweenInfo)
         local goals = {
             { pillFace, "BackgroundTransparency", alpha },
-            { pillStroke, "Transparency", alpha },
+            { pillStroke, "Transparency", alpha >= 1 and 1 or (PillFX.Hovered and PillFX.StrokeHover or PillFX.StrokeRest) },
+            { PillFX.Fill, "GroupTransparency", alpha },
             { pillShadow, "ImageTransparency", alpha >= 1 and 1 or Theme.Get("ShadowTransparency") },
         }
+        if not PillFX.IsGroup then table.remove(goals, 3) end
         for _, goal in ipairs(goals) do
             if tweenInfo then
                 U.Tween(goal[1], { [goal[2]] = goal[3] }, tweenInfo)
@@ -2123,19 +2304,12 @@ function Library:CreateWindow(info)
         end
     end
 
-    -- One loop drives the bars (every frame) and the ping (twice a second), only while the pill shows.
-    local barPhases = { 0, 1.9, 3.7, 5.3 }
-    local barSpeeds = { { 6.1, 10.7 }, { 7.4, 9.3 }, { 5.3, 12.9 }, { 8.2, 11.1 } }
+    -- One loop drives the gradient (every frame) and the ping (twice a second), only while the pill shows.
     local nextPing = 0
     U.Connect(RunService.Heartbeat, function()
         if Library.Unloaded or not pillHolder.Visible then return end
         local now = os.clock()
-        for index, bar in ipairs(bars) do
-            local phase, speed = barPhases[index], barSpeeds[index]
-            local wave = 0.62 * math.sin(now * speed[1] + phase) + 0.38 * math.sin(now * speed[2] + phase * 1.7)
-            local height = math.floor(BAR_MIN + (BAR_MAX - BAR_MIN) * (0.5 + 0.5 * wave) + 0.5)
-            if bar.Size.Y.Offset ~= height then bar.Size = UDim2.fromOffset(BAR_W, height) end
-        end
+        PillFX.Step(now)
         if now >= nextPing then
             nextPing = now + 0.5
             local value = readPing()
@@ -2150,16 +2324,27 @@ function Library:CreateWindow(info)
     pillHit.Name = "PillHit"
     Tooltip.Attach(pillHit, function() return "Click to restore" end)
 
+    -- Hover: the rim, the sweeping highlight, the top light and the pixels all lift a little.
     local pillHovered = false
     local function paintPill(animate)
-        local strokeToken = pillHovered and "BorderStrong" or "Border"
-        local faceToken = pillHovered and "Elevated" or "Surface"
-        if animate then
-            tweenToken(pillStroke, "Color", strokeToken)
-            tweenToken(pillFace, "BackgroundColor3", faceToken)
-        else
-            Theme.Bind(pillStroke, { Color = strokeToken })
-            Theme.Bind(pillFace, { BackgroundColor3 = faceToken })
+        PillFX.Hovered = pillHovered
+        local goals = {
+            { pillStroke, { Transparency = pillHovered and PillFX.StrokeHover or PillFX.StrokeRest } },
+            { PillFX.Shine, { BackgroundTransparency = pillHovered and PillFX.ShineHover or PillFX.ShineRest } },
+            { PillFX.Sheen, { BackgroundTransparency = pillHovered and PillFX.SheenHover or PillFX.SheenRest } },
+        }
+        if PillFX.IsGroup then
+            local patternT = tonumber(Theme.Get("PatternTransparency")) or 0.84
+            table.insert(goals, { PillFX.Pixels, { GroupTransparency = U.Clamp(patternT - (pillHovered and 0.12 or 0.06), 0, 1) } })
+        end
+        for _, goal in ipairs(goals) do
+            if goal[1] then
+                if animate then
+                    U.Tween(goal[1], goal[2], PILL_HOVER)
+                else
+                    for key, value in pairs(goal[2]) do goal[1][key] = value end
+                end
+            end
         end
     end
     pillHit.MouseEnter:Connect(function() pillHovered = true paintPill(true) end)
@@ -2222,7 +2407,7 @@ function Library:CreateWindow(info)
         local p = pillHolder.Position
         return {
             X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
-            Fill = pillHovered and "Elevated" or "Surface", Radius = PILL_H / 2, Spread = 20, Drop = 6,
+            Fill = Theme.Get("SliderStart"):Lerp(Theme.Get("SliderEnd"), 0.35), Radius = PILL_H / 2, Spread = 20, Drop = 6,
         }
     end
 
@@ -2249,13 +2434,14 @@ function Library:CreateWindow(info)
         holder.Name = "FableMorph"
         holder.Position = UDim2.fromOffset(a.X, a.Y)
         holder.Size = UDim2.fromOffset(a.W, a.H)
-        face.BackgroundColor3 = Theme.Get(a.Fill)
+        local function fillOf(value) return typeof(value) == "Color3" and value or Theme.Get(value) end
+        face.BackgroundColor3 = fillOf(a.Fill)
         corner.CornerRadius = UDim.new(0, a.Radius)
         shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
         shadow.Position = UDim2.new(0.5, 0, 0.5, a.Drop)
         ghost = holder
         U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
-        U.Tween(face, { BackgroundColor3 = Theme.Get(b.Fill) }, MORPH)
+        U.Tween(face, { BackgroundColor3 = fillOf(b.Fill) }, MORPH)
         U.Tween(corner, { CornerRadius = UDim.new(0, b.Radius) }, MORPH)
         local last = U.Tween(shadow, {
             Size = UDim2.new(1, b.Spread * 2, 1, b.Spread * 2),
@@ -2484,7 +2670,7 @@ function Library:CreateWindow(info)
     Window._PillHit = pillHit
     Window._PillLabel = pillLabel
     Window._PingLabel = pingLabel
-    Window._PillBars = bars
+    Window._PillFill = PillFX.Fill
 
     Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
     Window.SearchBox = searchBox
