@@ -2456,24 +2456,36 @@ function Fable.NewTab(window, name, icon, description)
         Parent = button,
     })
     local hit = Hitbox(button, 2)
-    local hovered = false
+    local hovered, pressed = false, false
+    -- Press sink: the whole button scales down a touch while held.
+    local sink = Create("UIScale", { Parent = button })
 
     local function paint(animate)
         local active = window.ActiveTab == tab
-        local info = animate and U.Ease.Base or TweenInfo.new(0)
-        Theme.Bind(label, { TextColor3 = active and "Text" or (hovered and "Text" or "TextMuted") })
-        if iconLabel:IsA("ImageLabel") then
-            Theme.Bind(iconLabel, { ImageColor3 = active and "AccentText" or (hovered and "Text" or "TextMuted") })
+        local motion = Fable.Motion
+        local info = animate and motion.State or TweenInfo.new(0)
+        local textToken = (active or hovered) and "Text" or "TextMuted"
+        local iconToken = active and "AccentText" or (hovered and "Text" or "TextMuted")
+        local iconProp = iconLabel:IsA("ImageLabel") and "ImageColor3" or "TextColor3"
+        if animate then
+            Fable.TweenBind(label, { TextColor3 = textToken }, motion.Hover)
+            Fable.TweenBind(iconLabel, { [iconProp] = iconToken }, info)
         else
-            Theme.Bind(iconLabel, { TextColor3 = active and "AccentText" or (hovered and "Text" or "TextMuted") })
+            Theme.Bind(label, { TextColor3 = textToken })
+            Theme.Bind(iconLabel, { [iconProp] = iconToken })
         end
         Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
         Tween(tileStroke, { Transparency = active and 0.6 or 1 }, info)
-        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.5 or 1) }, info)
+        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.5 or 1) }, animate and motion.Hover or info)
+        -- The label leans 2 px right on hover, then settles back.
+        Tween(label, { Position = UDim2.fromOffset((hovered and not active) and 44 or 42, 0) }, animate and motion.State or info)
+        Tween(sink, { Scale = pressed and 0.97 or 1 }, animate and motion.Press or info)
     end
     tab._paint = paint
     hit.MouseEnter:Connect(function() hovered = true paint(true) end)
-    hit.MouseLeave:Connect(function() hovered = false paint(true) end)
+    hit.MouseLeave:Connect(function() hovered = false pressed = false paint(true) end)
+    hit.MouseButton1Down:Connect(function() pressed = true paint(true) end)
+    hit.MouseButton1Up:Connect(function() pressed = false paint(true) end)
     hit.MouseButton1Click:Connect(function() tab:Show() end)
 
     -- Page -----------------------------------------------------------------------------------------
@@ -2567,9 +2579,14 @@ function Tab:Show()
         tab._paint(true)
     end
     window:_showHeader(self)
-    -- A short rise on the incoming page; nothing else moves.
+    -- The incoming page rises 8 px while its boxes fade in one after another (30 ms apart).
     self.Columns.Position = UDim2.fromOffset(0, 8)
-    Tween(self.Columns, { Position = UDim2.new() }, "Base")
+    Tween(self.Columns, { Position = UDim2.new() }, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+    if previous then
+        for index, box in ipairs(self.Boxes) do
+            if box.Veil then Fable.Reveal(box.Veil, math.min(index - 1, 6) * 0.03, 0.22) end
+        end
+    end
     if window.SearchBox and window.SearchBox.Text ~= "" then
         self:ApplySearch(window.SearchBox.Text)
     end
@@ -2643,6 +2660,43 @@ end
 
 function Tab:_refreshBoxes()
     if self._query and self._query ~= "" then self:ApplySearch(self._query) end
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Veil: a cover in the surface colour that fades away, so a box's contents fade in as one piece
+-- without touching any element's own transparency. It rests hidden at zero size.
+-------------------------------------------------------------------------------------------------------
+function Fable.Veil(host, token, radius)
+    local veil = Create("Frame", {
+        Name = "Veil",
+        Size = UDim2.fromOffset(0, 0),
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        Visible = false,
+        ZIndex = 40,
+        Parent = host,
+    })
+    Theme.Bind(veil, { BackgroundColor3 = token or "Surface" })
+    if radius and radius > 0 then Corner(veil, radius) end
+    return veil
+end
+
+local veilTickets = setmetatable({}, { __mode = "k" })
+function Fable.Reveal(veil, delay, duration)
+    if not veil or veil.Parent == nil or Library.Unloaded then return end
+    delay, duration = delay or 0, duration or 0.2
+    local ticket = (veilTickets[veil] or 0) + 1
+    veilTickets[veil] = ticket
+    veil.Size = UDim2.fromScale(1, 1)
+    veil.BackgroundTransparency = 0
+    veil.Visible = true
+    Tween(veil, { BackgroundTransparency = 1 },
+        TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, delay))
+    task.delay(delay + duration, function()
+        if veilTickets[veil] ~= ticket or veil.Parent == nil then return end
+        veil.Visible = false
+        veil.Size = UDim2.fromOffset(0, 0)
+    end)
 end
 
 -------------------------------------------------------------------------------------------------------
@@ -2724,6 +2778,7 @@ function Tab:AddGroupbox(side, name, icon)
     local box = Fable.NewContainer(content, self)
     box.Name = tostring(name or "Groupbox")
     box.Frame = frame
+    box.Veil = Fable.Veil(frame, "Surface", 8)
     box.Title = title
     box.Side = side
     function box:SetTitle(text)
@@ -2795,13 +2850,19 @@ function Tab:AddTabbox(side, name)
         local width = 1 / count
         for _, page in ipairs(tabbox.Tabs) do
             page.Button.Size = UDim2.new(width, 0, 1, 0)
-            Theme.Bind(page.Label, { TextColor3 = page == active and "Text" or "TextMuted" })
+            local token = (page == active or page._hovered) and "Text" or "TextMuted"
+            if animate then Fable.TweenBind(page.Label, { TextColor3 = token }, Fable.Motion.Hover)
+            else Theme.Bind(page.Label, { TextColor3 = token }) end
         end
         local goal = {
             Position = UDim2.new(width * (index - 1), 3, 0, 3),
             Size = UDim2.new(width, -6, 1, -6),
         }
-        if animate then Tween(pill, goal, "Base") else pill.Position, pill.Size = goal.Position, goal.Size end
+        if animate then
+            Tween(pill, goal, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+        else
+            pill.Position, pill.Size = goal.Position, goal.Size
+        end
     end
 
     function tabbox:AddTab(tabName)
@@ -2833,6 +2894,8 @@ function Tab:AddTabbox(side, name)
         page.Button = button
         function page:Show() tabbox:Select(page) end
         button.MouseButton1Click:Connect(function() tabbox:Select(page) end)
+        button.MouseEnter:Connect(function() page._hovered = true layoutPill(true) end)
+        button.MouseLeave:Connect(function() page._hovered = false layoutPill(true) end)
         table.insert(self.Tabs, page)
         if not self.Active then self.Active = page content.Visible = true end
         layoutPill(false)
@@ -2845,10 +2908,12 @@ function Tab:AddTabbox(side, name)
         self.Active = page
         page.Content.Visible = true
         layoutPill(true)
+        Fable.Reveal(tabbox.Veil, 0, 0.18)
     end
 
     function tabbox:SetVisible(visible) frame.Visible = visible ~= false end
 
+    tabbox.Veil = Fable.Veil(body, "Surface", 8)
     table.insert(self.Boxes, tabbox)
     self.Tabboxes[tabbox.Name] = tabbox
     return tabbox
@@ -2868,7 +2933,7 @@ function Container:AddDependencyBox()
         LayoutOrder = self:NextOrder(),
         Parent = self.Content,
     })
-    List(frame, 4)
+    local depLayout = List(frame, 4)
 
     local box = Fable.NewContainer(frame, self.Tab, self)
     box.Type = "DependencyBox"
@@ -2907,13 +2972,46 @@ function Container:AddDependencyBox()
         -- A parent dependency box that is hidden hides everything nested in it.
         local parent = self.Parent
         if parent and parent.Type == "DependencyBox" and parent.Visible == false then visible = false end
+        local was = self.Visible
         self.Visible = visible
         Fable.RefreshElement(self)
+        self:_motion(was, visible)
+    end
+
+    -- Opening a dependency box unfolds it: the height grows from 0 to its contents (clipped meanwhile),
+    -- then hands back to automatic sizing. Hiding is immediate so the layout never lags behind.
+    local expandTicket = 0
+    local function settle()
+        frame.AutomaticSize = Enum.AutomaticSize.Y
+        frame.ClipsDescendants = false
+        frame.Size = UDim2.new(1, 0, 0, 0)
+    end
+    function box:_motion(was, visible)
+        if was == visible then return end
+        expandTicket = expandTicket + 1
+        if not visible or Library.Unloaded or not frame.Visible then settle() return end
+        local ticket = expandTicket
+        frame.AutomaticSize = Enum.AutomaticSize.None
+        frame.ClipsDescendants = true
+        frame.Size = UDim2.new(1, 0, 0, 0)
+        local connection
+        connection = Library:GiveSignal(RunService.Heartbeat:Connect(function()
+            connection:Disconnect()
+            if ticket ~= expandTicket or Library.Unloaded or frame.Parent == nil then return end
+            local height = math.floor(depLayout.AbsoluteContentSize.Y / Library.DPIScale + 0.5)
+            if height <= 0 then settle() return end
+            Tween(frame, { Size = UDim2.new(1, 0, 0, height) }, Fable.Motion.State)
+            task.delay(Fable.Motion.State.Time, function()
+                if ticket == expandTicket and frame.Parent then settle() end
+            end)
+        end))
     end
 
     function box:SetVisible(visible)
+        local was = self.Visible
         self.Visible = visible ~= false
         Fable.RefreshElement(self)
+        self:_motion(was, self.Visible)
     end
 
     table.insert(Library.DependencyBoxes, box)
@@ -3698,6 +3796,8 @@ local SliderFX = {
     PixelLift = { Rest = 0.1, Hover = 0.16, Drag = 0.2 },
     Shine = { Rest = 0.74, Hover = 0.64, Drag = 0.58 },
     SparkPeak = { Rest = 0.42, Hover = 0.55, Drag = 0.62 },
+    Edge = { Rest = 0.86, Hover = 0.78, Drag = 0.72 },   -- leading-edge glow (transparency)
+    EdgeWidth = 30,
 }
 Fable.SliderFX = SliderFX
 
@@ -3929,6 +4029,28 @@ function Container:AddSlider(idx, info)
         sparks[index] = { Frame = spark, Start = 0, Length = 1, Column = -1, Row = 0 }
     end
 
+    -- The leading edge glows softly and breathes; it peaks just behind the grip so the grip keeps
+    -- its contrast. Driven by the shared loop (no tween), which eases it toward the state's level.
+    local edge = Create("Frame", {
+        Name = "Edge",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, SliderFX.EdgeWidth, 1, 0),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = SliderFX.Edge.Rest,
+        ZIndex = 4,
+        Parent = fill,
+    })
+    Create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.68, 0),
+            NumberSequenceKeypoint.new(1, 0.45),
+        }),
+        Parent = edge,
+    })
+
     -- The highlight band: a soft white slash that sweeps across the fill once per cycle.
     local shine = Create("Frame", {
         Name = "Shine",
@@ -4076,7 +4198,7 @@ function Container:AddSlider(idx, info)
 
     -- Interaction state: track brightens and its hairline firms up on hover, the sheen lifts, the grip
     -- widens a little while held, and the pixels, highlight band and edge sparkle glow a little more.
-    local fx = { Peak = SliderFX.SparkPeak.Rest }
+    local fx = { Peak = SliderFX.SparkPeak.Rest, Edge = SliderFX.Edge.Rest, EdgeNow = SliderFX.Edge.Rest, Last = nil }
     local function paintState(animate)
         local disabled = slider.Disabled
         local active = not disabled and (dragging or hovered)
@@ -4090,6 +4212,11 @@ function Container:AddSlider(idx, info)
         local pixelGoal = { GroupTransparency = U.Clamp(patternT - SliderFX.PixelLift[level], 0, 1) }
         local shineGoal = { BackgroundTransparency = SliderFX.Shine[level] }
         fx.Peak = SliderFX.SparkPeak[level]
+        fx.Edge = SliderFX.Edge[level]
+        if not animate then
+            fx.EdgeNow = fx.Edge
+            edge.BackgroundTransparency = fx.Edge
+        end
         if animate then
             Tween(sheen, sheenGoal, "Fast")
             Tween(thumb, gripGoal, "Fast")
@@ -4135,6 +4262,7 @@ function Container:AddSlider(idx, info)
         depth.Visible = not disabled
         pixels.Visible = not disabled and pixelsIsGroup and rowsIsGroup
         shine.Visible = not disabled
+        edge.Visible = not disabled
         for _, spark in ipairs(sparks) do spark.Frame.Visible = not disabled end
         Theme.Bind(thumb, { BackgroundColor3 = disabled and "KnobOff" or "Knob" })
     end
@@ -4153,6 +4281,11 @@ function Container:AddSlider(idx, info)
         else
             shineGradient.Offset = Vector2.new(-1, 0)
         end
+        -- Leading-edge glow: eases toward the hover/drag level (about 0.12 s) and breathes gently.
+        local dt = fx.Last and math.min(math.max(t - fx.Last, 0), 0.1) or 0
+        fx.Last = t
+        fx.EdgeNow = fx.EdgeNow + (fx.Edge - fx.EdgeNow) * math.min(1, dt * 14)
+        edge.BackgroundTransparency = U.Clamp(fx.EdgeNow + 0.045 * math.sin(t * 2.4), 0, 1)
         -- Edge sparkle: a few grid cells just behind the grip fade in and out, then hop elsewhere.
         local unit = track.AbsoluteSize.Y / trackH
         if unit <= 0 or grid.Rows <= 0 then return end

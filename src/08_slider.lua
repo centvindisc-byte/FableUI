@@ -30,6 +30,8 @@ local SliderFX = {
     PixelLift = { Rest = 0.1, Hover = 0.16, Drag = 0.2 },
     Shine = { Rest = 0.74, Hover = 0.64, Drag = 0.58 },
     SparkPeak = { Rest = 0.42, Hover = 0.55, Drag = 0.62 },
+    Edge = { Rest = 0.86, Hover = 0.78, Drag = 0.72 },   -- leading-edge glow (transparency)
+    EdgeWidth = 30,
 }
 Fable.SliderFX = SliderFX
 
@@ -261,6 +263,28 @@ function Container:AddSlider(idx, info)
         sparks[index] = { Frame = spark, Start = 0, Length = 1, Column = -1, Row = 0 }
     end
 
+    -- The leading edge glows softly and breathes; it peaks just behind the grip so the grip keeps
+    -- its contrast. Driven by the shared loop (no tween), which eases it toward the state's level.
+    local edge = Create("Frame", {
+        Name = "Edge",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, SliderFX.EdgeWidth, 1, 0),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = SliderFX.Edge.Rest,
+        ZIndex = 4,
+        Parent = fill,
+    })
+    Create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.68, 0),
+            NumberSequenceKeypoint.new(1, 0.45),
+        }),
+        Parent = edge,
+    })
+
     -- The highlight band: a soft white slash that sweeps across the fill once per cycle.
     local shine = Create("Frame", {
         Name = "Shine",
@@ -408,7 +432,7 @@ function Container:AddSlider(idx, info)
 
     -- Interaction state: track brightens and its hairline firms up on hover, the sheen lifts, the grip
     -- widens a little while held, and the pixels, highlight band and edge sparkle glow a little more.
-    local fx = { Peak = SliderFX.SparkPeak.Rest }
+    local fx = { Peak = SliderFX.SparkPeak.Rest, Edge = SliderFX.Edge.Rest, EdgeNow = SliderFX.Edge.Rest, Last = nil }
     local function paintState(animate)
         local disabled = slider.Disabled
         local active = not disabled and (dragging or hovered)
@@ -422,6 +446,11 @@ function Container:AddSlider(idx, info)
         local pixelGoal = { GroupTransparency = U.Clamp(patternT - SliderFX.PixelLift[level], 0, 1) }
         local shineGoal = { BackgroundTransparency = SliderFX.Shine[level] }
         fx.Peak = SliderFX.SparkPeak[level]
+        fx.Edge = SliderFX.Edge[level]
+        if not animate then
+            fx.EdgeNow = fx.Edge
+            edge.BackgroundTransparency = fx.Edge
+        end
         if animate then
             Tween(sheen, sheenGoal, "Fast")
             Tween(thumb, gripGoal, "Fast")
@@ -467,6 +496,7 @@ function Container:AddSlider(idx, info)
         depth.Visible = not disabled
         pixels.Visible = not disabled and pixelsIsGroup and rowsIsGroup
         shine.Visible = not disabled
+        edge.Visible = not disabled
         for _, spark in ipairs(sparks) do spark.Frame.Visible = not disabled end
         Theme.Bind(thumb, { BackgroundColor3 = disabled and "KnobOff" or "Knob" })
     end
@@ -485,6 +515,11 @@ function Container:AddSlider(idx, info)
         else
             shineGradient.Offset = Vector2.new(-1, 0)
         end
+        -- Leading-edge glow: eases toward the hover/drag level (about 0.12 s) and breathes gently.
+        local dt = fx.Last and math.min(math.max(t - fx.Last, 0), 0.1) or 0
+        fx.Last = t
+        fx.EdgeNow = fx.EdgeNow + (fx.Edge - fx.EdgeNow) * math.min(1, dt * 14)
+        edge.BackgroundTransparency = U.Clamp(fx.EdgeNow + 0.045 * math.sin(t * 2.4), 0, 1)
         -- Edge sparkle: a few grid cells just behind the grip fade in and out, then hop elsewhere.
         local unit = track.AbsoluteSize.Y / trackH
         if unit <= 0 or grid.Rows <= 0 then return end
