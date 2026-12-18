@@ -158,6 +158,7 @@ function Library:SetFont(font)
     if not family then return false end
     U.SetFamily(family)
     self.FontFamily = typeof(font) == "string" and font or tostring(family)
+    if family == "rbxasset://fonts/families/BuilderSans.json" then self.FontFamily = "BuilderSans" end
     self.Scheme.Font = Fable.Fonts.Regular
     return true
 end
@@ -168,8 +169,14 @@ end
 
 function Library:SetDPIScale(percent)
     percent = tonumber(percent) or 100
+    if percent ~= percent then percent = 100 end
     if percent > 5 then percent = percent / 100 end
+    -- 30%..300%: a zero or negative scale would divide every pointer position by zero.
+    percent = U.Clamp(percent, 0.3, 3)
     self.DPIScale = percent
+    -- A popup or tooltip placed at the old scale would sit in the wrong spot, so close them.
+    Fable.Popup.Close()
+    Fable.Tooltip.Frame.Visible = false
     if self.Window then
         self.Window:_rescale()
     else
@@ -181,6 +188,7 @@ end
 -- Watermark: a small chip in the top-left corner (Linoria parity)
 -------------------------------------------------------------------------------------------------------
 do
+    -- 30 px tall, 12 px side insets, 8 px corners like the groupboxes; a 6 px accent dot leads the text.
     local chip = Create("Frame", {
         Name = "Watermark",
         Position = UDim2.fromOffset(18, 18),
@@ -193,7 +201,7 @@ do
     })
     Theme.Bind(chip, { BackgroundColor3 = "Surface" })
     Corner(chip, 8)
-    Stroke(chip, "Border")
+    local stroke = Stroke(chip, "Border")
     Padding(chip, 0, 12, 0, 12)
     local layout = List(chip, 8, Enum.FillDirection.Horizontal)
     layout.VerticalAlignment = Enum.VerticalAlignment.Center
@@ -209,9 +217,36 @@ do
         LayoutOrder = 2,
         Parent = chip,
     })
-    U.Draggable(chip, Hitbox(chip, 31))
+    local hit = Hitbox(chip, 31)
+    U.Draggable(chip, hit)
+    -- Hover lifts the hairline a step, like every other surface you can grab.
+    hit.MouseEnter:Connect(function() Fable.TweenBind(stroke, { Color = "BorderStrong" }, Fable.Motion.Hover) end)
+    hit.MouseLeave:Connect(function() Fable.TweenBind(stroke, { Color = "Border" }, Fable.Motion.Hover) end)
     Library.Watermark = chip
     Library.WatermarkText = label
+
+    -- Showing and hiding fade the chip, its hairline, dot and text together (no CanvasGroup, so the
+    -- always-on text stays as crisp as the rest of the interface).
+    local parts = { { chip, "BackgroundTransparency" }, { stroke, "Transparency" }, { dot, "BackgroundTransparency" }, { label, "TextTransparency" } }
+    local ticket = 0
+    function Fable.FadeWatermark(visible)
+        ticket = ticket + 1
+        local mine = ticket
+        if visible then
+            if not chip.Visible then
+                for _, part in ipairs(parts) do part[1][part[2]] = 1 end
+                chip.Visible = true
+            end
+            for _, part in ipairs(parts) do Tween(part[1], { [part[2]] = 0 }, Fable.Motion.State) end
+        elseif chip.Visible then
+            for _, part in ipairs(parts) do Tween(part[1], { [part[2]] = 1 }, Fable.Motion.Close) end
+            task.delay(Fable.Motion.Close.Time, function()
+                if mine ~= ticket or chip.Parent == nil then return end
+                chip.Visible = false
+                for _, part in ipairs(parts) do part[1][part[2]] = 0 end
+            end)
+        end
+    end
 end
 
 function Library:SetWatermark(text)
@@ -219,7 +254,7 @@ function Library:SetWatermark(text)
 end
 
 function Library:SetWatermarkVisibility(visible)
-    self.Watermark.Visible = visible == true
+    Fable.FadeWatermark(visible == true)
 end
 
 -------------------------------------------------------------------------------------------------------
@@ -271,6 +306,8 @@ function Library:Unload()
     end
     pcall(function() ScreenGui:Destroy() end)
     if ENV.FableLibrary == self then ENV.FableLibrary = nil end
+    -- Otherwise the next load would keep handing out this dead copy through getgenv().Library.
+    if ENV.Library == self then ENV.Library = nil end
 end
 
 -- Restore the remembered theme, if any.
