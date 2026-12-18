@@ -1356,6 +1356,9 @@ defClass("UIGradient", "UIComponent", {
         Transparency = P("NumberSequence", nil) },
 })
 defClass("UIScale", "UIComponent", { props = { Scale = P("number", 1) } })
+-- Lighting post effects (the window's glass blur).
+defClass("PostEffect", "Instance", { creatable = false, props = { Enabled = P("bool", true) } })
+defClass("BlurEffect", "PostEffect", { props = { Size = P("number", 24) } })
 defClass("UIConstraint", "UIComponent", { creatable = false })
 defClass("UISizeConstraint", "UIConstraint", { props = { MaxSize = P("Vector2", v2(math.huge, math.huge)), MinSize = P("Vector2", v2(0, 0)) } })
 defClass("UITextSizeConstraint", "UIConstraint", { props = { MaxTextSize = P("int", 100), MinTextSize = P("int", 1) } })

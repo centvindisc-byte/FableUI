@@ -88,6 +88,17 @@ function Theme.Derive(base)
     -- Text and hairlines laid over the slider gradient (the minimised pill): white on every theme.
     t.OnGradient = Color3.new(1, 1, 1)
     t.OnGradientDanger = Color3.fromRGB(255, 190, 194)
+    -- Liquid glass (the window): how much of the game shows through the window's fill (content, and
+    -- the half-step more solid sidebar), the soft light from the top edge, the 1 px specular line, the
+    -- lit top of the rim, a lighter shadow under glass, and the BlurEffect size behind the window.
+    t.GlassTransparency = light and 0.12 or 0.16
+    t.GlassSidebarTransparency = light and 0.06 or 0.08
+    t.GlassSheenTransparency = light and 0.55 or 0.955
+    t.GlassHighlight = Color3.new(1, 1, 1)
+    t.GlassHighlightTransparency = light and 0.2 or 0.68
+    t.GlassRim = t.Border:Lerp(Color3.new(1, 1, 1), light and 0.6 or 0.2)
+    t.GlassShadowTransparency = light and 0.9 or 0.74
+    t.GlassBlurSize = 12
     t.Glow = t.SliderEnd
     t.Shadow = Color3.new(0, 0, 0)
     t.ShadowTransparency = light and 0.86 or 0.55

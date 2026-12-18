@@ -204,6 +204,189 @@ function Library:CreateWindow(info)
     local rootShadow = Fable.TrackShadow(root, Fable.WindowLayer, WC.SHADOW_SPREAD, 0, WC.SHADOW_DROP)
     local popScale = Create("UIScale", { Scale = 1, Parent = root })
 
+    -- Liquid glass ------------------------------------------------------------------------------------
+    -- Roblox can't blur what sits behind one frame, so the glass is built in layers: the window's fill is
+    -- translucent (through a transparency gradient, so the open/close fade keeps working on the plain
+    -- BackgroundTransparency), the sidebar half a step more solid; a soft light falls from the top edge;
+    -- a 1 px specular line runs along the top just inside the rim, brightest left of centre; and the rim
+    -- itself is lit from above (a gradient on the window's hairline). Behind it, a gentle BlurEffect in
+    -- Lighting ("FableUIBlur") frosts the game while the window is open, fading with the window.
+    -- CreateWindow{ Glass = false } keeps the solid window, GlassBlur = false skips the blur, and
+    -- Library:SetGlass(enabled) switches it at any time. Everything lives in one table (local limit).
+    local Glass = {
+        Enabled = info.Glass ~= false,
+        BlurEnabled = info.GlassBlur ~= false,
+        BlurIn = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+        BlurOut = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        Token = 0, Fraction = -1, Gradients = {}, Fades = {},
+    }
+    Glass.Fill = Create("UIGradient", { Name = "Glass", Parent = root })
+    Glass.Gradients[1] = Glass.Fill
+    -- Light from above: white, fading out by just past mid-height. Under the sidebar and content.
+    Glass.Sheen = Create("Frame", {
+        Name = "GlassSheen",
+        Size = UDim2.fromScale(1, 1),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 1,
+        ZIndex = 0,
+        Parent = root,
+    })
+    Glass.SheenCorner = Corner(Glass.Sheen, radius)
+    Create("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(0.18, 0.55),
+            NumberSequenceKeypoint.new(0.6, 1),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = Glass.Sheen,
+    })
+    -- The specular top edge: 1 px, inside the rim, between the rounded corners.
+    Glass.Specular = Create("Frame", {
+        Name = "GlassSpecular",
+        Position = UDim2.fromOffset(radius, 0),
+        Size = UDim2.new(1, -radius * 2, 0, 1),
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        ZIndex = 8,
+        Parent = root,
+    })
+    Create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.22, 0.25),
+            NumberSequenceKeypoint.new(0.42, 0),
+            NumberSequenceKeypoint.new(0.75, 0.45),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = Glass.Specular,
+    })
+    -- The rim: the window's hairline, lit at the top and settling into the border colour below.
+    Glass.Rim = Create("UIGradient", { Name = "GlassRim", Rotation = 90, Parent = rootStroke })
+
+    -- Where the sidebar ends, as a share of the window's width (unscaled, so UIScale doesn't matter).
+    function Glass.SidebarFraction()
+        local width = root.Size.X.Offset
+        if root.Size.X.Scale ~= 0 or width <= 0 then
+            local scale = Library.DPIScale * popScale.Scale
+            if root.AbsoluteSize.X > 0 and scale > 0 then width = root.AbsoluteSize.X / scale end
+        end
+        if width <= WC.SIDEBAR_WIDTH + 1 then return 0.3 end
+        return WC.SIDEBAR_WIDTH / width
+    end
+
+    -- Transparency across the window: the sidebar, a hard step at its hairline, then the content.
+    function Glass.FillSequence()
+        local side = tonumber(Theme.Get("GlassSidebarTransparency")) or 0.08
+        local main = tonumber(Theme.Get("GlassTransparency")) or 0.16
+        local f = Glass.Fraction
+        return NumberSequence.new({
+            NumberSequenceKeypoint.new(0, side),
+            NumberSequenceKeypoint.new(f, side),
+            NumberSequenceKeypoint.new(math.min(f + 0.0005, 0.9999), main),
+            NumberSequenceKeypoint.new(1, main),
+        })
+    end
+
+    function Glass.Paint()
+        local on = Glass.Enabled
+        Glass.Fraction = Glass.SidebarFraction()
+        local sequence = Glass.FillSequence()
+        for _, gradient in ipairs(Glass.Gradients) do
+            gradient.Enabled = on
+            if on then gradient.Transparency = sequence end
+        end
+        Glass.Sheen.Visible = on
+        Glass.Specular.Visible = on
+        Glass.Rim.Enabled = on
+        if on then
+            Glass.Sheen.BackgroundTransparency = tonumber(Theme.Get("GlassSheenTransparency")) or 0.95
+            Glass.Specular.BackgroundColor3 = Theme.Get("GlassHighlight")
+            Glass.Specular.BackgroundTransparency = tonumber(Theme.Get("GlassHighlightTransparency")) or 0.6
+            -- The stroke's colour is multiplied by the gradient, so it goes white and the gradient carries it.
+            Theme.Unbind(rootStroke, "Color")
+            rootStroke.Color = Color3.new(1, 1, 1)
+            Glass.Rim.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Theme.Get("GlassRim")),
+                ColorSequenceKeypoint.new(0.35, Theme.Get("Border")),
+                ColorSequenceKeypoint.new(1, Theme.Get("Border")),
+            })
+        else
+            Theme.Bind(rootStroke, { Color = "Border" })
+        end
+        -- A solid shadow would show through the glass as a dark film; under glass it stays lighter.
+        if rootShadow then
+            local hidden = rootShadow.ImageTransparency >= 1
+            Glass.ShadowToken = on and "GlassShadowTransparency" or "ShadowTransparency"
+            Theme.Bind(rootShadow, { ImageTransparency = Glass.ShadowToken })
+            if hidden then rootShadow.ImageTransparency = 1 end
+        end
+        -- The game name's soft edges fade from the sidebar's own glass, not from a solid fill.
+        local side = on and (tonumber(Theme.Get("GlassSidebarTransparency")) or 0) or 0
+        for _, fade in ipairs(Glass.Fades) do
+            fade[1].Transparency = fade[2] and NumberSequence.new(1, side) or NumberSequence.new(side, 1)
+        end
+    end
+
+    function Glass.Refit()
+        local fraction = Glass.SidebarFraction()
+        if Glass.Enabled and math.abs(fraction - Glass.Fraction) > 0.0004 then
+            Glass.Fraction = fraction
+            local sequence = Glass.FillSequence()
+            for _, gradient in ipairs(Glass.Gradients) do gradient.Transparency = sequence end
+        end
+    end
+    root:GetPropertyChangedSignal("Size"):Connect(Glass.Refit)
+    root:GetPropertyChangedSignal("AbsoluteSize"):Connect(Glass.Refit)
+
+    -- The resting shadow transparency for the current glass state.
+    function Glass.ShadowRest()
+        return Theme.Get(Glass.ShadowToken or "ShadowTransparency")
+    end
+
+    -- The frosted game view behind the window. Created on open, faded out and removed on close,
+    -- minimise and Unload; never touches any blur the game itself uses.
+    function Glass.SetBlur(on)
+        local want = on and Glass.Enabled and Glass.BlurEnabled and not Library.Unloaded
+        Glass.Token = Glass.Token + 1
+        local token = Glass.Token
+        local effect = Glass.Effect
+        if effect and effect.Parent == nil then effect, Glass.Effect = nil, nil end
+        if want then
+            if not effect then
+                local ok, created = pcall(function()
+                    Glass.Lighting = Glass.Lighting or cloneref(game:GetService("Lighting"))
+                    local blur = Instance.new("BlurEffect")
+                    blur.Name = "FableUIBlur"
+                    blur.Size = 0
+                    blur.Parent = Glass.Lighting
+                    return blur
+                end)
+                if not ok or not created then return end
+                effect = created
+                Glass.Effect = effect
+            end
+            U.Tween(effect, { Size = tonumber(Theme.Get("GlassBlurSize")) or 12 }, Glass.BlurIn)
+        elseif effect then
+            U.Tween(effect, { Size = 0 }, Glass.BlurOut).Completed:Connect(function()
+                if token == Glass.Token and Glass.Effect == effect then
+                    Glass.Effect = nil
+                    pcall(function() effect:Destroy() end)
+                end
+            end)
+        end
+    end
+    function Glass.DropBlur()
+        Glass.Token = Glass.Token + 1
+        if Glass.Effect then pcall(function() Glass.Effect:Destroy() end) end
+        Glass.Effect = nil
+    end
+    Library:OnUnload(Glass.DropBlur)
+    Theme.OnRefresh(function() Glass.Paint() end)
+    Window._Glass = Glass
+
     if info.Position then
         root.Position = info.Position
     end
@@ -421,10 +604,11 @@ function Library:CreateWindow(info)
             Parent = profile,
         })
         Theme.Bind(fade, { BackgroundColor3 = "Background" })
-        Create("UIGradient", {
+        local gradient = Create("UIGradient", {
             Transparency = flip and NumberSequence.new(1, 0) or NumberSequence.new(0, 1),
             Parent = fade,
         })
+        table.insert(Glass.Fades, { gradient, flip })
         return fade
     end
     local fadeLeft = edgeFade("FadeLeft", false)
@@ -802,6 +986,9 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(veil, { BackgroundColor3 = "Background" })
     local veilCorner = Corner(veil, radius)
+    -- The veil wears the same glass, so the window's tint holds steady while it covers the contents.
+    Glass.Gradients[2] = Create("UIGradient", { Name = "Glass", Parent = veil })
+    Glass.Paint()
 
     -- A capsule: a shadow behind a filled, stroked face, as siblings so the shadow never tints the fill.
     local function capsule(zindex)
@@ -1335,6 +1522,7 @@ function Library:CreateWindow(info)
             X = math.floor(p.X.Scale * layer.X + p.X.Offset), Y = math.floor(p.Y.Scale * layer.Y + p.Y.Offset),
             W = math.floor(s.X.Scale * layer.X + s.X.Offset), H = math.floor(s.Y.Scale * layer.Y + s.Y.Offset),
             Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = WC.SHADOW_SPREAD, Drop = WC.SHADOW_DROP,
+            Alpha = Glass.Enabled and (tonumber(Theme.Get("GlassTransparency")) or 0) or 0,
         }
     end
 
@@ -1372,11 +1560,12 @@ function Library:CreateWindow(info)
         local function fillOf(value) return typeof(value) == "Color3" and value or Theme.Get(value) end
         face.BackgroundColor3 = fillOf(a.Fill)
         corner.CornerRadius = UDim.new(0, a.Radius)
+        face.BackgroundTransparency = a.Alpha or 0
         shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
         shadow.Position = UDim2.new(0.5, 0, 0.5, a.Drop)
         ghost = holder
         U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
-        U.Tween(face, { BackgroundColor3 = fillOf(b.Fill) }, MORPH)
+        U.Tween(face, { BackgroundColor3 = fillOf(b.Fill), BackgroundTransparency = b.Alpha or 0 }, MORPH)
         U.Tween(corner, { CornerRadius = UDim.new(0, b.Radius) }, MORPH)
         local last = U.Tween(shadow, {
             Size = UDim2.new(1, b.Spread * 2, 1, b.Spread * 2),
@@ -1426,7 +1615,7 @@ function Library:CreateWindow(info)
 
     -- The window's own fill, hairline and shadow: 0 shows them, 1 hides them.
     local function chromeAlpha(alpha, tweenInfo)
-        local shadowGoal = alpha >= 1 and 1 or Theme.Get("ShadowTransparency")
+        local shadowGoal = alpha >= 1 and 1 or Glass.ShadowRest()
         if tweenInfo then
             motionTween(root, { BackgroundTransparency = alpha }, tweenInfo)
             motionTween(rootStroke, { Transparency = alpha }, tweenInfo)
@@ -1468,6 +1657,7 @@ function Library:CreateWindow(info)
         chromeAlpha(1)
         setBody(false)
         root.Visible = true
+        Glass.SetBlur(true)
         motionTween(popScale, { Scale = 1 }, OPEN)
         motionTween(root, { Position = rest }, OPEN).Completed:Connect(function()
             if token == animToken then motion.Rest = nil end
@@ -1486,6 +1676,7 @@ function Library:CreateWindow(info)
     end
 
     local function playClose()
+        Glass.SetBlur(false)
         if not root.Visible then return end
         local token = animToken
         local rest = root.Position
@@ -1535,6 +1726,7 @@ function Library:CreateWindow(info)
         pillHovered = false
         paintPill(false)
         nextPing = 0
+        Glass.SetBlur(false)
         if not Library.Toggled then
             root.Visible = false
             pillHolder.Visible = false
@@ -1569,6 +1761,7 @@ function Library:CreateWindow(info)
             if token ~= animToken then return end
             local from, to = pillRect(), windowRect()
             pillHolder.Visible = false
+            Glass.SetBlur(true)
             morph(from, to, function()
                 popScale.Scale = 1
                 veil.BackgroundTransparency = 0
@@ -1651,6 +1844,21 @@ function Library:CreateWindow(info)
     function Window:SetCornerRadius(value)
         rootCorner.CornerRadius = UDim.new(0, value)
         veilCorner.CornerRadius = UDim.new(0, value)
+        Glass.SheenCorner.CornerRadius = UDim.new(0, value)
+        Glass.Specular.Position = UDim2.fromOffset(value, 0)
+        Glass.Specular.Size = UDim2.new(1, -value * 2, 0, 1)
+    end
+
+    -- Liquid glass on or off (see Glass above). The blur follows: on only while the window is open.
+    function Window:SetGlass(enabled, blur)
+        Glass.Enabled = enabled ~= false
+        if blur ~= nil then Glass.BlurEnabled = blur ~= false end
+        Glass.Paint()
+        Glass.SetBlur(Library.Toggled and not self.Minimized and root.Visible)
+    end
+
+    function Window:IsGlass()
+        return Glass.Enabled
     end
 
     function Window:SetAlwaysOnTop(value)
@@ -1691,7 +1899,8 @@ function Library:CreateWindow(info)
         Fable.Tooltip.Frame.Visible = false
         settleHidden()
         if self.Minimized then
-            -- Minimised: the menu key shows and hides the pill instead of the window.
+            -- Minimised: the menu key shows and hides the pill instead of the window (no blur).
+            Glass.SetBlur(false)
             root.Visible = false
             if visible then
                 pillHolder.Visible = true
@@ -1770,6 +1979,12 @@ function Library:CreateWindow(info)
         task.defer(function() Library:Toggle(true) end)
     end
     return Window
+end
+
+-- Liquid glass for the window: Library:SetGlass(true / false[, blur]).
+function Library:SetGlass(enabled, blur)
+    if self.Unloaded or not self.Window then return end
+    self.Window:SetGlass(enabled, blur)
 end
 
 -- A floating round button for touch devices: tap to open the window, drag to move.
