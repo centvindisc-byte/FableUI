@@ -549,18 +549,29 @@ function Library:CreateWindow(info)
     end
     if info.Resizable == false then grip.Visible = false end
 
-    -- Minimise: the window folds into a small floating pill that carries the logo ---------------------
-    -- Sequence: a veil in the window's own colour fades the content out, a plain capsule then morphs
-    -- from the window's rectangle into the pill (size, corner, fill and shadow together), and the pill
-    -- takes its place. Restoring plays the same steps backwards.
-    local PILL_W, PILL_H = 168, 44
-    local PILL_LOGO_H = 20
+    -- Minimise: the window folds into a floating "now playing" pill ------------------------------------
+    -- Left to right: animated audio bars, the Fable logo, a hairline, live ping, a hairline, then the
+    -- pill text ("KEYLESS | discord.gg/fablehub" by default, CreateWindow{ PillText = ... } to change).
+    -- Sequence: a veil in the window's own colour fades the content out, a plain capsule morphs from the
+    -- window's rectangle into the pill (size, corner, fill and shadow together), then the pill's
+    -- contents fade and slide in one column after another. Restoring plays it backwards.
+    local PILL_H = 44
+    local PILL_PAD, PILL_GAP = 14, 12
+    local BAR_COUNT, BAR_W, BAR_GAP, BAR_MIN, BAR_MAX = 4, 3, 2, 4, 16
+    local BARS_W = BAR_COUNT * BAR_W + (BAR_COUNT - 1) * BAR_GAP
+    local PILL_LOGO_H = 18
     local PILL_LOGO_W = math.floor(PILL_LOGO_H * 640 / 139 + 0.5)
+    local PILL_TEXT = 13
     local MORPH = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     local VEIL_IN = TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
     local VEIL_OUT = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    local MARK_IN = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.1)
-    local MARK_OUT = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local ITEM_OUT = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local PILL_HOVER = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local PILL_PRESS = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local pillW = 240
+
+    Window.PillText = info.PillText
+    if Window.PillText == nil then Window.PillText = "KEYLESS | discord.gg/fablehub" end
 
     local veil = Create("Frame", {
         Name = "Veil",
@@ -584,104 +595,305 @@ function Library:CreateWindow(info)
         return holder, face, shadow, corner, stroke
     end
 
-    -- The logo (or the title, when there is no logo) centred in a capsule face.
-    local function pillMark(face, zindex)
+    -- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
+    local function tweenToken(instance, property, token, tweenInfo)
+        local before = instance[property]
+        Theme.Bind(instance, { [property] = token })
+        instance[property] = before
+        U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or PILL_HOVER)
+    end
+
+    local function hexOf(token)
+        local c = Theme.Get(token) or Color3.new(1, 1, 1)
+        return string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+    end
+
+    local function escapeRich(text)
+        return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+    end
+
+    -- The pill itself. Anchored at its centre so it pops in and out around its middle.
+    local pillHolder, pillFace, pillShadow, _, pillStroke = capsule(20)
+    pillHolder.Name = "Pill"
+    pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+    pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
+    pillHolder.Visible = false
+    Theme.Bind(pillFace, { BackgroundColor3 = "Surface" })
+    local pillScale = Create("UIScale", { Scale = 1, Parent = pillHolder })
+
+    -- Each column of the pill lives in its own holder so it can slide in on its own beat.
+    -- fades: { instance, property, resting value } for everything that fades with the column.
+    local pillColumns = {}
+    local function column(name, width, height)
+        local frame = Box({
+            Name = name,
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(width, height),
+            ZIndex = 22,
+            Parent = pillFace,
+        })
+        local entry = { Frame = frame, X = 0, Width = width, Fades = {}, Shown = true }
+        table.insert(pillColumns, entry)
+        return entry
+    end
+
+    -- 1. Audio bars, bottom-aligned like a now-playing indicator, each tinted with the slider gradient.
+    local barsColumn = column("Bars", BARS_W, BAR_MAX)
+    local bars, barGradients = {}, {}
+    for index = 1, BAR_COUNT do
+        local bar = Create("Frame", {
+            Name = "Bar" .. index,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, (index - 1) * (BAR_W + BAR_GAP), 1, 0),
+            Size = UDim2.fromOffset(BAR_W, BAR_MIN + 4),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 23,
+            Parent = barsColumn.Frame,
+        })
+        Corner(bar, 2)
+        local gradient = Create("UIGradient", { Rotation = 90, Parent = bar })
+        bars[index], barGradients[index] = bar, gradient
+        table.insert(barsColumn.Fades, { bar, "BackgroundTransparency", 0 })
+    end
+    local function paintBars()
+        local sequence = ColorSequence.new(Theme.Get("SliderEnd"), Theme.Get("SliderStart"))
+        for _, gradient in ipairs(barGradients) do gradient.Color = sequence end
+    end
+    paintBars()
+    Theme.OnRefresh(paintBars)
+
+    -- 2. The logo (or the title, when there is no logo).
+    local logoColumn = column("Mark", PILL_LOGO_W, 22)
+    local pillMarkObject
+    local function buildPillMark()
+        if pillMarkObject then pillMarkObject:Destroy() end
+        logoColumn.Fades = {}
         if Window.Logo then
-            local image = Create("ImageLabel", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromScale(0.5, 0.5),
+            pillMarkObject = Create("ImageLabel", {
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.fromScale(0, 0.5),
                 Size = UDim2.fromOffset(PILL_LOGO_W, PILL_LOGO_H),
                 BackgroundTransparency = 1,
                 Image = Window.Logo,
                 ScaleType = Enum.ScaleType.Fit,
-                ZIndex = zindex,
-                Parent = face,
+                ZIndex = 23,
+                Parent = logoColumn.Frame,
             })
-            return image, "ImageTransparency"
+            logoColumn.Width = PILL_LOGO_W
+            table.insert(logoColumn.Fades, { pillMarkObject, "ImageTransparency", 0 })
+        else
+            local width = math.min(160, math.ceil(U.TextWidth(Window.Title, 15, Fable.Fonts.SemiBold)) + 2)
+            pillMarkObject = Text({
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.fromScale(0, 0.5),
+                Size = UDim2.fromOffset(width, 20),
+                Text = Window.Title,
+                TextSize = 14,
+                Weight = "SemiBold",
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 23,
+                Parent = logoColumn.Frame,
+            })
+            logoColumn.Width = width
+            table.insert(logoColumn.Fades, { pillMarkObject, "TextTransparency", 0 })
         end
-        local label = Text({
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(PILL_W - 64, 20),
-            Text = Window.Title,
-            TextSize = 14,
-            Weight = "SemiBold",
-            TextXAlignment = Enum.TextXAlignment.Center,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = zindex,
-            Parent = face,
-        })
-        return label, "TextTransparency"
     end
 
-    -- The pill itself. Anchored at its centre so it pops in and out around its middle.
-    local pillHolder, pillFace, _, _, pillStroke = capsule(20)
-    pillHolder.Name = "Pill"
-    pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
-    pillHolder.Size = UDim2.fromOffset(PILL_W, PILL_H)
-    pillHolder.Visible = false
-    Theme.Bind(pillFace, { BackgroundColor3 = "Surface" })
-    local pillScale = Create("UIScale", { Scale = 1, Parent = pillHolder })
-    local pillMarkHolder = Box({ Size = UDim2.fromScale(1, 1), ZIndex = 22, Parent = pillFace })
-    local pillMarkObject, pillMarkProp
-    local function buildPillMark()
-        if pillMarkObject then pillMarkObject:Destroy() end
-        pillMarkObject, pillMarkProp = pillMark(pillMarkHolder, 22)
+    local function hairline(name)
+        local entry = column(name, 1, 18)
+        local line = Create("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 23,
+            Parent = entry.Frame,
+        })
+        Theme.Bind(line, { BackgroundColor3 = "BorderStrong" })
+        table.insert(entry.Fades, { line, "BackgroundTransparency", 0 })
+        return entry
     end
+
+    -- 3. Live ping: the number in Text (Danger when it gets high), "ms" in TextMuted.
+    local pingDivider = hairline("PingRule")
+    local pingWidth = math.ceil(U.TextWidth("999 ms", PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+    local pingColumn = column("Ping", pingWidth, 20)
+    local pingLabel = Text({
+        Name = "PingLabel",
+        Size = UDim2.fromScale(1, 1),
+        Text = "",
+        TextSize = PILL_TEXT,
+        Weight = "Bold",
+        Color = "TextMuted",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 23,
+        Parent = pingColumn.Frame,
+    })
+    table.insert(pingColumn.Fades, { pingLabel, "TextTransparency", 0 })
+    local pingValue
+    local function paintPing()
+        local number = pingValue and tostring(pingValue) or "--"
+        local token = (pingValue and pingValue >= 250) and "Danger" or "Text"
+        pingLabel.Text = '<font color="' .. hexOf(token) .. '">' .. number .. "</font> ms"
+    end
+    paintPing()
+    Theme.OnRefresh(paintPing)
+
+    local statsService
+    local function readPing()
+        local ok, seconds = pcall(function() return LocalPlayer:GetNetworkPing() end)
+        if ok and typeof(seconds) == "number" and seconds > 0 then return math.floor(seconds * 1000 + 0.5) end
+        local okStats, ms = pcall(function()
+            statsService = statsService or cloneref(game:GetService("Stats"))
+            return statsService.Network.ServerStatsItem["Data Ping"]:GetValue()
+        end)
+        if okStats and typeof(ms) == "number" and ms > 0 then return math.floor(ms + 0.5) end
+        return nil
+    end
+
+    -- 4. The pill text: the part before the first "|" in AccentText, the rest in TextMuted.
+    local textDivider = hairline("TextRule")
+    local textColumn = column("Text", 10, 20)
+    local pillLabel = Text({
+        Name = "PillLabel",
+        Size = UDim2.fromScale(1, 1),
+        Text = "",
+        TextSize = PILL_TEXT,
+        Weight = "Bold",
+        Color = "TextMuted",
+        ZIndex = 23,
+        Parent = textColumn.Frame,
+    })
+    table.insert(textColumn.Fades, { pillLabel, "TextTransparency", 0 })
+    local function paintPillText()
+        local text = Window.PillText
+        if text == false or text == nil then text = "" end
+        text = tostring(text)
+        local lead, rest = string.match(text, "^%s*(.-)%s*|%s*(.-)%s*$")
+        if lead and lead ~= "" then
+            pillLabel.Text = '<font color="' .. hexOf("AccentText") .. '">' .. escapeRich(lead) .. "</font>  |  " .. escapeRich(rest)
+            textColumn.Width = math.ceil(U.TextWidth(lead .. "  |  " .. rest, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+        else
+            pillLabel.Text = escapeRich(text)
+            textColumn.Width = math.ceil(U.TextWidth(text, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+        end
+        local shown = text ~= ""
+        textColumn.Shown, textDivider.Shown = shown, shown
+    end
+    Theme.OnRefresh(paintPillText)
+
+    -- Lays the columns out left to right and sizes the pill to fit, keeping its centre where it is.
+    local function layoutPill()
+        local x = PILL_PAD
+        local first = true
+        for _, entry in ipairs(pillColumns) do
+            entry.Frame.Visible = entry.Shown
+            if entry.Shown then
+                if not first then x = x + PILL_GAP end
+                first = false
+                entry.X = x
+                entry.Frame.Size = UDim2.fromOffset(entry.Width, entry.Frame.Size.Y.Offset)
+                entry.Frame.Position = UDim2.new(0, x, 0.5, 0)
+                x = x + entry.Width
+            end
+        end
+        pillW = math.floor(x + PILL_PAD + 0.5)
+        pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
+    end
+
     buildPillMark()
-    table.insert(Window._LogoTargets, function() buildPillMark() end)
+    paintPillText()
+    layoutPill()
+    table.insert(Window._LogoTargets, function()
+        buildPillMark()
+        layoutPill()
+    end)
 
-    -- Restore affordance on the right: a small expand glyph.
-    local expandIcon
-    local expandResolved = Fable.ResolveIcon("maximize-2")
-    if expandResolved then
-        expandIcon = Create("ImageLabel", {
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, -15, 0.5, 0),
-            Size = UDim2.fromOffset(13, 13),
-            BackgroundTransparency = 1,
-            ZIndex = 22,
-            Parent = pillFace,
-        })
-        Fable.ApplyIcon(expandIcon, expandResolved)
-        Theme.Bind(expandIcon, { ImageColor3 = "TextFaint" })
-    else
-        local chevron = U.Chevron(pillFace, 7, "TextFaint")
-        chevron.AnchorPoint = Vector2.new(1, 0.5)
-        chevron.Position = UDim2.new(1, -14, 0.5, 0)
-        chevron.Rotation = 180
-        chevron.ZIndex = 22
-        for _, bar in ipairs(chevron:GetChildren()) do
-            if bar:IsA("GuiObject") then bar.ZIndex = 22 end
+    -- Contents: fade and slide each column in, one after another.
+    local function revealPill()
+        for index, entry in ipairs(pillColumns) do
+            local delay = (index - 1) * 0.035
+            local tweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, delay)
+            entry.Frame.Position = UDim2.new(0, entry.X - 6, 0.5, 0)
+            U.Tween(entry.Frame, { Position = UDim2.new(0, entry.X, 0.5, 0) }, tweenInfo)
+            for _, fade in ipairs(entry.Fades) do
+                fade[1][fade[2]] = 1
+                U.Tween(fade[1], { [fade[2]] = fade[3] }, tweenInfo)
+            end
         end
     end
+    local function fadePillContents(tweenInfo)
+        local last
+        for _, entry in ipairs(pillColumns) do
+            for _, fade in ipairs(entry.Fades) do
+                last = U.Tween(fade[1], { [fade[2]] = 1 }, tweenInfo or ITEM_OUT)
+            end
+        end
+        return last
+    end
+    -- The pill's own face, stroke and shadow: 0 shows them, 1 hides them.
+    local function pillChrome(alpha, tweenInfo)
+        local goals = {
+            { pillFace, "BackgroundTransparency", alpha },
+            { pillStroke, "Transparency", alpha },
+            { pillShadow, "ImageTransparency", alpha >= 1 and 1 or Theme.Get("ShadowTransparency") },
+        }
+        for _, goal in ipairs(goals) do
+            if tweenInfo then
+                U.Tween(goal[1], { [goal[2]] = goal[3] }, tweenInfo)
+            else
+                goal[1][goal[2]] = goal[3]
+            end
+        end
+    end
+
+    -- One loop drives the bars (every frame) and the ping (twice a second), only while the pill shows.
+    local barPhases = { 0, 1.9, 3.7, 5.3 }
+    local barSpeeds = { { 6.1, 10.7 }, { 7.4, 9.3 }, { 5.3, 12.9 }, { 8.2, 11.1 } }
+    local nextPing = 0
+    U.Connect(RunService.Heartbeat, function()
+        if Library.Unloaded or not pillHolder.Visible then return end
+        local now = os.clock()
+        for index, bar in ipairs(bars) do
+            local phase, speed = barPhases[index], barSpeeds[index]
+            local wave = 0.62 * math.sin(now * speed[1] + phase) + 0.38 * math.sin(now * speed[2] + phase * 1.7)
+            local height = math.floor(BAR_MIN + (BAR_MAX - BAR_MIN) * (0.5 + 0.5 * wave) + 0.5)
+            if bar.Size.Y.Offset ~= height then bar.Size = UDim2.fromOffset(BAR_W, height) end
+        end
+        if now >= nextPing then
+            nextPing = now + 0.5
+            local value = readPing()
+            if value ~= pingValue then
+                pingValue = value
+                paintPing()
+            end
+        end
+    end)
+
     local pillHit = Hitbox(pillFace, 25)
     pillHit.Name = "PillHit"
+    Tooltip.Attach(pillHit, function() return "Click to restore" end)
 
     local pillHovered = false
-    local function paintPill()
-        Theme.Bind(pillStroke, { Color = pillHovered and "BorderStrong" or "Border" })
-        Theme.Bind(pillFace, { BackgroundColor3 = pillHovered and "Elevated" or "Surface" })
-        if expandIcon then Theme.Bind(expandIcon, { ImageColor3 = pillHovered and "Text" or "TextFaint" }) end
-    end
-    pillHit.MouseEnter:Connect(function() pillHovered = true paintPill() end)
-    pillHit.MouseLeave:Connect(function() pillHovered = false paintPill() end)
-
-    -- Drag to move; a press that barely moves is a click and restores the window.
-    local pillMoved = false
-    local pressPosition
-    pillHit.InputBegan:Connect(function(input)
-        if U.IsPointer(input) then pressPosition = pillHolder.Position end
-    end)
-    U.Draggable(pillHolder, pillHit)
-    pillHit.MouseButton1Click:Connect(function()
-        local now = pillHolder.Position
-        if pressPosition and (math.abs(now.X.Offset - pressPosition.X.Offset) > 3 or math.abs(now.Y.Offset - pressPosition.Y.Offset) > 3) then
-            pillMoved = true
-            return
+    local function paintPill(animate)
+        local strokeToken = pillHovered and "BorderStrong" or "Border"
+        local faceToken = pillHovered and "Elevated" or "Surface"
+        if animate then
+            tweenToken(pillStroke, "Color", strokeToken)
+            tweenToken(pillFace, "BackgroundColor3", faceToken)
+        else
+            Theme.Bind(pillStroke, { Color = strokeToken })
+            Theme.Bind(pillFace, { BackgroundColor3 = faceToken })
         end
-        Window:Restore()
+    end
+    pillHit.MouseEnter:Connect(function() pillHovered = true paintPill(true) end)
+    pillHit.MouseLeave:Connect(function()
+        pillHovered = false
+        paintPill(true)
+        U.Tween(pillScale, { Scale = 1 }, PILL_PRESS)
     end)
+    pillHit.MouseButton1Down:Connect(function() U.Tween(pillScale, { Scale = 0.97 }, PILL_PRESS) end)
+    pillHit.MouseButton1Up:Connect(function() U.Tween(pillScale, { Scale = 1 }, PILL_HOVER) end)
 
     local function layerSize()
         local viewport = Fable.WindowLayer.AbsoluteSize
@@ -691,6 +903,32 @@ function Library:CreateWindow(info)
         end
         return viewport / Library.DPIScale
     end
+
+    -- Keeps the pill fully on screen, 8 px from every edge.
+    local function clampPill()
+        local layer = layerSize()
+        local p = pillHolder.Position
+        local halfW, halfH = pillW / 2, PILL_H / 2
+        local x = math.clamp(p.X.Offset, 8 + halfW, math.max(8 + halfW, layer.X - halfW - 8))
+        local y = math.clamp(p.Y.Offset, 8 + halfH, math.max(8 + halfH, layer.Y - halfH - 8))
+        if x ~= p.X.Offset or y ~= p.Y.Offset then pillHolder.Position = UDim2.fromOffset(x, y) end
+    end
+
+    -- Drag to move; a press that barely moves is a click and restores the window.
+    local pillMoved = false
+    local pressPosition
+    pillHit.InputBegan:Connect(function(input)
+        if U.IsPointer(input) then pressPosition = pillHolder.Position end
+    end)
+    U.Draggable(pillHolder, pillHit, clampPill)
+    pillHit.MouseButton1Click:Connect(function()
+        local now = pillHolder.Position
+        if pressPosition and (math.abs(now.X.Offset - pressPosition.X.Offset) > 3 or math.abs(now.Y.Offset - pressPosition.Y.Offset) > 3) then
+            pillMoved = true
+            return
+        end
+        Window:Restore()
+    end)
 
     local function windowRect()
         local layer = layerSize()
@@ -705,24 +943,18 @@ function Library:CreateWindow(info)
     local function pillRect()
         local p = pillHolder.Position
         return {
-            X = p.X.Offset - PILL_W / 2, Y = p.Y.Offset - PILL_H / 2, W = PILL_W, H = PILL_H,
-            Fill = "Surface", Radius = PILL_H / 2, Spread = 20,
+            X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
+            Fill = pillHovered and "Elevated" or "Surface", Radius = PILL_H / 2, Spread = 20,
         }
     end
 
     -- First minimise: the pill sits centred on the window's top edge. After that it stays wherever it
     -- was dragged, kept on screen.
     local function placePill(win)
-        local layer = layerSize()
-        local x, y
-        if pillMoved then
-            x, y = pillHolder.Position.X.Offset - PILL_W / 2, pillHolder.Position.Y.Offset - PILL_H / 2
-        else
-            x, y = win.X + math.floor((win.W - PILL_W) / 2), win.Y
+        if not pillMoved then
+            pillHolder.Position = UDim2.fromOffset(win.X + math.floor(win.W / 2), win.Y + PILL_H / 2)
         end
-        x = math.floor(math.clamp(x, 8, math.max(8, layer.X - PILL_W - 8)))
-        y = math.floor(math.clamp(y, 8, math.max(8, layer.Y - PILL_H - 8)))
-        pillHolder.Position = UDim2.fromOffset(x + PILL_W / 2, y + PILL_H / 2)
+        clampPill()
     end
 
     local animToken = 0
@@ -732,7 +964,7 @@ function Library:CreateWindow(info)
     end
 
     -- Morphs a bare capsule from one rectangle to another, then calls done (unless superseded).
-    local function morph(a, b, markIn, done)
+    local function morph(a, b, done)
         clearGhost()
         local token = animToken
         local holder, face, shadow, corner = capsule(18)
@@ -743,9 +975,6 @@ function Library:CreateWindow(info)
         corner.CornerRadius = UDim.new(0, a.Radius)
         shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
         ghost = holder
-        local mark, prop = pillMark(face, 20)
-        mark[prop] = markIn and 1 or 0
-        U.Tween(mark, { [prop] = markIn and 0 or 1 }, markIn and MARK_IN or MARK_OUT)
         U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
         U.Tween(face, { BackgroundColor3 = Theme.Get(b.Fill) }, MORPH)
         U.Tween(corner, { CornerRadius = UDim.new(0, b.Radius) }, MORPH)
@@ -762,17 +991,26 @@ function Library:CreateWindow(info)
         veil.BackgroundTransparency = 1
     end
 
+    -- Shows the pill in place, chrome at rest, with its contents revealed.
+    local function showPill()
+        pillScale.Scale = 1
+        pillChrome(0)
+        pillHolder.Visible = true
+        revealPill()
+    end
+
     function Window:Minimize()
         if self.Minimized or Library.Unloaded then return end
         self.Minimized = true
         Fable.Popup.Close()
         Fable.Tooltip.Frame.Visible = false
         pcall(function() searchBox:ReleaseFocus() end)
+        settleHidden()
         local from = windowRect()
         placePill(from)
-        settleHidden()
         pillHovered = false
-        paintPill()
+        paintPill(false)
+        nextPing = 0
         if not Library.Toggled then
             root.Visible = false
             pillHolder.Visible = false
@@ -786,9 +1024,8 @@ function Library:CreateWindow(info)
             root.Visible = false
             veil.Visible = false
             veil.BackgroundTransparency = 1
-            morph(from, pillRect(), true, function()
-                pillScale.Scale = 1
-                pillHolder.Visible = true
+            morph(from, pillRect(), function()
+                showPill()
                 clearGhost()
             end)
         end)
@@ -798,32 +1035,53 @@ function Library:CreateWindow(info)
         if not self.Minimized or Library.Unloaded then return end
         self.Minimized = false
         settleHidden()
-        local from, to = pillRect(), windowRect()
-        pillHolder.Visible = false
+        local token = animToken
         root.Visible = false
         if not Library.Toggled then
-            root.Visible = false
+            pillHolder.Visible = false
             return
         end
-        local token = animToken
-        morph(from, to, false, function()
-            popScale.Scale = 1
-            veil.BackgroundTransparency = 0
-            veil.Visible = true
-            root.Visible = true
-            clearGhost()
-            U.Tween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
-                if token == animToken then veil.Visible = false end
+        local function grow()
+            if token ~= animToken then return end
+            local from, to = pillRect(), windowRect()
+            pillHolder.Visible = false
+            morph(from, to, function()
+                popScale.Scale = 1
+                veil.BackgroundTransparency = 0
+                veil.Visible = true
+                root.Visible = true
+                clearGhost()
+                U.Tween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
+                    if token == animToken then veil.Visible = false end
+                end)
             end)
-        end)
+        end
+        -- The pill's contents fade out first, then its capsule grows back into the window.
+        local fade = pillHolder.Visible and fadePillContents(ITEM_OUT)
+        if fade then
+            fade.Completed:Connect(grow)
+        else
+            grow()
+        end
     end
 
     function Window:IsMinimized()
         return self.Minimized == true
     end
 
+    -- Changes the text on the right of the pill; false or "" hides it (and its hairline).
+    function Window:SetPillText(text)
+        self.PillText = text
+        paintPillText()
+        layoutPill()
+        clampPill()
+    end
+
     Window.Pill = pillHolder
     Window._PillHit = pillHit
+    Window._PillLabel = pillLabel
+    Window._PingLabel = pingLabel
+    Window._PillBars = bars
 
     Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
     Window.SearchBox = searchBox
@@ -899,8 +1157,13 @@ function Library:CreateWindow(info)
             if visible then
                 pillHolder.Visible = true
                 pillScale.Scale = 0.94
+                pillChrome(1)
+                pillChrome(0, U.Ease.Base)
                 U.Tween(pillScale, { Scale = 1 }, "Base")
+                revealPill()
             else
+                fadePillContents(U.Ease.Fast)
+                pillChrome(1, U.Ease.Fast)
                 U.Tween(pillScale, { Scale = 0.94 }, "Fast").Completed:Connect(function()
                     if not Library.Toggled then pillHolder.Visible = false end
                 end)

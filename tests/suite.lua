@@ -293,6 +293,28 @@ test("drag a slider", function()
     slider:SetValue(16)
 end)
 
+test("slider fill flows and sparkles", function()
+    local L = lib()
+    local slider = L.Options.WalkSpeed
+    reveal(slider)
+    slider:SetValue(80)
+    M.advance(0.1)
+    local fill = check(slider.Track:FindFirstChild("Fill"), "slider has no Fill")
+    local gradient = check(fill:FindFirstChild("Gradient"), "fill has no Gradient")
+    local ui = check(M.childOfClass(gradient, "UIGradient"), "gradient frame has no UIGradient")
+    local before = ui.Offset.X
+    M.advance(0.4)
+    check(math.abs(ui.Offset.X - before) > 1e-4, "slider gradient should flow while on screen")
+    local pixels = check(fill:FindFirstChild("Pixels"), "fill has no pixel grid")
+    local columns = 0
+    M.eachDescendant(pixels, function(inst) if M.classOf(inst) == "Frame" and inst.Visible then columns = columns + 1 end end)
+    check(columns >= 10, "pixel grid should have columns (got %d)", columns)
+    local count = 0
+    M.eachDescendant(slider.Track, function() count = count + 1 end)
+    check(count < 150, "slider should stay under 150 instances (got %d)", count)
+    slider:SetValue(16)
+end)
+
 test("type into slider value boxes", function()
     local L = lib()
     local walk = L.Options.WalkSpeed
@@ -630,6 +652,31 @@ test("menu keybind hides and shows the window", function()
     else
         M.note("menu keybind test: could not identify the minimise button (window header redesigned?)")
     end
+end)
+
+test("minimise pill: audio bars, ping and pill text", function()
+    local L = lib()
+    local W = L.Window
+    if not W._PingLabel then M.note("pill test skipped: no ping label") return end
+    W:Minimize()
+    M.advance(0.8)
+    check(M.isShown(W.Pill), "pill shown after minimising")
+    check(string.find(W._PingLabel.Text, "42", 1, true) and string.find(W._PingLabel.Text, "ms", 1, true), "ping reads 42 ms, got " .. tostring(W._PingLabel.Text))
+    local text = W._PillLabel.Text
+    check(string.find(text, "KEYLESS", 1, true) and string.find(text, "discord.gg/fablehub", 1, true), "default pill text, got " .. tostring(text))
+    for _, bar in ipairs(W._PillBars) do
+        local h = bar.Size.Y.Offset
+        check(h >= 4 and h <= 16, "bar height in range, got " .. tostring(h))
+    end
+    local before = W.Pill.Size.X.Offset
+    W:SetPillText("Hi")
+    check(W.Pill.Size.X.Offset < before, "pill narrows for shorter text")
+    W:SetPillText("KEYLESS | discord.gg/fablehub")
+    eq(W.Pill.Size.X.Offset, before, "pill width back to default")
+    W:Restore()
+    M.advance(0.8)
+    eq(W.Root.Visible, true, "window back after restore")
+    check(not W.Pill.Visible, "pill hidden after restore")
 end)
 
 test("notifications", function()
