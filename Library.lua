@@ -2880,8 +2880,6 @@ function Fable.NewTab(window, name, icon, description)
     })
     local hit = Hitbox(button, 2)
     local hovered, pressed = false, false
-    -- Press sink: the whole button scales down a touch while held.
-    local sink = Create("UIScale", { Parent = button })
 
     local function paint(animate)
         local active = window.ActiveTab == tab
@@ -2899,11 +2897,16 @@ function Fable.NewTab(window, name, icon, description)
         end
         Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
         Tween(tileStroke, { Transparency = active and 0.6 or 1 }, info)
-        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.5 or 1) }, animate and motion.Hover or info)
+        -- Press: the row fills solid for a beat. (A UIScale sink would shrink the row toward its top-left
+        -- corner, since the list layout pins rows by that corner.)
+        local fill = (active or pressed) and 0 or (hovered and 0.5 or 1)
+        local fillToken = (pressed and not active) and "Hover" or "Elevated"
+        if animate then Fable.TweenBind(button, { BackgroundColor3 = fillToken }, pressed and motion.Press or motion.Hover)
+        else Theme.Bind(button, { BackgroundColor3 = fillToken }) end
+        Tween(button, { BackgroundTransparency = fill }, animate and (pressed and motion.Press or motion.Hover) or info)
         Tween(rowStroke, { Transparency = active and 0 or 1 }, info)
         -- The label leans 2 px right on hover, then settles back.
         Tween(label, { Position = UDim2.fromOffset((hovered and not active) and 44 or 42, 0) }, animate and motion.State or info)
-        Tween(sink, { Scale = pressed and 0.97 or 1 }, animate and motion.Press or info)
     end
     tab._paint = paint
     hit.MouseEnter:Connect(function() hovered = true paint(true) end)
@@ -3676,8 +3679,11 @@ local SHEEN = NumberSequence.new({
 local function buildButton(row, info, element)
     local primary = info.Variant == "Primary"
     local motion = Fable.Motion
+    -- Anchored at its centre so the press scale sinks it in place rather than toward its top-left.
     local frame = Create("Frame", {
         Name = "Button",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
         Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
         Parent = row,
@@ -7275,10 +7281,12 @@ function Library:Notify(a, b)
     holder.LayoutOrder = -math.floor(os.clock() * 1000)
     Padding(holder, 0, 0, NOTIFY_GAP, 0)
     local away = self.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
+    -- Anchored at its top centre so the 0.96 -> 1 scale grows from the middle, not from a corner.
     local card = Fable.FadeGroup({
+        AnchorPoint = Vector2.new(0.5, 0),
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
-        Position = UDim2.fromOffset(away, 0),
+        Position = UDim2.new(0.5, away, 0, 0),
         BorderSizePixel = 0,
         Parent = holder,
     })
@@ -7366,7 +7374,7 @@ function Library:Notify(a, b)
         end
         -- Slide out and fade, then fold the toast's height (and its gap) so the stack glides together.
         local out = Library.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
-        Tween(card, { Position = UDim2.fromOffset(out, 0) }, EXIT)
+        Tween(card, { Position = UDim2.new(0.5, out, 0, 0) }, EXIT)
         Tween(popScale, { Scale = 0.96 }, EXIT)
         if canFade then Tween(card, { GroupTransparency = 1 }, EXIT) end
         if shadow and shadow.Parent then
@@ -7398,7 +7406,7 @@ function Library:Notify(a, b)
             if not closed and shadow.Parent then Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" }) end
         end)
     end
-    Tween(card, { Position = UDim2.new() }, ENTER)
+    Tween(card, { Position = UDim2.fromScale(0.5, 0) }, ENTER)
     Tween(popScale, { Scale = 1 }, ENTER)
 
     -- The timer: hovering a toast holds it (the bar stops draining), leaving resumes it, and a click

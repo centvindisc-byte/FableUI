@@ -65,10 +65,12 @@ function Library:Notify(a, b)
     holder.LayoutOrder = -math.floor(os.clock() * 1000)
     Padding(holder, 0, 0, NOTIFY_GAP, 0)
     local away = self.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
+    -- Anchored at its top centre so the 0.96 -> 1 scale grows from the middle, not from a corner.
     local card = Fable.FadeGroup({
+        AnchorPoint = Vector2.new(0.5, 0),
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
-        Position = UDim2.fromOffset(away, 0),
+        Position = UDim2.new(0.5, away, 0, 0),
         BorderSizePixel = 0,
         Parent = holder,
     })
@@ -156,7 +158,7 @@ function Library:Notify(a, b)
         end
         -- Slide out and fade, then fold the toast's height (and its gap) so the stack glides together.
         local out = Library.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
-        Tween(card, { Position = UDim2.fromOffset(out, 0) }, EXIT)
+        Tween(card, { Position = UDim2.new(0.5, out, 0, 0) }, EXIT)
         Tween(popScale, { Scale = 0.96 }, EXIT)
         if canFade then Tween(card, { GroupTransparency = 1 }, EXIT) end
         if shadow and shadow.Parent then
@@ -188,7 +190,7 @@ function Library:Notify(a, b)
             if not closed and shadow.Parent then Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" }) end
         end)
     end
-    Tween(card, { Position = UDim2.new() }, ENTER)
+    Tween(card, { Position = UDim2.fromScale(0.5, 0) }, ENTER)
     Tween(popScale, { Scale = 1 }, ENTER)
 
     -- The timer: hovering a toast holds it (the bar stops draining), leaving resumes it, and a click

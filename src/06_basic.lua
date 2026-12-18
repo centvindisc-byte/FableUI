@@ -176,8 +176,11 @@ local SHEEN = NumberSequence.new({
 local function buildButton(row, info, element)
     local primary = info.Variant == "Primary"
     local motion = Fable.Motion
+    -- Anchored at its centre so the press scale sinks it in place rather than toward its top-left.
     local frame = Create("Frame", {
         Name = "Button",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
         Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
         Parent = row,

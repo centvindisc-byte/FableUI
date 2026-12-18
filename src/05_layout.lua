@@ -218,8 +218,6 @@ function Fable.NewTab(window, name, icon, description)
     })
     local hit = Hitbox(button, 2)
     local hovered, pressed = false, false
-    -- Press sink: the whole button scales down a touch while held.
-    local sink = Create("UIScale", { Parent = button })
 
     local function paint(animate)
         local active = window.ActiveTab == tab
@@ -237,11 +235,16 @@ function Fable.NewTab(window, name, icon, description)
         end
         Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
         Tween(tileStroke, { Transparency = active and 0.6 or 1 }, info)
-        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.5 or 1) }, animate and motion.Hover or info)
+        -- Press: the row fills solid for a beat. (A UIScale sink would shrink the row toward its top-left
+        -- corner, since the list layout pins rows by that corner.)
+        local fill = (active or pressed) and 0 or (hovered and 0.5 or 1)
+        local fillToken = (pressed and not active) and "Hover" or "Elevated"
+        if animate then Fable.TweenBind(button, { BackgroundColor3 = fillToken }, pressed and motion.Press or motion.Hover)
+        else Theme.Bind(button, { BackgroundColor3 = fillToken }) end
+        Tween(button, { BackgroundTransparency = fill }, animate and (pressed and motion.Press or motion.Hover) or info)
         Tween(rowStroke, { Transparency = active and 0 or 1 }, info)
         -- The label leans 2 px right on hover, then settles back.
         Tween(label, { Position = UDim2.fromOffset((hovered and not active) and 44 or 42, 0) }, animate and motion.State or info)
-        Tween(sink, { Scale = pressed and 0.97 or 1 }, animate and motion.Press or info)
     end
     tab._paint = paint
     hit.MouseEnter:Connect(function() hovered = true paint(true) end)
