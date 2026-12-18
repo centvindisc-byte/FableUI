@@ -232,6 +232,7 @@ test("toggle every toggle", function()
         end
     end
     -- Side effects wired in the demo.
+    reveal(L.Toggles.ShowKeybinds)
     M.click(hitOf(L.Toggles.ShowKeybinds.Holder))
     eq(L.KeybindFrame.Visible, true, "keybind list after ShowKeybinds on")
     M.click(hitOf(L.Toggles.ShowKeybinds.Holder))

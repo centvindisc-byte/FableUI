@@ -192,7 +192,7 @@ Lists:AddDropdown("Weapon", {
 })
 
 -------------------------------------------------------------------------------------------------------
--- Settings: menu keybind, keybind list, watermark, scale, themes, configs
+-- Settings: menu keybind, keybind list, scale, themes, configs
 -------------------------------------------------------------------------------------------------------
 local Menu = Tabs.Settings:AddLeftGroupbox("Menu", "wrench")
 Menu:AddLabel("Menu keybind"):AddKeyPicker("MenuKeybind", { Default = "RightControl", NoUI = true, Text = "Menu keybind" })
@@ -204,21 +204,6 @@ Menu:AddToggle("ShowKeybinds", {
     Callback = function(on) Library.KeybindFrame.Visible = on end,
 })
 
-Menu:AddToggle("Watermark", {
-    Text = "Watermark",
-    Default = true,
-    Callback = function(on) Library:SetWatermarkVisibility(on) end,
-})
-Library:SetWatermark("Fable")
-Library:SetWatermarkVisibility(true)
-local frames, since = 0, os.clock()
-Library:GiveSignal(game:GetService("RunService").RenderStepped:Connect(function()
-    frames = frames + 1
-    if os.clock() - since >= 1 then
-        Library:SetWatermark(string.format("Fable  ·  %d fps  ·  %s", frames, os.date("%H:%M")))
-        frames, since = 0, os.clock()
-    end
-end))
 
 Menu:AddDropdown("DPI", {
     Text = "Interface scale",
