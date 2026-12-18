@@ -285,6 +285,7 @@ local function buildButton(row, info, element)
         if animate then Fable.TweenBind(label, { TextColor3 = token }, motion.Hover) else Theme.Bind(label, { TextColor3 = token }) end
     end
     element._restText = restText
+    paint(false)
 
     -- Swaps the caption with a quick fade so a text change reads as motion, not a jump.
     local function swapText(text, token)
