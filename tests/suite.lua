@@ -694,7 +694,14 @@ test("minimise pill: gradient fill, lettering, search and hide buttons", functio
     check(M.isShown(W.Pill), "pill shown after minimising")
     check(W.Pill:FindFirstChild("Ping", true) == nil and W.Pill:FindFirstChild("PingLabel", true) == nil, "ping removed from the pill")
     eq(W._PillLabel.Text, "discord.gg/fablehub", "pill text after the chip")
-    eq(W._PillChip.ChipLabel.Text, "KEYLESS", "chip text")
+    eq(W._PillChip.ChipLabel.Text, "KEYLESS", "lead text")
+    eq(W._PillChip.BackgroundTransparency, 1, "no badge behind the lead text")
+    check(W._PillChip:FindFirstChildOfClass("UIStroke") == nil, "no badge outline")
+    for _, name in ipairs({ "Search", "Hide" }) do
+        local face = W._PillButtons[name].Face
+        eq(face.BackgroundTransparency, 1, name .. " icon has no background")
+        check(face:FindFirstChildOfClass("UIStroke") == nil, name .. " icon has no outline")
+    end
     check(W._PillLabel:FindFirstChildOfClass("UIGradient"), "pill lettering has its tint")
     check(W._PillLabel.Parent:FindFirstChild("PillLabelShadow"), "pill lettering has its shadow")
     local buttons = W._PillButtons
@@ -716,6 +723,17 @@ test("minimise pill: gradient fill, lettering, search and hide buttons", functio
         eq(fill.Gradient.Size.X.Offset, W.Pill.Size.X.Offset * 2, "pill gradient is twice the pill width")
     end
     eq(W.Pill.Size.X.Offset % 2, 0, "pill width is even (whole-pixel edges)")
+    -- The shadow's 9-slice borders (49 px in the image, times SliceScale) must fit inside the shadow,
+    -- or Roblox squeezes the corners into a boxy, hard-edged shadow.
+    local shadow
+    for _, child in ipairs(W.Pill:GetChildren()) do
+        if child:IsA("ImageLabel") and child.ScaleType == Enum.ScaleType.Slice then shadow = child end
+    end
+    check(shadow, "pill has a shadow")
+    local border = 49 * shadow.SliceScale
+    check(border * 2 <= W.Pill.Size.Y.Offset + shadow.Size.Y.Offset, "shadow borders fit (%s px each in a %s px shadow)", tostring(border), tostring(W.Pill.Size.Y.Offset + shadow.Size.Y.Offset))
+    check(math.abs(border - shadow.Size.Y.Offset / 2) <= 1, "shadow falloff matches its spread")
+    check(shadow.ImageTransparency > 0.55 and shadow.ImageTransparency < 1, "pill shadow is soft (%s)", tostring(shadow.ImageTransparency))
     local before = W.Pill.Size.X.Offset
     W:SetPillText("Hi")
     check(W.Pill.Size.X.Offset < before, "pill narrows for shorter text")
@@ -749,9 +767,8 @@ test("minimise pill: gradient fill, lettering, search and hide buttons", functio
     eq(fw, before, "pill back to full width")
     eq(ox, x0, "pill back where it was")
     eq(W.Pill.AnchorPoint, Vector2.new(0.5, 0.5), "centre anchor after opening")
-    for _, entry in ipairs({ W._PillLabel, W._PillChip.ChipLabel }) do
-        eq(entry.TextTransparency, 0, "pill text shown after opening: " .. entry.Name)
-    end
+    eq(W._PillChip.ChipLabel.TextTransparency, 0, "pill lead text shown after opening")
+    eq(W._PillLabel.TextTransparency, 0.12, "pill text shown (a shade softer) after opening")
 
     -- Hide mid-open and open mid-hide settle cleanly.
     M.click(buttons.Hide.Hit) M.advance(0.05) M.tapKey("RightControl") M.advance(0.05)

@@ -1013,6 +1013,24 @@ function Library:CreateWindow(info)
     -- The pill itself. Anchored at its centre so it pops in and out around its middle.
     local pillHolder, pillFace, pillShadow, _, pillStroke = capsule(20)
     pillHolder.Name = "Pill"
+    -- The pill's shadow. The soft-shadow image is a 9-slice with 49 px borders; drawn 40 px taller than
+    -- a 44 px pill (84 px), those borders (98 px) don't fit, so Roblox squeezes the corners and the
+    -- shadow turns boxy with hard edges. SliceScale shrinks the borders to the spread, so the falloff
+    -- wraps the capsule evenly; a smaller drop and a lighter tone keep it soft under a small bar.
+    local PillShadow = { Spread = 16, Drop = 4 }
+    PillShadow.Slice = PillShadow.Spread / 49
+    function PillShadow.Rest()
+        local base = tonumber(Theme.Get("ShadowTransparency")) or 0.55
+        return 1 - (1 - base) * 0.75
+    end
+    pillShadow.SliceScale = PillShadow.Slice
+    pillShadow.Size = UDim2.new(1, PillShadow.Spread * 2, 1, PillShadow.Spread * 2)
+    pillShadow.Position = UDim2.new(0.5, 0, 0.5, PillShadow.Drop)
+    Theme.Unbind(pillShadow, "ImageTransparency")
+    pillShadow.ImageTransparency = PillShadow.Rest()
+    Theme.OnRefresh(function()
+        if pillShadow.ImageTransparency < 1 then pillShadow.ImageTransparency = PillShadow.Rest() end
+    end)
     pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
     pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
     pillHolder.Visible = false
@@ -1344,41 +1362,41 @@ function Library:CreateWindow(info)
         return entry
     end
 
-    -- 2. The pill text: the part before the first "|" sits in a small frosted chip (a badge, like
-    -- "KEYLESS"), the rest follows as lettering.
+    -- 2. The pill text: the part before the first "|" (like "KEYLESS") and the rest, both as lettering
+    -- straight on the pill with no backing, split by a short faint rule; the rest a shade softer.
     local textDivider = hairline("TextRule")
     local textColumn = column("Text", 10, 22)
-    PillUI.Chip = Create("Frame", {
+    PillUI.Chip = Box({
         Name = "Chip",
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.fromScale(0, 0.5),
         Size = UDim2.fromOffset(10, 20),
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BackgroundTransparency = 0.84,
-        BorderSizePixel = 0,
         ZIndex = 23,
         Parent = textColumn.Frame,
     })
-    Corner(PillUI.Chip, 10)
-    PillUI.ChipStroke = Create("UIStroke", {
-        Color = Color3.new(1, 1, 1),
-        Transparency = 0.7,
-        Thickness = 1,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        Parent = PillUI.Chip,
-    })
-    PillUI.ChipLabel = Text({
+    PillUI.ChipLabel = PillUI.Lettering({
         Name = "ChipLabel",
         Size = UDim2.fromScale(1, 1),
         Text = "",
-        TextSize = PILL_TEXT - 3,
+        TextSize = PILL_TEXT,
         Weight = "Bold",
         Color = "OnGradient",
-        TextXAlignment = Enum.TextXAlignment.Center,
         RichText = false,
         ZIndex = 24,
         Parent = PillUI.Chip,
+    }, textColumn.Fades)
+    PillUI.Split = Create("Frame", {
+        Name = "Split",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.fromScale(0, 0.5),
+        Size = UDim2.fromOffset(1, 12),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.6,
+        BorderSizePixel = 0,
+        ZIndex = 24,
+        Parent = textColumn.Frame,
     })
+    table.insert(textColumn.Fades, { PillUI.Split, "BackgroundTransparency", 0.6 })
     local pillLabel
     pillLabel, PillUI.TextShadow = PillUI.Lettering({
         Name = "PillLabel",
@@ -1392,10 +1410,7 @@ function Library:CreateWindow(info)
         RichText = false,
         ZIndex = 24,
         Parent = textColumn.Frame,
-    }, textColumn.Fades)
-    table.insert(textColumn.Fades, { PillUI.Chip, "BackgroundTransparency", 0.84 })
-    table.insert(textColumn.Fades, { PillUI.ChipStroke, "Transparency", 0.7 })
-    table.insert(textColumn.Fades, { PillUI.ChipLabel, "TextTransparency", 0 })
+    }, textColumn.Fades, 0.12)
     local function paintPillText()
         local text = Window.PillText
         if text == false or text == nil then text = "" end
@@ -1404,11 +1419,17 @@ function Library:CreateWindow(info)
         if not lead or lead == "" then lead, rest = nil, (string.gsub(text, "^%s+", "")) end
         local x = 0
         PillUI.Chip.Visible = lead ~= nil
+        PillUI.Split.Visible = lead ~= nil and rest ~= ""
         if lead then
-            local chipW = math.ceil(U.TextWidth(lead, PILL_TEXT - 2, Fable.Fonts.Bold)) + 18
-            PillUI.Chip.Size = UDim2.fromOffset(chipW, 20)
+            local leadW = math.ceil(U.TextWidth(lead, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+            PillUI.Chip.Size = UDim2.fromOffset(leadW, 20)
             PillUI.ChipLabel.Text = lead
-            x = chipW + ((rest ~= "") and 9 or 0)
+            PillUI.Chip:FindFirstChild("ChipLabelShadow").Text = lead
+            x = leadW
+            if rest ~= "" then
+                PillUI.Split.Position = UDim2.new(0, x + 8, 0.5, 0)
+                x = x + 17
+            end
         end
         local restW = rest ~= "" and (math.ceil(U.TextWidth(rest, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4) or 0
         for _, label in ipairs({ pillLabel, PillUI.TextShadow }) do
@@ -1424,8 +1445,9 @@ function Library:CreateWindow(info)
     end
     Theme.OnRefresh(paintPillText)
 
-    -- 3. Two round buttons on the right end: search (opens the window with the search box ready) and
-    -- hide (slides the pill shut; the menu key or the mobile button brings it back).
+    -- 3. Two icon buttons on the right end, bare glyphs with no backing: search (opens the window with
+    -- the search box ready) and hide (slides the pill shut; the menu key or the mobile button brings it
+    -- back). A glyph brightens on hover and sinks a little when pressed.
     local BUTTON = 26
     PillUI.Actions = column("Actions", BUTTON * 2 + 6, BUTTON)
     -- Above the pill's own click area (PillHit, ZIndex 25, a sibling of the columns): with Sibling
@@ -1436,30 +1458,22 @@ function Library:CreateWindow(info)
     pillColumns[#pillColumns], pillColumns[#pillColumns - 1] = pillColumns[#pillColumns - 1], pillColumns[#pillColumns]
     PillUI.Buttons = {}
     function PillUI.Button(name, x, tip, onClick)
-        local face = Create("Frame", {
+        local face = Box({
             Name = name,
             Position = UDim2.fromOffset(x, 0),
             Size = UDim2.fromOffset(BUTTON, BUTTON),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            BackgroundTransparency = 0.86,
-            BorderSizePixel = 0,
             ZIndex = 23,
             Parent = PillUI.Actions.Frame,
-        })
-        Corner(face, BUTTON / 2)
-        local stroke = Create("UIStroke", {
-            Color = Color3.new(1, 1, 1), Transparency = 0.76, Thickness = 1,
-            ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = face,
         })
         local scale = Create("UIScale", { Scale = 1, Parent = face })
         local hit = Hitbox(face, 27)
         hit.Name = name .. "Hit"
-        local entry = { Face = face, Stroke = stroke, Hit = hit, Hovered = false }
-        table.insert(PillUI.Actions.Fades, { face, "BackgroundTransparency", 0.86 })
-        table.insert(PillUI.Actions.Fades, { stroke, "Transparency", 0.76 })
+        -- Glyphs: { instance, property } pairs, filled in by PillUI.Bar / the ring below.
+        local entry = { Face = face, Hit = hit, Hovered = false, Glyphs = {} }
         local function paint()
-            U.Tween(face, { BackgroundTransparency = entry.Hovered and 0.72 or 0.86 }, PILL_HOVER)
-            U.Tween(stroke, { Transparency = entry.Hovered and 0.6 or 0.76 }, PILL_HOVER)
+            for _, glyph in ipairs(entry.Glyphs) do
+                U.Tween(glyph[1], { [glyph[2]] = entry.Hovered and 0 or PillUI.GlyphRest }, PILL_HOVER)
+            end
         end
         hit.MouseEnter:Connect(function() entry.Hovered = true paint() end)
         hit.MouseLeave:Connect(function()
@@ -1477,15 +1491,22 @@ function Library:CreateWindow(info)
         PillUI.Buttons[name] = entry
         return entry
     end
+    -- How see-through a glyph is at rest (0 on hover).
+    PillUI.GlyphRest = 0.12
+    function PillUI.Glyph(button, instance, property)
+        instance[property] = PillUI.GlyphRest
+        table.insert(button.Glyphs, { instance, property })
+        table.insert(PillUI.Actions.Fades, { instance, property, PillUI.GlyphRest })
+    end
     -- A glyph stroke: a small white bar, faded with the buttons.
-    function PillUI.Bar(parent, props)
+    function PillUI.Bar(button, props)
         props.BackgroundColor3 = Color3.new(1, 1, 1)
         props.BorderSizePixel = 0
         props.ZIndex = 24
-        props.Parent = parent
+        props.Parent = button.Face
         local bar = Create("Frame", props)
         Corner(bar, 1)
-        table.insert(PillUI.Actions.Fades, { bar, "BackgroundTransparency", 0 })
+        PillUI.Glyph(button, bar, "BackgroundTransparency")
         return bar
     end
 
@@ -1517,8 +1538,8 @@ function Library:CreateWindow(info)
         Color = Color3.new(1, 1, 1), Thickness = 1.75, Transparency = 0,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = ring,
     })
-    table.insert(PillUI.Actions.Fades, { ringStroke, "Transparency", 0 })
-    PillUI.Bar(searchButton.Face, {
+    PillUI.Glyph(searchButton, ringStroke, "Transparency")
+    PillUI.Bar(searchButton, {
         Name = "Handle",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 4, 0.5, 4),
@@ -1540,7 +1561,7 @@ function Library:CreateWindow(info)
             Library:Notify({ Title = "Hidden", Description = how, Time = 4 })
         end
     end)
-    PillUI.Bar(hideButton.Face, {
+    PillUI.Bar(hideButton, {
         Name = "Minus",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
@@ -1609,7 +1630,7 @@ function Library:CreateWindow(info)
             { pillFace, "BackgroundTransparency", alpha },
             { pillStroke, "Transparency", alpha >= 1 and 1 or (PillFX.Hovered and PillFX.StrokeHover or PillFX.StrokeRest) },
             { PillFX.Fill, "GroupTransparency", alpha },
-            { pillShadow, "ImageTransparency", alpha >= 1 and 1 or Theme.Get("ShadowTransparency") },
+            { pillShadow, "ImageTransparency", alpha >= 1 and 1 or PillShadow.Rest() },
         }
         if not PillFX.IsGroup then table.remove(goals, 3) end
         for _, goal in ipairs(goals) do
@@ -1718,7 +1739,7 @@ function Library:CreateWindow(info)
         return {
             X = math.floor(p.X.Scale * layer.X + p.X.Offset), Y = math.floor(p.Y.Scale * layer.Y + p.Y.Offset),
             W = math.floor(s.X.Scale * layer.X + s.X.Offset), H = math.floor(s.Y.Scale * layer.Y + s.Y.Offset),
-            Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = WC.SHADOW_SPREAD, Drop = WC.SHADOW_DROP,
+            Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = WC.SHADOW_SPREAD, Drop = WC.SHADOW_DROP, ShadowAlpha = Glass.ShadowRest(),
             Alpha = Glass.Enabled and (tonumber(Theme.Get("GlassTransparency")) or 0) or 0,
         }
     end
@@ -1727,7 +1748,8 @@ function Library:CreateWindow(info)
         local p = pillHolder.Position
         return {
             X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
-            Fill = Theme.Get("PillBase"):Lerp(Theme.Get("SliderStart"), 1 - PillFX.GlowRest), Radius = PILL_H / 2, Spread = 20, Drop = 6,
+            Fill = Theme.Get("PillBase"):Lerp(Theme.Get("SliderStart"), 1 - PillFX.GlowRest), Radius = PILL_H / 2,
+            Spread = PillShadow.Spread, Drop = PillShadow.Drop, Slice = PillShadow.Slice, ShadowAlpha = PillShadow.Rest(),
         }
     end
 
@@ -1762,6 +1784,9 @@ function Library:CreateWindow(info)
         face.BackgroundTransparency = a.Alpha or 0
         shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
         shadow.Position = UDim2.new(0.5, 0, 0.5, a.Drop)
+        shadow.SliceScale = a.Slice or 1
+        Theme.Unbind(shadow, "ImageTransparency")
+        shadow.ImageTransparency = a.ShadowAlpha or Theme.Get("ShadowTransparency")
         ghost = holder
         U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
         U.Tween(face, { BackgroundColor3 = fillOf(b.Fill), BackgroundTransparency = b.Alpha or 0 }, MORPH)
@@ -1769,6 +1794,8 @@ function Library:CreateWindow(info)
         local last = U.Tween(shadow, {
             Size = UDim2.new(1, b.Spread * 2, 1, b.Spread * 2),
             Position = UDim2.new(0.5, 0, 0.5, b.Drop),
+            SliceScale = b.Slice or 1,
+            ImageTransparency = b.ShadowAlpha or Theme.Get("ShadowTransparency"),
         }, MORPH)
         last.Completed:Connect(function()
             if token == animToken then done() end
