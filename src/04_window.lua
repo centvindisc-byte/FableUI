@@ -74,6 +74,62 @@ local HEADER_HEIGHT = 64
 local MARK = 26
 local MIN_SIZE = Vector2.new(640, 400)
 
+-- The Fable wordmark (a trimmed 640x139 PNG). Fetched once into the executor's workspace and loaded
+-- with getcustomasset; Fable.LogoAsset caches the resulting content id for every later use.
+local LOGO_URL = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/assets/fable-logo.png"
+local LOGO_PATH = "FableUI/assets/fable-logo.png"
+local LOGO_HEIGHT = 24
+local LOGO_WIDTH = math.floor(LOGO_HEIGHT * 640 / 139 + 0.5)
+
+local function customAsset()
+    if typeof(getcustomasset) == "function" then return getcustomasset end
+    if typeof(getsynasset) == "function" then return getsynasset end
+    return nil
+end
+
+function Fable.LogoId(image)
+    if typeof(image) == "number" then return "rbxassetid://" .. tostring(image) end
+    image = tostring(image)
+    if tonumber(image) then return "rbxassetid://" .. image end
+    return image
+end
+
+function Fable.LogoCached()
+    if not customAsset() or typeof(isfile) ~= "function" then return false end
+    local ok, exists = pcall(isfile, LOGO_PATH)
+    return ok and exists == true
+end
+
+-- Returns the logo's content id, or nil when this executor can't load custom images. Yields on the
+-- first run while the PNG downloads.
+function Fable.FetchLogo()
+    if Fable.LogoAsset then return Fable.LogoAsset end
+    local toAsset = customAsset()
+    if not toAsset or typeof(writefile) ~= "function" then return nil end
+    local ok, asset = pcall(function()
+        local cached = false
+        if typeof(isfile) == "function" then cached = isfile(LOGO_PATH) end
+        if not cached then
+            local data = game:HttpGet(LOGO_URL)
+            if typeof(data) ~= "string" or #data < 64 or string.sub(data, 2, 4) ~= "PNG" then
+                error("logo download did not return a PNG")
+            end
+            if typeof(makefolder) == "function" then
+                for _, folder in ipairs({ "FableUI", "FableUI/assets" }) do
+                    if typeof(isfolder) ~= "function" or not isfolder(folder) then pcall(makefolder, folder) end
+                end
+            end
+            writefile(LOGO_PATH, data)
+        end
+        return toAsset(LOGO_PATH)
+    end)
+    if ok and typeof(asset) == "string" and asset ~= "" then
+        Fable.LogoAsset = asset
+        return asset
+    end
+    return nil
+end
+
 function Library:CreateWindow(info)
     info = info or {}
     if self.Window then return self.Window end
@@ -153,56 +209,51 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(divider, { BackgroundColor3 = "Border" })
 
-    -- Brand: a small mark carrying the slider's gradient (the one place it appears outside a slider),
-    -- the title, and a subtitle.
+    -- Brand: the Fable wordmark alone, vertically centred in the 64 px row and lined up with the tab
+    -- icon tiles below it. Until the image is ready (or if it can't load) the window title stands in,
+    -- so the corner is never blank.
     local brand = Box({ Name = "Brand", Size = UDim2.new(1, 0, 0, HEADER_HEIGHT), Parent = sidebar })
     Padding(brand, 0, 16, 0, 16)
-    local mark = Create("Frame", {
+    local logoImage = Create("ImageLabel", {
+        Name = "Logo",
         AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.fromOffset(MARK, MARK),
+        Position = UDim2.new(0, 2, 0.5, 0),
+        Size = UDim2.fromOffset(LOGO_WIDTH, LOGO_HEIGHT),
+        BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        BackgroundColor3 = Color3.new(1, 1, 1),
+        Image = "",
+        ScaleType = Enum.ScaleType.Fit,
+        Visible = false,
         Parent = brand,
     })
-    Corner(mark, 7)
-    -- Light from the top-left corner down to the deep end at the bottom-right.
-    local markGradient = Create("UIGradient", { Rotation = 45, Parent = mark })
-    local function paintMark()
-        markGradient.Color = ColorSequence.new(Theme.Get("SliderEnd"), Theme.Get("SliderStart"))
-    end
-    paintMark()
-    Theme.OnRefresh(paintMark)
-    local markLetter = Text({
-        Size = UDim2.fromScale(1, 1),
-        Text = string.upper(string.sub(Window.Title, 1, 1)),
-        TextSize = 14,
-        Weight = "Bold",
-        Color = "OnAccent",
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Parent = mark,
-    })
     local titleLabel = Text({
-        Position = UDim2.new(0, MARK + 10, 0.5, -17),
-        Size = UDim2.new(1, -(MARK + 10), 0, 18),
+        Position = UDim2.new(0, 2, 0.5, -10),
+        Size = UDim2.new(1, -2, 0, 20),
         Text = Window.Title,
-        TextSize = 14,
+        TextSize = 16,
         Weight = "SemiBold",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = brand,
     })
-    local brandLabel = Text({
-        Position = UDim2.new(0, MARK + 10, 0.5, 2),
-        Size = UDim2.new(1, -(MARK + 10), 0, 15),
-        Text = info.Brand or "Fishy Studios",
-        TextSize = 12,
-        Color = "TextFaint",
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Parent = brand,
-    })
-    if info.Brand == "" then
-        brandLabel.Visible = false
-        titleLabel.Position = UDim2.new(0, MARK + 10, 0.5, -9)
+    Window._LogoTargets = {}
+    local function showLogo(image)
+        Window.Logo = image
+        local has = typeof(image) == "string" and image ~= ""
+        logoImage.Image = has and image or ""
+        logoImage.Visible = has
+        titleLabel.Visible = not has
+        for _, fn in ipairs(Window._LogoTargets) do fn(has and image or nil) end
+    end
+    Window._ShowLogo = showLogo
+    if info.Logo ~= nil and info.Logo ~= "" then
+        showLogo(info.Logo ~= false and Fable.LogoId(info.Logo) or nil)
+    elseif Fable.LogoAsset or Fable.LogoCached() then
+        showLogo(Fable.FetchLogo())
+    else
+        task.spawn(function()
+            local asset = Fable.FetchLogo()
+            if asset and not Window._LogoOverridden and not Library.Unloaded then showLogo(asset) end
+        end)
     end
 
     local tabList = Create("ScrollingFrame", {
@@ -219,7 +270,8 @@ function Library:CreateWindow(info)
     Padding(tabList, 4, 10, 8, 10)
     List(tabList, 2)
 
-    -- Profile: the local player's headshot and name, with the footer under it.
+    -- Footer: the game being played, its icon on the left, the game's name, and the script's footer
+    -- text as a faint second line when there is one.
     local profile = Box({
         Name = "Profile",
         AnchorPoint = Vector2.new(0, 1),
@@ -231,17 +283,23 @@ function Library:CreateWindow(info)
     Theme.Bind(profileRule, { BackgroundColor3 = "Border" })
     Padding(profile, 0, 16, 0, 16)
     local avatar = Create("ImageLabel", {
+        Name = "GameIcon",
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.new(0, 0, 0.5, 0),
         Size = UDim2.fromOffset(MARK, MARK),
         BorderSizePixel = 0,
         Image = "",
+        ScaleType = Enum.ScaleType.Crop,
         Parent = profile,
     })
     Theme.Bind(avatar, { BackgroundColor3 = "Elevated" })
-    Corner(avatar, MARK / 2)
+    Corner(avatar, 7)
     Stroke(avatar, "Border")
-    if LocalPlayer then
+    local universe = 0
+    pcall(function() universe = game.GameId end)
+    if typeof(universe) == "number" and universe > 0 then
+        avatar.Image = "rbxthumb://type=GameIcon&id=" .. tostring(universe) .. "&w=150&h=150"
+    elseif LocalPlayer then
         task.spawn(function()
             local ok, image = pcall(function()
                 return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
@@ -249,10 +307,16 @@ function Library:CreateWindow(info)
             if ok and image then avatar.Image = image end
         end)
     end
+    local fallbackName = "Roblox"
+    pcall(function()
+        if typeof(game.Name) == "string" and game.Name ~= "" then fallbackName = game.Name end
+    end)
+    Window.GameName = fallbackName
     local playerName = Text({
+        Name = "GameName",
         Position = UDim2.new(0, MARK + 10, 0.5, -17),
         Size = UDim2.new(1, -(MARK + 10), 0, 17),
-        Text = LocalPlayer and LocalPlayer.DisplayName or "Player",
+        Text = fallbackName,
         TextSize = 13,
         Weight = "Medium",
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -261,18 +325,33 @@ function Library:CreateWindow(info)
     local footerLabel = Text({
         Position = UDim2.new(0, MARK + 10, 0.5, 1),
         Size = UDim2.new(1, -(MARK + 10), 0, 15),
-        Text = Window.Footer ~= "" and Window.Footer or ("@" .. (LocalPlayer and LocalPlayer.Name or "player")),
+        Text = Window.Footer,
         TextSize = 12,
         Color = "TextFaint",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = profile,
     })
-    if info.ShowProfile == false then
-        avatar.Visible = false
-        playerName.Visible = false
-        footerLabel.Position = UDim2.new(0, 0, 0.5, -8)
-        footerLabel.Size = UDim2.new(1, 0, 0, 16)
+    local showIcon = info.ShowProfile ~= false
+    local function layoutFooter()
+        local left = showIcon and (MARK + 10) or 0
+        local twoLines = Window.Footer ~= ""
+        footerLabel.Visible = twoLines
+        playerName.Position = UDim2.new(0, left, 0.5, twoLines and -17 or -9)
+        playerName.Size = UDim2.new(1, -left, 0, 17)
+        footerLabel.Position = UDim2.new(0, left, 0.5, 1)
+        footerLabel.Size = UDim2.new(1, -left, 0, 15)
     end
+    avatar.Visible = showIcon
+    layoutFooter()
+    task.spawn(function()
+        local ok, product = pcall(function()
+            return cloneref(game:GetService("MarketplaceService")):GetProductInfo(game.PlaceId)
+        end)
+        if ok and typeof(product) == "table" and typeof(product.Name) == "string" and product.Name ~= "" then
+            Window.GameName = product.Name
+            playerName.Text = product.Name
+        end
+    end)
 
     -- Content pane ----------------------------------------------------------------------------------
     local content = Box({
@@ -477,7 +556,7 @@ function Library:CreateWindow(info)
     Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
     Window.SearchBox = searchBox
     Window._Labels = {
-        Title = titleLabel, Brand = brandLabel, Footer = footerLabel, Mark = markLetter,
+        Title = titleLabel, Footer = footerLabel, GameName = playerName, Logo = logoImage,
         TabTitle = tabTitle, TabDescription = tabDescription,
     }
     Window._Corner = rootCorner
@@ -487,12 +566,18 @@ function Library:CreateWindow(info)
     function Window:SetTitle(text)
         self.Title = tostring(text)
         titleLabel.Text = self.Title
-        markLetter.Text = string.upper(string.sub(self.Title, 1, 1))
     end
 
     function Window:SetFooter(text)
-        self.Footer = tostring(text)
+        self.Footer = text and tostring(text) or ""
         footerLabel.Text = self.Footer
+        layoutFooter()
+    end
+
+    -- Swaps the brand image: an rbxassetid, a number, a getcustomasset path, or false for the title text.
+    function Window:SetLogo(image)
+        self._LogoOverridden = true
+        showLogo(image and Fable.LogoId(image) or nil)
     end
 
     function Window:SetCornerRadius(value)

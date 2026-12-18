@@ -1673,9 +1673,12 @@ defService("Lighting", {})
 defService("ReplicatedStorage", {})
 defService("SoundService", {})
 defService("ContentProvider", { methods = { PreloadAsync = method("PreloadAsync", function() end) } })
+defService("MarketplaceService", { methods = { GetProductInfo = method("GetProductInfo", function(self, id)
+    return { Name = "Mock Place", AssetId = id, IconImageAssetId = 0 }
+end) } })
 
 for _, name in ipairs({ "Workspace", "CoreGui", "Players", "Teams", "RunService", "TweenService", "TextService", "HttpService",
-    "UserInputService", "GuiService", "StarterGui", "Lighting", "ReplicatedStorage", "SoundService", "ContentProvider" }) do
+    "UserInputService", "GuiService", "StarterGui", "Lighting", "ReplicatedStorage", "SoundService", "ContentProvider", "MarketplaceService" }) do
     local s = newInstance(name)
     DATA[s].props.Name = name
     services[name] = s
