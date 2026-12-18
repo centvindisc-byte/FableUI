@@ -2914,6 +2914,12 @@ function Fable.NewTab(window, name, icon, description)
     hit.MouseButton1Down:Connect(function() pressed = true paint(true) end)
     hit.MouseButton1Up:Connect(function() pressed = false paint(true) end)
     hit.MouseButton1Click:Connect(function() tab:Show() end)
+    -- A name cut short by the sidebar's width shows in full as a tooltip.
+    Tooltip.Attach(hit, function()
+        local ok, fits = pcall(function() return label.TextFits end)
+        if ok and fits == false then return tab.Name end
+        return nil
+    end)
 
     -- Page -----------------------------------------------------------------------------------------
     local page = Create("ScrollingFrame", {

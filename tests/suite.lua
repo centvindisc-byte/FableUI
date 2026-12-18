@@ -1190,6 +1190,71 @@ test("API smoke test on an extra tab", function()
     W:SelectTab("Main")
 end)
 
+test("form rows share one grid; long lists, many keybinds and long values stay tidy", function()
+    local L = lib()
+    local W = L.Window
+    local tab = W:AddTab({ Name = "Grid", Icon = "grid" })
+    local box = tab:AddLeftGroupbox("Grid")
+    local G = S.F.Metrics
+    local labelled = box:AddDropdown("GridDrop", { Text = "Caption", Values = { "a" } })
+    local bare = box:AddDropdown("GridBare", { Values = {} })
+    local input = box:AddInput("GridInput", { Text = "Caption" })
+    local slider = box:AddSlider("GridSlider", { Text = "Caption", Min = 0, Max = 1, Default = 0 })
+    W:SelectTab(tab)
+    M.relayout()
+    -- Labelled fields are as tall as a slider row and their field is the slider's 28 px track.
+    eq(labelled.Holder.Size.Y.Offset, slider.Holder.Size.Y.Offset, "dropdown row height = slider row height")
+    eq(input.Holder.Size.Y.Offset, slider.Holder.Size.Y.Offset, "input row height = slider row height")
+    eq(labelled.Field.Size.Y.Offset, G.Field, "dropdown field height")
+    eq(input.Field.Size.Y.Offset, G.Field, "input field height")
+    eq(bare.Holder.Size.Y.Offset, G.Row, "a dropdown without a caption sits in a standard row")
+    -- No values: the list opens with a one-row "No options" note.
+    M.click(hitOf(bare.Field))
+    local panel = check(popupPanel(), "empty dropdown opens")
+    local note = M.find(panel, function(c, cls) return cls == "TextLabel" and c.Text == "No options" end)[1]
+    check(note and note.Visible, "empty list says No options")
+    M.clickAt(1275, 715)
+    -- 200 values: the list caps at eight rows and opens scrolled to the chosen value.
+    local many = {}
+    for index = 1, 200 do many[index] = "Value " .. index end
+    local big = box:AddDropdown("GridBig", { Values = many, Default = 150 })
+    M.relayout()
+    M.click(hitOf(big.Field))
+    panel = check(popupPanel(), "200-value dropdown opens")
+    eq(panel.Size.Y.Offset, 8 * 30 - 2 + 8, "list height caps at eight rows")
+    local list = M.find(panel, function(_, cls) return cls == "ScrollingFrame" end)[1]
+    M.flush()
+    check(list.CanvasPosition.Y > 0, "long list opens scrolled to the chosen value")
+    M.clickAt(1275, 715)
+    -- Multi select with more names than fit: a count takes over instead of a cut-off list.
+    local names = {}
+    for index = 1, 12 do names[index] = "A rather long option " .. index end
+    local multi = box:AddDropdown("GridMulti", { Values = names, Multi = true, Default = names })
+    M.relayout()
+    multi:SetValue(names)
+    check(string.find(multi.Display.Text, "+", 1, true), "multi summary shows a count: %s", multi.Display.Text)
+    -- Values render as plain text.
+    eq(multi.Display.RichText, false, "display text is plain")
+    -- Keycaps centre their text and the keybind list stops growing at eight rows.
+    local t = box:AddToggle("GridToggle", { Text = string.rep("Very long toggle label ", 6) })
+    for index = 1, 14 do
+        box:AddLabel("Bind " .. index):AddKeyPicker("GridKey" .. index, { Default = "F" .. ((index % 12) + 1), Mode = "Hold" })
+    end
+    t:AddKeyPicker("GridToggleKey", { Default = "KeypadEight" })
+    L:UpdateKeybindFrame()
+    M.relayout()
+    local body = L.KeybindContainer
+    check(body.Size.Y.Offset <= 250, "keybind list body caps at 250 px, got %d", body.Size.Y.Offset)
+    local chip = t._strip:FindFirstChild("KeyPicker")
+    local key = M.childOfClass(chip, "TextLabel")
+    eq(key.Size.X.Scale, 1, "keycap label spans the cap so its text is centred")
+    local _, _, lw = M.absRect(t.Label)
+    local sx = M.absRect(t._strip)
+    local lx = M.absRect(t.Label)
+    check(lx + lw <= sx, "long toggle label ends before its keycap")
+    W:SelectTab(W.TabOrder[1])
+end)
+
 test("Unload disconnects every signal and destroys the ScreenGui", function()
     local L = lib()
     local ran = false
