@@ -700,6 +700,11 @@ test("minimise pill: gradient fill, lettering, search and hide buttons", functio
     local buttons = W._PillButtons
     check(buttons and buttons.Search and buttons.Hide, "pill has search and hide buttons")
     check(M.isShown(buttons.Search.Hit) and M.isShown(buttons.Hide.Hit), "pill buttons on screen")
+    -- Sibling ZIndex: the buttons' column must sit above the pill's own click area, or Roblox would
+    -- send every click on them to the pill (restore) instead.
+    local actions = buttons.Hide.Face.Parent
+    eq(actions.Parent, W._PillHit.Parent, "buttons' column and the pill's click area are siblings")
+    check(actions.ZIndex > W._PillHit.ZIndex, "pill buttons above the pill's click area (%d vs %d)", actions.ZIndex, W._PillHit.ZIndex)
     local fill = W._PillFill
     check(fill and fill.Name == "Fill", "pill has a gradient fill")
     check(fill and fill:FindFirstChild("Gradient") and fill:FindFirstChild("Pixels"), "pill gradient and pixel layers exist")

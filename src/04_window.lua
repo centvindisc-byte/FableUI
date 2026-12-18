@@ -1016,7 +1016,7 @@ function Library:CreateWindow(info)
     pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
     pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
     pillHolder.Visible = false
-    Theme.Bind(pillFace, { BackgroundColor3 = "SliderStart" })
+    Theme.Bind(pillFace, { BackgroundColor3 = "PillBase" })
     local pillScale = Create("UIScale", { Scale = 1, Parent = pillHolder })
     -- A white rim instead of the themed hairline: it reads as a lit edge on the gradient.
     Theme.Unbind(pillStroke, "Color")
@@ -1026,9 +1026,13 @@ function Library:CreateWindow(info)
     -- A CanvasGroup clips the gradient, pixels and highlights to the capsule. The gradient is twice the
     -- pill's width and repeats every pill width, so sliding its Offset by half a turn loops seamlessly.
     local PillFX = {
-        Pitch = 4, GroupRows = 7, Cycle = 3.2, Sweep = 0.55, SparkCount = 6,
-        StrokeRest = 0.8, StrokeHover = 0.62, ShineRest = 0.76, ShineHover = 0.64,
-        SheenRest = 0.88, SheenHover = 0.82, Scrim = 0.76,
+        -- Calm by default: a deep, near-black capsule with the slider's violet as a soft moving glow
+        -- (the gradient layer is mostly see-through), a barely-there pixel grid, no twinkles and a
+        -- quiet rim. GlowRest is the gradient layer's transparency; PixelsRest / PixelsHover the grid's.
+        Pitch = 4, GroupRows = 7, Cycle = 5.5, Sweep = 0.45, SparkCount = 0,
+        StrokeRest = 0.88, StrokeHover = 0.76, ShineRest = 0.94, ShineHover = 0.88,
+        SheenRest = 0.95, SheenHover = 0.92, Scrim = 1, GlowRest = 0.72,
+        PixelsRest = 0.95, PixelsHover = 0.92,
         Groups = {}, Sparks = {}, Width = -1, Hovered = false,
     }
     PillFX.Rest = { Stroke = PillFX.StrokeRest }
@@ -1062,7 +1066,7 @@ function Library:CreateWindow(info)
         PillFX.Fill, PillFX.IsGroup = fill, isGroup
         if isGroup then
             Corner(fill, PILL_H / 2)
-            PillFX.Base = PillFX.Layer("Gradient", 1, 0, fill)
+            PillFX.Base = PillFX.Layer("Gradient", 1, PillFX.GlowRest, fill)
             PillFX.Gradient = Create("UIGradient", { Parent = PillFX.Base })
         else
             -- No CanvasGroup: the gradient goes on the face itself (still rounded), without the extras.
@@ -1124,9 +1128,15 @@ function Library:CreateWindow(info)
         for index, color in ipairs({ a, cool, b, warm, a, cool, b, warm, a }) do
             points[index] = ColorSequenceKeypoint.new((index - 1) / 8, color)
         end
+        if not PillFX.IsGroup then
+            -- No glow layer to see through: the face wears the gradient itself, so mix it into the dark base.
+            local base = Theme.Get("PillBase")
+            for index, point in ipairs(points) do
+                points[index] = ColorSequenceKeypoint.new(point.Time, base:Lerp(point.Value, 1 - PillFX.GlowRest))
+            end
+        end
         PillFX.Gradient.Color = ColorSequence.new(points)
-        local patternT = tonumber(Theme.Get("PatternTransparency")) or 0.84
-        if PillFX.IsGroup then PillFX.Pixels.GroupTransparency = U.Clamp(patternT - (PillFX.Hovered and 0.12 or 0.06), 0, 1) end
+        if PillFX.IsGroup then PillFX.Pixels.GroupTransparency = PillFX.Hovered and PillFX.PixelsHover or PillFX.PixelsRest end
     end
     PillFX.Paint()
     Theme.OnRefresh(function() PillFX.Paint() end)
@@ -1265,6 +1275,7 @@ function Library:CreateWindow(info)
         local label = Text(props)
         local tint = Create("UIGradient", { Rotation = 90, Parent = label })
         local function paintTint()
+            if label.Parent == nil then return end
             tint.Color = ColorSequence.new({
                 ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
                 ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
@@ -1417,6 +1428,9 @@ function Library:CreateWindow(info)
     -- hide (slides the pill shut; the menu key or the mobile button brings it back).
     local BUTTON = 26
     PillUI.Actions = column("Actions", BUTTON * 2 + 6, BUTTON)
+    -- Above the pill's own click area (PillHit, ZIndex 25, a sibling of the columns): with Sibling
+    -- ZIndex behaviour the buttons would otherwise sit under it and never get a click.
+    PillUI.Actions.Frame.ZIndex = 26
     hairline("ActionsRule")
     -- The hairline goes before the buttons: swap the two columns just added.
     pillColumns[#pillColumns], pillColumns[#pillColumns - 1] = pillColumns[#pillColumns - 1], pillColumns[#pillColumns]
@@ -1456,7 +1470,7 @@ function Library:CreateWindow(info)
         hit.MouseButton1Down:Connect(function() U.Tween(scale, { Scale = 0.88 }, PILL_PRESS) end)
         hit.MouseButton1Up:Connect(function() U.Tween(scale, { Scale = 1 }, PILL_HOVER) end)
         hit.MouseButton1Click:Connect(function()
-            if Library.Unloaded or not Window.Minimized then return end
+            if Library.Unloaded or not Window.Minimized or not Library.Toggled then return end
             onClick()
         end)
         Tooltip.Attach(hit, function() return type(tip) == "function" and tip() or tip end)
@@ -1627,8 +1641,8 @@ function Library:CreateWindow(info)
             { PillFX.Sheen, { BackgroundTransparency = pillHovered and PillFX.SheenHover or PillFX.SheenRest } },
         }
         if PillFX.IsGroup then
-            local patternT = tonumber(Theme.Get("PatternTransparency")) or 0.84
-            table.insert(goals, { PillFX.Pixels, { GroupTransparency = U.Clamp(patternT - (pillHovered and 0.12 or 0.06), 0, 1) } })
+            table.insert(goals, { PillFX.Pixels, { GroupTransparency = pillHovered and PillFX.PixelsHover or PillFX.PixelsRest } })
+            table.insert(goals, { PillFX.Base, { BackgroundTransparency = pillHovered and PillFX.GlowRest - 0.08 or PillFX.GlowRest } })
         end
         for _, goal in ipairs(goals) do
             if goal[1] then
@@ -1662,7 +1676,13 @@ function Library:CreateWindow(info)
     -- one included (over Roblox's top bar, if that's where it's put). Placed automatically (the first
     -- minimise), it keeps 8 px from the edges and sits below the top bar so it never covers its buttons.
     local function clampPill(keepClear)
+        -- Mid-slide the pill is anchored at its left edge; PillUI.Settle re-centres it first.
+        if pillHolder.AnchorPoint.X ~= 0.5 then return end
+        -- The window layer's UIScale scales it from the top-left, so the screen spans
+        -- screen size / DPIScale of its local space (not the layer's own unscaled size).
         local layer = layerSize()
+        local screen = Library.ScreenGui and Library.ScreenGui.AbsoluteSize
+        if screen and screen.X > 0 then layer = screen / Library.DPIScale end
         local p = pillHolder.Position
         local halfW, halfH = math.floor(pillW / 2), PILL_H / 2
         local margin = keepClear == true and 8 or 0
@@ -1687,6 +1707,8 @@ function Library:CreateWindow(info)
             pillMoved = true
             return
         end
+        -- Not while it slides shut after a hide (the menu is closed then).
+        if not Library.Toggled then return end
         Window:Restore()
     end)
 
@@ -1705,7 +1727,7 @@ function Library:CreateWindow(info)
         local p = pillHolder.Position
         return {
             X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
-            Fill = Theme.Get("SliderStart"):Lerp(Theme.Get("SliderEnd"), 0.35), Radius = PILL_H / 2, Spread = 20, Drop = 6,
+            Fill = Theme.Get("PillBase"):Lerp(Theme.Get("SliderStart"), 1 - PillFX.GlowRest), Radius = PILL_H / 2, Spread = 20, Drop = 6,
         }
     end
 
@@ -1896,6 +1918,8 @@ function Library:CreateWindow(info)
         pillHolder.AnchorPoint = Vector2.new(0, 0.5)
         pillHolder.Position = UDim2.fromOffset(p.X.Offset - math.floor(pillW / 2), p.Y.Offset)
         pillFace.ClipsDescendants = true
+        -- No dragging mid-slide: the drag and the clamp work from the pill's centre.
+        pillHit.Interactable = false
     end
     -- Ends any slide at once: centre anchor, full width, full size.
     function PillUI.Settle()
@@ -1910,6 +1934,7 @@ function Library:CreateWindow(info)
         end
         pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
         pillFace.ClipsDescendants = false
+        pillHit.Interactable = true
         pillScale.Scale = 1
     end
     function PillUI.Close(done)
@@ -2166,7 +2191,15 @@ function Library:CreateWindow(info)
         Fable.FitOverlay()
         Fable.Popup.Close()
         Fable.Tooltip.Frame.Visible = false
+        -- Already showing and at rest: nothing to replay.
+        local pillAtRest = pillHolder.Visible and pillHolder.AnchorPoint.X == 0.5 and pillHit.Interactable
         settleHidden()
+        if self.Minimized and visible and pillAtRest then
+            Glass.SetBlur(false)
+            root.Visible = false
+            if Fable.MobileButton then Fable.MobileButton.Visible = false end
+            return
+        end
         if self.Minimized then
             -- Minimised: the menu key shows and hides the pill instead of the window (no blur).
             Glass.SetBlur(false)
@@ -2190,6 +2223,7 @@ function Library:CreateWindow(info)
     function Window:_rescale()
         local scale = Library.DPIScale
         Fable.WindowScale.Scale, Fable.OverlayScale.Scale, Fable.NotifyScale.Scale = scale, scale, scale
+        clampPill()
     end
 
     -- Header text follows the active tab.

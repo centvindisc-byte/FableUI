@@ -41,6 +41,13 @@ local function safeMakeFolder(path)
     end
 end
 
+-- Some executors throw from isfile when a folder on the path is missing, instead of returning false.
+local function safeIsFile(path)
+    if typeof(isfile) ~= "function" then return false end
+    local ok, exists = pcall(isfile, path)
+    return ok and exists == true
+end
+
 local function safeListFiles(path)
     if typeof(listfiles) ~= "function" then return {} end
     local ok, list = pcall(listfiles, path)
@@ -186,11 +193,11 @@ end
 -- before names were encoded (only when that raw name stays inside the folder).
 function SaveManager:FindConfig(name)
     local path = self:ConfigPath(name)
-    if isfile(path) then return path end
+    if safeIsFile(path) then return path end
     name = tostring(name)
     if not string.find(name, "[/\\]") then
         local legacy = string.format("%s/%s.json", self:ConfigFolder(), name)
-        if legacy ~= path and isfile(legacy) then return legacy end
+        if legacy ~= path and safeIsFile(legacy) then return legacy end
     end
     return nil
 end
@@ -329,7 +336,7 @@ end
 function SaveManager:GetAutoloadConfig()
     if not fileSupport then return nil end
     local path = self:ConfigFolder() .. "/autoload.txt"
-    if not isfile(path) then return nil end
+    if not safeIsFile(path) then return nil end
     local ok, name = pcall(readfile, path)
     if ok and typeof(name) == "string" and name ~= "" then return name end
     return nil
@@ -370,59 +377,88 @@ function SaveManager:BuildConfigSection(tab)
         Default = list[1],
     })
 
+    local paintAutoloadLater = function() end
     self.Options.ConfigName = library.Options.SaveManager_ConfigName
     self.Options.ConfigList = library.Options.SaveManager_ConfigList
 
-    local function refresh()
-        self.Options.ConfigList:SetValues(self:RefreshConfigList())
+    local function notify(text)
+        library:Notify({ Title = "Config", Description = text, Time = 4 })
+    end
+
+    -- Reloads the list from disk. The selection stays when its config still exists; otherwise it moves
+    -- to `prefer`, or the first config left, so Load / Overwrite / Delete always act on what is shown.
+    local function refresh(prefer)
+        local list = self:RefreshConfigList()
+        local dropdown = self.Options.ConfigList
+        local keep = prefer or dropdown.Value
+        dropdown:SetValues(list)
+        if keep ~= nil and table.find(list, keep) then
+            dropdown:SetValue(keep)
+        elseif list[1] ~= nil then
+            dropdown:SetValue(list[1])
+        else
+            dropdown:SetValue(nil)
+        end
+    end
+
+    -- The name in the box: read from the box itself as well, so text typed a moment ago (still focused,
+    -- or not yet committed on a slow frame) is never missed. Spaces around it are dropped.
+    local function typedName()
+        local field = self.Options.ConfigName
+        local text = field.Value
+        local box = field.Box
+        if box and typeof(box.Text) == "string" and box.Text ~= "" then text = box.Text end
+        text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        return text
+    end
+
+    local function selected(action)
+        local name = self.Options.ConfigList.Value
+        if name == nil or name == "" then
+            notify("Pick a config in Saved configs to " .. action .. ".")
+            return nil
+        end
+        return name
     end
 
     groupbox:AddButton({
         Text = "Create",
         Func = function()
-            local name = tostring(self.Options.ConfigName.Value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            local name = typedName()
             if name == "" then
-                library:Notify({ Title = "Config", Description = "Name the config first.", Time = 4 })
+                notify("Type a name in Config name first.")
                 return
             end
+            local existed = self:FindConfig(name) ~= nil
             local ok, err = self:Save(name)
-            refresh()
-            if ok then self.Options.ConfigList:SetValue(name) end
-            library:Notify({
-                Title = "Config",
-                Description = ok and ("Created " .. name) or ("Could not create: " .. tostring(err)),
-                Time = 4,
-            })
+            refresh(ok and name or nil)
+            if ok then
+                notify((existed and "Saved over " or "Created ") .. name)
+            else
+                notify("Could not create " .. name .. ": " .. tostring(err))
+            end
         end,
     }):AddButton({
         Text = "Load",
         Func = function()
-            local name = self.Options.ConfigList.Value
+            local name = selected("load")
             if not name then return end
             local ok, err = self:Load(name)
-            library:Notify({
-                Title = "Config",
-                Description = ok and ("Loaded " .. name) or ("Could not load: " .. tostring(err)),
-                Time = 4,
-            })
+            notify(ok and ("Loaded " .. name) or ("Could not load " .. name .. ": " .. tostring(err)))
         end,
     })
 
     groupbox:AddButton({
         Text = "Overwrite",
         Func = function()
-            local name = self.Options.ConfigList.Value
+            local name = selected("overwrite")
             if not name then return end
             local ok, err = self:Save(name)
-            library:Notify({
-                Title = "Config",
-                Description = ok and ("Overwrote " .. name) or ("Could not overwrite: " .. tostring(err)),
-                Time = 4,
-            })
+            notify(ok and ("Overwrote " .. name) or ("Could not overwrite " .. name .. ": " .. tostring(err)))
         end,
     }):AddButton({
         Text = "Refresh",
-        Func = refresh,
+        Func = function() refresh() end,
     })
 
     groupbox:AddButton({
@@ -430,15 +466,12 @@ function SaveManager:BuildConfigSection(tab)
         Risky = true,
         DoubleClick = true,
         Func = function()
-            local name = self.Options.ConfigList.Value
+            local name = selected("delete")
             if not name then return end
             local ok, err = self:Delete(name)
             refresh()
-            library:Notify({
-                Title = "Config",
-                Description = ok and ("Deleted " .. name) or ("Could not delete: " .. tostring(err)),
-                Time = 4,
-            })
+            paintAutoloadLater()
+            notify(ok and ("Deleted " .. name) or ("Could not delete " .. name .. ": " .. tostring(err)))
         end,
     })
 
@@ -448,22 +481,23 @@ function SaveManager:BuildConfigSection(tab)
     local function paintAutoload()
         autoloadLabel:SetText("Autoload: " .. (self:GetAutoloadConfig() or "none"))
     end
+    paintAutoloadLater = paintAutoload
 
     groupbox:AddButton({
         Text = "Set as autoload",
         Func = function()
-            local name = self.Options.ConfigList.Value
+            local name = selected("set as autoload")
             if not name then return end
-            self:SetAutoloadConfig(name)
+            local ok = self:SetAutoloadConfig(name)
             paintAutoload()
-            library:Notify({ Title = "Config", Description = name .. " will load on start.", Time = 4 })
+            notify(ok and (name .. " will load on start.") or ("Could not set " .. name .. " as autoload."))
         end,
     }):AddButton({
         Text = "Clear autoload",
         Func = function()
             self:SetAutoloadConfig("")
             paintAutoload()
-            library:Notify({ Title = "Config", Description = "Autoload cleared.", Time = 4 })
+            notify("Autoload cleared.")
         end,
     })
 
