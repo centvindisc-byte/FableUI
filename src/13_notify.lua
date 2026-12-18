@@ -144,10 +144,12 @@ function Library:Notify(a, b)
 
     local notification = { Holder = holder, Card = card }
     local closed = false
+    local watch -- the Destroying connection of a pinning instance, cut once the toast closes
     local cardStroke = card:FindFirstChildOfClass("UIStroke")
     function notification:Destroy()
         if closed then return end
         closed = true
+        if watch then watch:Disconnect() watch = nil end
         if holder.Parent == nil or Library.Unloaded then
             if holder.Parent then holder:Destroy() end
             return
@@ -225,9 +227,10 @@ function Library:Notify(a, b)
 
     if not timed then
         track.Visible = false
-        duration.Destroying:Connect(function() notification:Destroy() end)
+        -- Tracked, so Unload cuts it even while the pinning instance lives on.
+        watch = U.Connect(duration.Destroying, function() notification:Destroy() end)
     else
-        remaining = tonumber(duration) or 5
+        remaining = math.max(0, tonumber(duration) or 5)
         run()
     end
     return notification

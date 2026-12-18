@@ -5252,6 +5252,19 @@ function Container:AddDropdown(idx, info)
     })
     Corner(field, G.FieldRadius)
     local fieldStroke = Stroke(field, "Border")
+    -- Open state: the same soft 2 px accent ring the text input shows while focused (radius 2 px larger,
+    -- so the curves stay concentric).
+    local halo = Create("Frame", {
+        Name = "FocusRing",
+        AnchorPoint = field.AnchorPoint,
+        Position = UDim2.new(0, -2, field.Position.Y.Scale, hasLabel and 2 or 0),
+        Size = UDim2.new(1, 4, 0, G.Field + 4),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Parent = row,
+    })
+    Corner(halo, G.FieldRadius + 2)
+    local haloStroke = Stroke(halo, "Accent", 2, 1)
     -- Values are user data, so they render as plain text (an "&" or "<" never turns into markup).
     local display = Text({
         Position = UDim2.fromOffset(G.FieldInset, 0),
@@ -5266,7 +5279,7 @@ function Container:AddDropdown(idx, info)
     chevron.AnchorPoint = Vector2.new(1, 0.5)
     chevron.Position = UDim2.new(1, -12, 0.5, 0)
     local hit = Hitbox(field, 2)
-    local fill = Fable.HoverTween(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
+    local fill = Fable.HoverTween(field, hit, { "Elevated", "Hover", "Pressed" }, function() return not dropdown.Disabled end)
     dropdown.Label, dropdown.Field, dropdown.Display = label, field, display
 
     -- Popup list --------------------------------------------------------------------------------
@@ -5429,8 +5442,13 @@ function Container:AddDropdown(idx, info)
         for _, bar in ipairs(chevron:GetChildren()) do
             Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
         end
-        Fable.BindTween(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
+        local isOpen = Fable.Popup.IsOpen(panel)
+        Fable.BindTween(fieldStroke, { Color = isOpen and "Accent"
             or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD.DD_FADE)
+        Tween(haloStroke, { Transparency = isOpen and 0.78 or 1 }, DD.DD_STATE)
+        -- Disabled fields dim like a disabled toggle's track.
+        Tween(field, { BackgroundTransparency = dropdown.Disabled and 0.45 or 0 }, DD.DD_FADE)
+        Tween(fieldStroke, { Transparency = dropdown.Disabled and 0.5 or 0 }, DD.DD_FADE)
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -5871,6 +5889,9 @@ function Container:AddInput(idx, info)
         Fable.BindTween(field, { BackgroundColor3 = (hot and not focused) and "Hover" or "Elevated" }, IN.IN_FADE)
         Fable.BindTween(stroke, { Color = focused and "Accent" or (hot and "BorderStrong" or "Border") }, IN.IN_STATE)
         Tween(haloStroke, { Transparency = focused and 0.78 or 1 }, IN.IN_STATE)
+        -- Disabled fields dim like a disabled toggle's track.
+        Tween(field, { BackgroundTransparency = input.Disabled and 0.45 or 0 }, IN.IN_FADE)
+        Tween(stroke, { Transparency = input.Disabled and 0.5 or 0 }, IN.IN_FADE)
         -- The placeholder dims while the box has focus, so the caret reads first.
         Fable.BindTween(box, { PlaceholderColor3 = focused and "BorderStrong" or "TextFaint" }, IN.IN_STATE)
     end
@@ -7333,10 +7354,12 @@ function Library:Notify(a, b)
 
     local notification = { Holder = holder, Card = card }
     local closed = false
+    local watch -- the Destroying connection of a pinning instance, cut once the toast closes
     local cardStroke = card:FindFirstChildOfClass("UIStroke")
     function notification:Destroy()
         if closed then return end
         closed = true
+        if watch then watch:Disconnect() watch = nil end
         if holder.Parent == nil or Library.Unloaded then
             if holder.Parent then holder:Destroy() end
             return
@@ -7414,9 +7437,10 @@ function Library:Notify(a, b)
 
     if not timed then
         track.Visible = false
-        duration.Destroying:Connect(function() notification:Destroy() end)
+        -- Tracked, so Unload cuts it even while the pinning instance lives on.
+        watch = U.Connect(duration.Destroying, function() notification:Destroy() end)
     else
-        remaining = tonumber(duration) or 5
+        remaining = math.max(0, tonumber(duration) or 5)
         run()
     end
     return notification
