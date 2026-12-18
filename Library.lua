@@ -4337,7 +4337,8 @@ function TG.Common(container, idx, info, style)
         end
     end
     toggle._paint = paint
-    Theme.OnRefresh(function() paint(false) end)
+    -- An animated theme switch fades the track, fill and knob with everything else instead of snapping.
+    Theme.OnRefresh(function(animate) paint(animate == true) end)
 
     hit.MouseEnter:Connect(function() hovered = true paint(true) end)
     hit.MouseLeave:Connect(function()
