@@ -130,6 +130,14 @@ function Fable.FetchLogo()
     return nil
 end
 
+-- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
+function Fable.TweenToken(instance, property, token, tweenInfo)
+    local before = instance[property]
+    Theme.Bind(instance, { [property] = token })
+    instance[property] = before
+    return U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or U.Ease.Fast)
+end
+
 function Library:CreateWindow(info)
     info = info or {}
     if self.Window then return self.Window end
@@ -172,8 +180,8 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(root, { BackgroundColor3 = "Background" })
     local rootCorner = Corner(root, radius)
-    Stroke(root, "Border")
-    U.Shadow(root, 34, 0)
+    local rootStroke = Stroke(root, "Border")
+    local rootShadow = U.Shadow(root, 34, 0)
     local popScale = Create("UIScale", { Scale = 1, Parent = root })
 
     if info.Position then
@@ -419,14 +427,22 @@ function Library:CreateWindow(info)
     Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
     local closeHit = Hitbox(closeButton)
     U.HoverFill(closeButton, closeHit, { "Background", "Elevated", "Hover" })
+    -- Hover: the hairline fades in and the bar brightens and stretches; press: the button sinks.
+    local closeScale = Create("UIScale", { Scale = 1, Parent = closeButton })
+    local PRESS = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
     closeHit.MouseEnter:Connect(function()
         Tween(closeStroke, { Transparency = 0 }, "Fast")
-        Theme.Bind(minimiseBar, { BackgroundColor3 = "Text" })
+        Fable.TweenToken(minimiseBar, "BackgroundColor3", "Text")
+        Tween(minimiseBar, { Size = UDim2.fromOffset(12, 2) }, "Fast")
     end)
     closeHit.MouseLeave:Connect(function()
         Tween(closeStroke, { Transparency = 1 }, "Fast")
-        Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
+        Fable.TweenToken(minimiseBar, "BackgroundColor3", "TextMuted")
+        Tween(minimiseBar, { Size = UDim2.fromOffset(10, 2) }, "Fast")
+        Tween(closeScale, { Scale = 1 }, PRESS)
     end)
+    closeHit.MouseButton1Down:Connect(function() Tween(closeScale, { Scale = 0.9 }, PRESS) end)
+    closeHit.MouseButton1Up:Connect(function() Tween(closeScale, { Scale = 1 }, "Base") end)
     closeHit.MouseButton1Click:Connect(function() Window:Minimize() end)
     Tooltip.Attach(closeHit, function() return "Minimise" end)
 
@@ -442,6 +458,7 @@ function Library:CreateWindow(info)
     Corner(search, 7)
     local searchStroke = Stroke(search, "Border")
     local searchIcon = Fable.ResolveIcon("search")
+    local searchLens
     if searchIcon then
         local lensImage = Create("ImageLabel", {
             AnchorPoint = Vector2.new(0, 0.5),
@@ -452,6 +469,7 @@ function Library:CreateWindow(info)
         })
         Fable.ApplyIcon(lensImage, searchIcon)
         Theme.Bind(lensImage, { ImageColor3 = "TextFaint" })
+        searchLens = lensImage
     else
         -- Magnifier drawn from a ring and a short handle.
         local lens = Box({ Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(14, 14), Parent = search })
@@ -480,9 +498,15 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
     local searchHovered = false
+    -- Hover brightens the hairline; focus turns it accent, lights the lens and widens the field a little
+    -- to the left (the controls box has exactly that much room).
     local function paintSearch()
-        local token = searchBox:IsFocused() and "Accent" or (searchHovered and "BorderStrong" or "Border")
-        Theme.Bind(searchStroke, { Color = token })
+        local focused = searchBox:IsFocused()
+        Fable.TweenToken(searchStroke, "Color", focused and "Accent" or (searchHovered and "BorderStrong" or "Border"))
+        if searchLens then
+            Fable.TweenToken(searchLens, "ImageColor3", focused and "Text" or (searchHovered and "TextMuted" or "TextFaint"))
+        end
+        Tween(search, { Size = UDim2.fromOffset(focused and 212 or 196, 30) }, "Base")
     end
     search.MouseEnter:Connect(function() searchHovered = true paintSearch() end)
     search.MouseLeave:Connect(function() searchHovered = false paintSearch() end)
@@ -523,7 +547,19 @@ function Library:CreateWindow(info)
     local gripHit = Hitbox(grip, 6)
 
     -- Dragging (brand area and header) and resizing --------------------------------------------------
-    U.Draggable(root, Hitbox(brand, 2))
+    local brandHit = Hitbox(brand, 2)
+    U.Draggable(root, brandHit)
+    -- The brand mark leans in slightly on hover.
+    local logoScale = Create("UIScale", { Scale = 1, Parent = logoImage })
+    local titleScale = Create("UIScale", { Scale = 1, Parent = titleLabel })
+    brandHit.MouseEnter:Connect(function()
+        Tween(logoScale, { Scale = 1.04 }, "Base")
+        Tween(titleScale, { Scale = 1.04 }, "Base")
+    end)
+    brandHit.MouseLeave:Connect(function()
+        Tween(logoScale, { Scale = 1 }, "Base")
+        Tween(titleScale, { Scale = 1 }, "Base")
+    end)
     local headerHit = Hitbox(header, 0)
     headerHit.Size = UDim2.new(1, -260, 1, 0)
     U.Draggable(root, headerHit)
@@ -595,12 +631,8 @@ function Library:CreateWindow(info)
         return holder, face, shadow, corner, stroke
     end
 
-    -- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
-    local function tweenToken(instance, property, token, tweenInfo)
-        local before = instance[property]
-        Theme.Bind(instance, { [property] = token })
-        instance[property] = before
-        U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or PILL_HOVER)
+    local function tweenToken(instance, property, token)
+        Fable.TweenToken(instance, property, token, PILL_HOVER)
     end
 
     local function hexOf(token)
@@ -984,8 +1016,129 @@ function Library:CreateWindow(info)
         end)
     end
 
+    -- Opening and closing with the menu key ----------------------------------------------------------
+    -- Open: the panel fades in while it scales up from 96% and rises 8 px, then the contents follow
+    -- through the veil a beat later. Close: the contents veil over, then the panel fades, shrinks and
+    -- drops 6 px, a little faster. The window scales about its centre (the position compensates for
+    -- the top-left anchor), and its resting position is restored exactly afterwards.
+    local OPEN = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    local CLOSE = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local CLOSE_VEIL = TweenInfo.new(0.05, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local OPEN_SCALE, OPEN_RISE, CLOSE_DROP = 0.96, 8, 6
+    local motion = { Tweens = {}, Rest = nil, Hidden = {} }
+
+    local function motionTween(instance, goals, tweenInfo)
+        local tween = U.Tween(instance, goals, tweenInfo)
+        table.insert(motion.Tweens, tween)
+        return tween
+    end
+
+    -- Moves everything inside the window (except its shadow and the veil) far out of view, or back.
+    -- Moving rather than hiding keeps every element "visible", so animated elements never think they
+    -- are off screen and pause during the short fade.
+    local BODY_AWAY = 20000
+    local function setBody(visible)
+        if visible then
+            for _, item in ipairs(motion.Hidden) do item[1].Position = item[2] end
+            motion.Hidden = {}
+            return
+        end
+        if #motion.Hidden > 0 then return end
+        for _, child in ipairs(root:GetChildren()) do
+            if child:IsA("GuiObject") and child ~= rootShadow and child ~= veil then
+                local p = child.Position
+                table.insert(motion.Hidden, { child, p })
+                child.Position = UDim2.new(p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset + BODY_AWAY)
+            end
+        end
+    end
+
+    -- The window's own fill, hairline and shadow: 0 shows them, 1 hides them.
+    local function chromeAlpha(alpha, tweenInfo)
+        local shadowGoal = alpha >= 1 and 1 or Theme.Get("ShadowTransparency")
+        if tweenInfo then
+            motionTween(root, { BackgroundTransparency = alpha }, tweenInfo)
+            motionTween(rootStroke, { Transparency = alpha }, tweenInfo)
+            return motionTween(rootShadow, { ImageTransparency = shadowGoal }, tweenInfo)
+        end
+        root.BackgroundTransparency = alpha
+        rootStroke.Transparency = alpha
+        rootShadow.ImageTransparency = shadowGoal
+    end
+
+    -- Where the window sits while scaled by s and moved down by dy, so it scales about its centre.
+    local function offsetFor(rest, s, dy)
+        local rect = windowRect()
+        local dx = math.floor((1 - s) * rect.W / 2 + 0.5)
+        local dyScaled = math.floor((1 - s) * rect.H / 2 + 0.5)
+        return UDim2.new(rest.X.Scale, rest.X.Offset + dx, rest.Y.Scale, rest.Y.Offset + dyScaled + dy)
+    end
+
+    -- Ends any open/close animation at once, leaving the window at rest.
+    local function settleOpen()
+        local running = motion.Tweens
+        motion.Tweens = {}
+        for _, tween in ipairs(running) do pcall(function() tween:Cancel() end) end
+        if motion.Rest then
+            root.Position = motion.Rest
+            motion.Rest = nil
+        end
+        popScale.Scale = 1
+        chromeAlpha(0)
+        setBody(true)
+    end
+
+    local function playOpen()
+        local token = animToken
+        local rest = root.Position
+        motion.Rest = rest
+        popScale.Scale = OPEN_SCALE
+        root.Position = offsetFor(rest, OPEN_SCALE, OPEN_RISE)
+        chromeAlpha(1)
+        setBody(false)
+        root.Visible = true
+        motionTween(popScale, { Scale = 1 }, OPEN)
+        motionTween(root, { Position = rest }, OPEN).Completed:Connect(function()
+            if token == animToken then motion.Rest = nil end
+        end)
+        chromeAlpha(0, OPEN)
+        -- The contents follow once the panel is nearly opaque (Quint out is ~97% there at 0.1 s).
+        task.delay(0.1, function()
+            if token ~= animToken or Library.Unloaded then return end
+            setBody(true)
+            veil.BackgroundTransparency = 0
+            veil.Visible = true
+            motionTween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
+                if token == animToken then veil.Visible = false end
+            end)
+        end)
+    end
+
+    local function playClose()
+        if not root.Visible then return end
+        local token = animToken
+        local rest = root.Position
+        motion.Rest = rest
+        veil.BackgroundTransparency = 1
+        veil.Visible = true
+        motionTween(veil, { BackgroundTransparency = 0 }, CLOSE_VEIL).Completed:Connect(function()
+            if token ~= animToken then return end
+            setBody(false)
+            veil.Visible = false
+            veil.BackgroundTransparency = 1
+            motionTween(popScale, { Scale = OPEN_SCALE }, CLOSE)
+            motionTween(root, { Position = offsetFor(rest, OPEN_SCALE, CLOSE_DROP) }, CLOSE)
+            chromeAlpha(1, CLOSE).Completed:Connect(function()
+                if token ~= animToken then return end
+                if not Library.Toggled then root.Visible = false end
+                settleOpen()
+            end)
+        end)
+    end
+
     local function settleHidden()
         animToken = animToken + 1
+        settleOpen()
         clearGhost()
         veil.Visible = false
         veil.BackgroundTransparency = 1
@@ -1171,14 +1324,9 @@ function Library:CreateWindow(info)
         else
             pillHolder.Visible = false
             if visible then
-                root.Visible = true
-                popScale.Scale = 0.97
-                U.Tween(popScale, { Scale = 1 }, "Base")
+                playOpen()
             else
-                local tween = U.Tween(popScale, { Scale = 0.97 }, "Fast")
-                tween.Completed:Connect(function()
-                    if not Library.Toggled then root.Visible = false end
-                end)
+                playClose()
             end
         end
         if Fable.MobileButton then Fable.MobileButton.Visible = not visible end

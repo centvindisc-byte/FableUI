@@ -679,6 +679,27 @@ test("minimise pill: audio bars, ping and pill text", function()
     check(not W.Pill.Visible, "pill hidden after restore")
 end)
 
+test("window open/close motion settles exactly at rest", function()
+    local L = lib()
+    local W = L.Window
+    local rest = W.Root.Position
+    local sidebarPos = W.Sidebar.Position
+    L:Toggle(false)
+    M.advance(0.05)
+    L:Toggle(true)
+    M.advance(0.02)
+    L:Toggle(false)
+    M.advance(0.5)
+    eq(W.Root.Visible, false, "window hidden after close")
+    L:Toggle(true)
+    M.advance(0.6)
+    eq(W.Root.Visible, true, "window shown after open")
+    eq(W.Root.Position, rest, "window back at its resting position")
+    eq(W.Sidebar.Position, sidebarPos, "contents back in place")
+    eq(W._PopScale.Scale, 1, "scale back to 1")
+    eq(W.Root.BackgroundTransparency, 0, "window fill opaque again")
+end)
+
 test("notifications", function()
     local L = lib()
     local note = check(L:Notify({ Title = "Hello", Description = "World", Time = 2 }), "Notify returned nothing")
