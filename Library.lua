@@ -142,8 +142,8 @@ function Theme.Derive(base)
     local light = luminance(t.Surface) > 0.5
     t.IsLight = light
     -- Three text steps. Faint stays near 4:1 on the surface so 12 px captions remain readable.
-    t.TextMuted = t.Text:Lerp(t.Surface, 0.36)
-    t.TextFaint = t.Text:Lerp(t.Surface, 0.56)
+    t.TextMuted = t.Text:Lerp(t.Surface, 0.26)
+    t.TextFaint = t.Text:Lerp(t.Surface, 0.42)
     t.BorderStrong = t.Border:Lerp(t.Text, light and 0.14 or 0.1)
     t.Hover = t.Elevated:Lerp(t.Text, light and 0.04 or 0.045)
     t.Pressed = t.Elevated:Lerp(t.Text, light and 0.08 or 0.08)
@@ -291,9 +291,10 @@ Fable.U = U
 local BUILDER = "rbxasset://fonts/families/BuilderSans.json"
 Fable.Fonts = {
     Family = BUILDER,
-    Regular = Font.new(BUILDER, Enum.FontWeight.Regular),
-    Medium = Font.new(BUILDER, Enum.FontWeight.Medium),
-    SemiBold = Font.new(BUILDER, Enum.FontWeight.SemiBold),
+    -- Every weight renders Bold: the owner wants all text bold and easy to read.
+    Regular = Font.new(BUILDER, Enum.FontWeight.Bold),
+    Medium = Font.new(BUILDER, Enum.FontWeight.Bold),
+    SemiBold = Font.new(BUILDER, Enum.FontWeight.Bold),
     Bold = Font.new(BUILDER, Enum.FontWeight.Bold),
     Mono = Font.fromEnum(Enum.Font.RobotoMono),
 }
@@ -303,9 +304,9 @@ Fable.FontRegistry = setmetatable({}, { __mode = "k" })
 function U.SetFamily(family)
     local fonts = Fable.Fonts
     fonts.Family = family
-    fonts.Regular = Font.new(family, Enum.FontWeight.Regular)
-    fonts.Medium = Font.new(family, Enum.FontWeight.Medium)
-    fonts.SemiBold = Font.new(family, Enum.FontWeight.SemiBold)
+    fonts.Regular = Font.new(family, Enum.FontWeight.Bold)
+    fonts.Medium = Font.new(family, Enum.FontWeight.Bold)
+    fonts.SemiBold = Font.new(family, Enum.FontWeight.Bold)
     fonts.Bold = Font.new(family, Enum.FontWeight.Bold)
     for label, weight in pairs(Fable.FontRegistry) do
         if label.Parent ~= nil and weight ~= "Mono" then
@@ -388,7 +389,8 @@ function U.Text(props)
     if props.BackgroundTransparency == nil then props.BackgroundTransparency = 1 end
     if props.BorderSizePixel == nil then props.BorderSizePixel = 0 end
     props.FontFace = Fable.Fonts[weight]
-    if props.TextSize == nil then props.TextSize = 14 end
+    -- One size up from the design sizes so text reads clearly in game.
+    props.TextSize = (props.TextSize or 14) + 1
     if props.TextXAlignment == nil then props.TextXAlignment = Enum.TextXAlignment.Left end
     if props.RichText == nil then props.RichText = true end
     local class = props.Class or "TextLabel"

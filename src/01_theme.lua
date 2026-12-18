@@ -65,8 +65,8 @@ function Theme.Derive(base)
     local light = luminance(t.Surface) > 0.5
     t.IsLight = light
     -- Three text steps. Faint stays near 4:1 on the surface so 12 px captions remain readable.
-    t.TextMuted = t.Text:Lerp(t.Surface, 0.36)
-    t.TextFaint = t.Text:Lerp(t.Surface, 0.56)
+    t.TextMuted = t.Text:Lerp(t.Surface, 0.26)
+    t.TextFaint = t.Text:Lerp(t.Surface, 0.42)
     t.BorderStrong = t.Border:Lerp(t.Text, light and 0.14 or 0.1)
     t.Hover = t.Elevated:Lerp(t.Text, light and 0.04 or 0.045)
     t.Pressed = t.Elevated:Lerp(t.Text, light and 0.08 or 0.08)
