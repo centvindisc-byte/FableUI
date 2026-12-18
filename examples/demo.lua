@@ -36,7 +36,8 @@ end
 
 local Window = Library:CreateWindow({
     Title = "Fable",
-    Footer = "FableUI v" .. tostring(Library.Version) .. "  ·  Fishy Studios",
+    -- The brand corner shows the Fable logo with discord.gg/fablehub under it, and the footer shows the
+    -- game being played. Discord = "..." changes that line (false hides it).
     Center = true,
     AutoShow = true,
     ToggleKeybind = Enum.KeyCode.RightControl,

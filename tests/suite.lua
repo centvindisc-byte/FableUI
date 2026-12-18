@@ -598,6 +598,37 @@ test("key picker: stray click cancels, MB1 bind, mode reset, Hold clicks", funct
     end
 end)
 
+test("brand corner, footer discord line and the game name marquee", function()
+    local L = lib()
+    local W = L.Window
+    local labels = W._Labels
+    eq(labels.BrandDiscord.Text, "discord.gg/fablehub", "discord line under the logo")
+    eq(labels.Footer.Text, "discord.gg/fablehub", "footer second line")
+    check(labels.BrandDiscord.Visible and labels.Footer.Visible, "discord lines shown")
+    W:SetFooter("FableUI v1 · Fishy Studios")
+    eq(labels.Footer.Text, "discord.gg/fablehub", "SetFooter keeps the discord line")
+    W:SetDiscord(false)
+    check(not labels.BrandDiscord.Visible and not labels.Footer.Visible, "Discord = false hides both lines")
+    W:SetDiscord("discord.gg/fablehub")
+    check(labels.BrandDiscord.Visible and labels.Footer.Visible, "discord lines back")
+    -- The window shadow sits behind the window, not inside it.
+    local shadow = S.F.Shadows[W.Root]
+    check(shadow and shadow.Parent == S.F.WindowLayer, "window shadow is a sibling in the window layer")
+    for _, child in ipairs(W.Root:GetChildren()) do
+        check(child ~= shadow and not (child:IsA("ImageLabel") and child.ScaleType == Enum.ScaleType.Slice), "no shadow inside the window root")
+    end
+    -- A long game name glides to its end and back instead of being cut off.
+    local name = labels.GameName
+    W:_SetGameName("[5x WEEKEND] Farm Eggs Simulator: Golden Hatchery Update")
+    eq(name.Position.X.Offset, 0, "long name starts at rest")
+    M.advance(4)
+    check(name.Position.X.Offset < 0, "long name scrolls (offset %s)", tostring(name.Position.X.Offset))
+    W:_SetGameName("Roblox")
+    M.advance(4)
+    eq(name.Position.X.Offset, 0, "short name stays still")
+    W:SetFooter("")
+end)
+
 test("menu keybind hides and shows the window", function()
     local L = lib()
     eq(L.ToggleKeybind, L.Options.MenuKeybind, "ToggleKeybind swapped for the MenuKeybind picker")

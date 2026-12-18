@@ -727,6 +727,22 @@ function Fable.ToOverlay(point)
     return (point - origin) / Library.DPIScale
 end
 
+-- The top-bar inset. Touch InputObject positions are measured below it, while this ScreenGui (which
+-- ignores the inset) and GetMouseLocation measure from the very top of the screen.
+function Fable.GuiInset()
+    local ok, inset = pcall(function() return game:GetService("GuiService"):GetGuiInset() end)
+    if ok and typeof(inset) == "Vector2" then return inset end
+    return Vector2.new(0, 0)
+end
+
+-- Screen point of a pointer input, in the same space as AbsolutePosition.
+function Fable.PointerPoint(input)
+    if input and input.UserInputType == Enum.UserInputType.Touch then
+        return Vector2.new(input.Position.X, input.Position.Y) + Fable.GuiInset()
+    end
+    return U.MouseLocation()
+end
+
 -------------------------------------------------------------------------------------------------------
 -- Tooltip
 -------------------------------------------------------------------------------------------------------
@@ -781,7 +797,7 @@ do
     Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
     Corner(frame, 7)
     Fable.InnerStroke(Stroke(frame, "BorderStrong"))
-    Padding(frame, 6, 10, 6, 10)
+    Padding(frame, 7, 10, 7, 10)
     Create("UISizeConstraint", { MaxSize = Vector2.new(260, 400), Parent = frame })
     local label = Text({
         AutomaticSize = Enum.AutomaticSize.XY,
@@ -792,6 +808,9 @@ do
         ZIndex = 201,
         Parent = frame,
     })
+    -- The label wraps at 240 px (the frame's 260 less its padding); without this a long tip would grow
+    -- past the frame instead of wrapping inside it.
+    Create("UISizeConstraint", { MaxSize = Vector2.new(240, 400), Parent = label })
     Tooltip.Frame, Tooltip.Label = frame, label
 
     local owner, pending, shownAt = nil, 0, 0
@@ -805,6 +824,8 @@ do
             local ticket = pending
             task.delay(0.35, function()
                 if owner ~= gui or ticket ~= pending or Library.Unloaded then return end
+                -- The element may have been hidden (tab switch, closed window) while the delay ran.
+                if Fable.Shown and not Fable.Shown(gui) then owner = nil return end
                 label.Text = text
                 shownAt = os.clock()
                 -- Fades in while rising a few pixels toward the pointer offset.
@@ -825,10 +846,24 @@ do
 
     U.Connect(RunService.RenderStepped, function()
         if not frame.Visible then return end
+        -- MouseLeave never fires for an element that is hidden under the pointer, so check here.
+        if owner == nil or owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)) then
+            owner = nil
+            frame.Visible = false
+            return
+        end
+        local scale = Library.DPIScale
         local point = Fable.ToOverlay(U.MouseLocation())
+        local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
+        local size = frame.AbsoluteSize / scale
         local t = U.Clamp((os.clock() - shownAt) / 0.16, 0, 1)
         local rise = math.floor(5 * (1 - t) * (1 - t) + 0.5)
-        frame.Position = UDim2.fromOffset(math.floor(point.X + 14), math.floor(point.Y + 18 + rise))
+        -- Below and right of the pointer; flipped to the other side when it would leave the screen.
+        local x, y = point.X + 14, point.Y + 18
+        if layerSize.X > 0 and x + size.X > layerSize.X - 8 then x = point.X - size.X - 10 end
+        if layerSize.Y > 0 and y + size.Y > layerSize.Y - 8 then y = point.Y - size.Y - 10 end
+        x, y = math.max(8, x), math.max(8, y)
+        frame.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + rise + 0.5))
     end)
 end
 
@@ -956,8 +991,10 @@ function Popup.Place(panel, anchor, width, gap)
     local w = width or anchorSize.X
     local h = panel.AbsoluteSize.Y / scale / popScale
     if h <= 0 then h = panel.Size.Y.Offset end
-    local x = U.Clamp(topLeft.X + anchorSize.X - w, 6, math.max(6, layerSize.X - w - 6))
-    if width == nil then x = topLeft.X end
+    -- A given width right-aligns the panel to its anchor; otherwise it starts at the anchor's left edge.
+    -- Either way it stays 6 px inside the screen.
+    local x = width and (topLeft.X + anchorSize.X - w) or topLeft.X
+    x = U.Clamp(x, 6, math.max(6, layerSize.X - w - 6))
     local y = topLeft.Y + anchorSize.Y + gap
     if y + h > layerSize.Y - 6 then
         y = math.max(6, topLeft.Y - h - gap)
@@ -974,10 +1011,7 @@ U.Connect(UserInputService.InputBegan, function(input)
         and input.UserInputType ~= Enum.UserInputType.MouseButton2 then
         return
     end
-    local point = U.MouseLocation()
-    if input.UserInputType == Enum.UserInputType.Touch then
-        point = Vector2.new(input.Position.X, input.Position.Y)
-    end
+    local point = Fable.PointerPoint(input)
     if U.Inside(current.Panel, point) then return end
     if current.Anchor and U.Inside(current.Anchor, point) then return end
     Popup.Close()
@@ -1496,15 +1530,17 @@ function Library:CreateWindow(info)
         return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
     end)
 
+    function Window:_SetGameName(name)
+        self.GameName = tostring(name)
+        playerName.Text = self.GameName
+        layoutFooter()
+    end
     task.spawn(function()
         local ok, product = pcall(function()
             return cloneref(game:GetService("MarketplaceService")):GetProductInfo(game.PlaceId)
         end)
         if ok and typeof(product) == "table" and typeof(product.Name) == "string" and product.Name ~= "" then
-            if Library.Unloaded then return end
-            Window.GameName = product.Name
-            playerName.Text = product.Name
-            layoutFooter()
+            if not Library.Unloaded then Window:_SetGameName(product.Name) end
         end
     end)
 
@@ -3811,7 +3847,18 @@ end
 -- near-white rounded-square knob slides across. All offsets are whole pixels.
 local SWITCH_W, SWITCH_H, SWITCH_R = 42, 24, 8
 local KNOB, KNOB_R, KNOB_PAD, KNOB_PRESS = 18, 6, 3, 4
-local BOX, BOX_R = 18, 5
+local BOX, BOX_R = 18, 6
+
+-- Shared row geometry for every form control, so toggles, dropdowns, inputs, key pickers and colour
+-- swatches line up with each other and with the 28 px slider track (radius 9, about 32 %):
+--   Row        single-line rows (label + control on the right)
+--   Caption    the label line above a field, then CaptionGap, then the Field (18 + 6 + 28 = 52, as the slider)
+--   FieldInset text inset inside a field; popup list text lands on the same x
+--   Accessory  keycaps, swatches and the switch are all 24 px tall with radius 8 (the same ~33 % squircle)
+Fable.Metrics = {
+    Row = 30, Caption = 18, CaptionGap = 6, Field = 28, FieldRadius = 9, FieldInset = 12,
+    Accessory = 24, AccessoryRadius = 8,
+}
 local TOGGLE_EASE = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local KNOB_SLIDE = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 local KNOB_SQUASH = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -3887,9 +3934,18 @@ function Flow.Add(entry)
             local gradient = item.Gradient
             if gradient.Parent == nil or item.Control.Parent == nil then
                 table.remove(items, index)
-            elseif item.IsOn() and Fable.Shown(item.Control) then
-                -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
-                gradient.Offset = Vector2.new(math.sin(t * 1.25 + item.Phase) * 0.28, 0)
+            elseif item.IsOn() then
+                -- Walking the ancestors every frame for every toggle adds up; check four times a second.
+                if t >= (item.NextCheck or 0) then
+                    item.NextCheck = t + 0.25
+                    item.OnScreen = Fable.Shown(item.Control)
+                end
+                if item.OnScreen then
+                    -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
+                    gradient.Offset = Vector2.new(math.sin(t * 1.25 + item.Phase) * 0.28, 0)
+                end
+            else
+                item.NextCheck = 0
             end
         end
     end)
@@ -4037,7 +4093,8 @@ local function toggleCommon(container, idx, info, style)
         local disabled = toggle.Disabled
         local tw = animate and TOGGLE_EASE or TweenInfo.new(0)
         local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
-        Theme.Bind(label, { TextColor3 = labelToken })
+        if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TOGGLE_EASE)
+        else Theme.Bind(label, { TextColor3 = labelToken }) end
 
         -- Track / box base.
         local hot = hovered and not disabled
