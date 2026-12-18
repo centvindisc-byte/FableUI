@@ -473,6 +473,20 @@ function U.Connect(signal, fn)
     return connection
 end
 
+-- Connects fn for a single firing. The connection is tracked (so Unload still cuts it if it never
+-- fires) and drops out of Library.Signals once it has run, so repeated use never piles up.
+function U.Once(signal, fn)
+    local connection
+    connection = signal:Connect(function(...)
+        connection:Disconnect()
+        local index = U.Find(Library.Signals, connection)
+        if index then table.remove(Library.Signals, index) end
+        fn(...)
+    end)
+    table.insert(Library.Signals, connection)
+    return connection
+end
+
 -- A tiny signal so elements can expose OnChanged handlers without leaking BindableEvents.
 function U.Signal()
     local handlers = {}
@@ -487,7 +501,10 @@ function U.Signal()
             }
         end,
         Fire = function(_, ...)
-            for _, fn in ipairs(handlers) do
+            -- A copy, so a handler that disconnects itself (or another) never makes the loop skip one.
+            local snapshot = {}
+            for index, fn in ipairs(handlers) do snapshot[index] = fn end
+            for _, fn in ipairs(snapshot) do
                 Library:SafeCallback(fn, ...)
             end
         end,
@@ -514,24 +531,29 @@ function U.Inside(gui, point)
     return point.X >= pos.X and point.X <= pos.X + size.X and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
 end
 
--- Hover/press feedback for a filled control: background shifts between three theme tokens.
+-- Hover/press feedback for a filled control: background fades between three theme tokens (0.12 s for
+-- hover, 0.08 s for press). The first paint snaps, so a control never fades in on creation.
 function U.HoverFill(target, hitbox, tokens, isEnabled)
     tokens = tokens or {}
     local rest, hover, pressed = tokens[1] or "Elevated", tokens[2] or "Hover", tokens[3] or "Pressed"
     local state = { Hovered = false, Pressed = false }
-    local function paint()
+    local function paint(animate)
         local token = rest
         if not isEnabled or isEnabled() then
             if state.Pressed then token = pressed elseif state.Hovered then token = hover end
         end
-        Theme.Bind(target, { BackgroundColor3 = token })
+        if animate and Fable.TweenBind and Fable.Motion then
+            Fable.TweenBind(target, { BackgroundColor3 = token }, state.Pressed and Fable.Motion.Press or Fable.Motion.Hover)
+        else
+            Theme.Bind(target, { BackgroundColor3 = token })
+        end
     end
-    hitbox.MouseEnter:Connect(function() state.Hovered = true paint() end)
-    hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint() end)
-    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint() end)
-    hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint() end)
-    paint()
-    state.Paint = paint
+    hitbox.MouseEnter:Connect(function() state.Hovered = true paint(true) end)
+    hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint(true) end)
+    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint(true) end)
+    hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint(true) end)
+    paint(false)
+    state.Paint = function() paint(false) end
     return state
 end
 
@@ -555,27 +577,29 @@ function U.Chevron(parent, size, token)
     return holder
 end
 
--- Check mark drawn from two bars, as above.
+-- Check mark drawn from two bars, as above. The tick runs (1,5) -> (5,9) -> (11,1) inside a 12x10 box;
+-- both legs are centred on whole pixels with even lengths, so every offset is a whole number and the
+-- mark renders crisp. The long leg runs 1 px past the joint to close the elbow without a notch.
 function U.Check(parent, token)
     local holder = U.Box({
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(10, 10),
+        Size = UDim2.fromOffset(12, 10),
         Parent = parent,
     })
     local short = U.Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromOffset(3, 6),
-        Size = UDim2.fromOffset(5, 2),
+        Position = UDim2.fromOffset(3, 7),
+        Size = UDim2.fromOffset(6, 2),
         Rotation = 45,
         BorderSizePixel = 0,
         Parent = holder,
     })
     local long = U.Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromOffset(6.5, 4.5),
-        Size = UDim2.fromOffset(9, 2),
-        Rotation = -50,
+        Position = UDim2.fromOffset(8, 5),
+        Size = UDim2.fromOffset(12, 2),
+        Rotation = -53,
         BorderSizePixel = 0,
         Parent = holder,
     })
@@ -620,7 +644,9 @@ function U.Draggable(frame, handle, onMove)
         if not dragging or not U.IsMove(input) then return end
         local scale = Library.DPIScale
         local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / scale
-        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        -- Whole-pixel offsets only: a fractional position blurs every label inside the frame.
+        frame.Position = UDim2.new(startPos.X.Scale, math.floor(startPos.X.Offset + delta.X + 0.5),
+            startPos.Y.Scale, math.floor(startPos.Y.Offset + delta.Y + 0.5))
         if onMove then onMove() end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
@@ -1045,20 +1071,28 @@ function Fable.ApplyIcon(image, resolved)
     end
 end
 
--- One grid for the sidebar: icons, the brand mark and the avatar sit in a column 16 px from the left
--- edge, 26 px wide; every text label in the sidebar starts at 52 px. Brand, header and profile rows are
--- all 64 px, so the brand and the page title share one axis.
+-- One grid for the sidebar: tab icon tiles and the game icon share one centre line 29 px from the left
+-- edge, and every text label in the sidebar starts at 52 px. The brand block and the page header are
+-- the same height, so their hairlines meet in one line across the whole window. The sidebar's visible
+-- width is 207 px (its last pixel is the divider), and everything centred in it is laid out on that.
 local SIDEBAR_WIDTH = 208
-local HEADER_HEIGHT = 64
-local MARK = 26
+local SIDE_W = SIDEBAR_WIDTH - 1
+local HEADER_HEIGHT = 80
+local PROFILE_HEIGHT = 64
+local MARK = 30
+local TEXT_X = 52
+local DISCORD_TEXT = "discord.gg/fablehub"
 local MIN_SIZE = Vector2.new(640, 400)
 
 -- The Fable wordmark (a trimmed 640x139 PNG). Fetched once into the executor's workspace and loaded
 -- with getcustomasset; Fable.LogoAsset caches the resulting content id for every later use.
 local LOGO_URL = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/assets/fable-logo.png"
 local LOGO_PATH = "FableUI/assets/fable-logo.png"
-local LOGO_HEIGHT = 24
-local LOGO_WIDTH = math.floor(LOGO_HEIGHT * 640 / 139 + 0.5)
+-- 149 x 32 keeps the 640x139 aspect (Fit trims under a pixel) and leaves exactly 29 px on both sides.
+local LOGO_WIDTH = 149
+local LOGO_HEIGHT = 32
+-- Brand block: 14 px padding, logo, 6 px gap, the 14 px discord line, 14 px padding = 80 px.
+local BRAND_PAD, BRAND_GAP, BRAND_LINE = 14, 6, 14
 
 local function customAsset()
     if typeof(getcustomasset) == "function" then return getcustomasset end
@@ -1128,7 +1162,9 @@ function Library:CreateWindow(info)
         Title = info.Title or "FableUI",
         Footer = info.Footer or "",
         Brand = info.Brand,
+        Discord = info.Discord,
     }
+    if Window.Discord == nil then Window.Discord = DISCORD_TEXT end
     self.Window = Window
 
     if info.NotifySide then self.NotifySide = info.NotifySide end
@@ -1160,7 +1196,9 @@ function Library:CreateWindow(info)
     Theme.Bind(root, { BackgroundColor3 = "Background" })
     local rootCorner = Corner(root, radius)
     local rootStroke = Stroke(root, "Border")
-    local rootShadow = U.Shadow(root, 34, 0)
+    -- The shadow lives behind the window as a sibling in the window layer (a child would draw over the
+    -- window's own fill) and follows its position, size, scale and visibility.
+    local rootShadow = Fable.TrackShadow(root, Fable.WindowLayer, 34, 0)
     local popScale = Create("UIScale", { Scale = 1, Parent = root })
 
     if info.Position then
@@ -1196,15 +1234,31 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(divider, { BackgroundColor3 = "Border" })
 
-    -- Brand: the Fable wordmark alone, vertically centred in the 64 px row and lined up with the tab
-    -- icon tiles below it. Until the image is ready (or if it can't load) the window title stands in,
-    -- so the corner is never blank.
-    local brand = Box({ Name = "Brand", Size = UDim2.new(1, 0, 0, HEADER_HEIGHT), Parent = sidebar })
-    Padding(brand, 0, 16, 0, 16)
+    -- Brand: the Fable wordmark centred in the sidebar with "discord.gg/fablehub" centred under it, and
+    -- a hairline below that lines up with the page header's. Until the image is ready (or if it can't
+    -- load) the window title stands in, centred in the logo's place, so the corner is never blank.
+    local function discordText()
+        local value = Window.Discord
+        if value == false or value == nil then return nil end
+        value = tostring(value)
+        return value ~= "" and value or nil
+    end
+
+    local brand = Box({ Name = "Brand", Size = UDim2.fromOffset(SIDE_W, HEADER_HEIGHT), Parent = sidebar })
+    local brandRule = Create("Frame", {
+        Name = "Rule",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 1),
+        BorderSizePixel = 0,
+        Parent = brand,
+    })
+    Theme.Bind(brandRule, { BackgroundColor3 = "Border" })
+    -- Anchored at its centre so the hover scale grows evenly; (207 - 149) / 2 = 29 px each side.
     local logoImage = Create("ImageLabel", {
         Name = "Logo",
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 2, 0.5, 0),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0, BRAND_PAD + LOGO_HEIGHT / 2),
         Size = UDim2.fromOffset(LOGO_WIDTH, LOGO_HEIGHT),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -1214,14 +1268,40 @@ function Library:CreateWindow(info)
         Parent = brand,
     })
     local titleLabel = Text({
-        Position = UDim2.new(0, 2, 0.5, -10),
-        Size = UDim2.new(1, -2, 0, 20),
+        Name = "Title",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0, BRAND_PAD + LOGO_HEIGHT / 2),
+        Size = UDim2.new(1, -32, 0, 22),
         Text = Window.Title,
-        TextSize = 16,
-        Weight = "SemiBold",
+        TextSize = 17,
+        Weight = "Bold",
+        TextXAlignment = Enum.TextXAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = brand,
     })
+    local brandDiscord = Text({
+        Name = "Discord",
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, BRAND_PAD + LOGO_HEIGHT + BRAND_GAP),
+        Size = UDim2.new(1, -32, 0, BRAND_LINE),
+        Text = "",
+        TextSize = 11,
+        Weight = "Bold",
+        Color = "TextMuted",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = brand,
+    })
+    -- With no discord line the mark sits in the middle of the block.
+    local function layoutBrand()
+        local text = discordText()
+        brandDiscord.Text = text or ""
+        brandDiscord.Visible = text ~= nil
+        local y = text and (BRAND_PAD + LOGO_HEIGHT / 2) or (HEADER_HEIGHT / 2)
+        logoImage.Position = UDim2.new(0.5, 0, 0, y)
+        titleLabel.Position = UDim2.new(0.5, 0, 0, y)
+    end
+    layoutBrand()
     Window._LogoTargets = {}
     local function showLogo(image)
         Window.Logo = image
@@ -1246,7 +1326,7 @@ function Library:CreateWindow(info)
     local tabList = Create("ScrollingFrame", {
         Name = "Tabs",
         Position = UDim2.fromOffset(0, HEADER_HEIGHT),
-        Size = UDim2.new(1, 0, 1, -HEADER_HEIGHT * 2),
+        Size = UDim2.new(1, 0, 1, -(HEADER_HEIGHT + PROFILE_HEIGHT)),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ScrollBarThickness = 0,
@@ -1254,25 +1334,29 @@ function Library:CreateWindow(info)
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         Parent = sidebar,
     })
-    Padding(tabList, 4, 10, 8, 10)
+    Padding(tabList, 10, 10, 10, 10)
     List(tabList, 2)
 
-    -- Footer: the game being played, its icon on the left, the game's name, and the script's footer
-    -- text as a faint second line when there is one.
+    -- Footer: the game being played. Its icon (a 30 px rounded square on the tab icons' centre line),
+    -- the game's name, and the discord line under it. A name too long for the row glides slowly to its
+    -- end and back, pausing at each end, clipped with soft fades at the edges, so it never reads as
+    -- cut off. Hovering the name shows it in full (plus the script's Footer text, when there is one).
+    local NAME_W = SIDE_W - TEXT_X - 14
+    local NAME_H = 18
+    local FADE_W = 14
     local profile = Box({
         Name = "Profile",
         AnchorPoint = Vector2.new(0, 1),
         Position = UDim2.fromScale(0, 1),
-        Size = UDim2.new(1, 0, 0, HEADER_HEIGHT),
+        Size = UDim2.fromOffset(SIDE_W, PROFILE_HEIGHT),
         Parent = sidebar,
     })
-    local profileRule = Create("Frame", { Size = UDim2.new(1, -1, 0, 1), BorderSizePixel = 0, Parent = profile })
+    local profileRule = Create("Frame", { Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0, Parent = profile })
     Theme.Bind(profileRule, { BackgroundColor3 = "Border" })
-    Padding(profile, 0, 16, 0, 16)
     local avatar = Create("ImageLabel", {
         Name = "GameIcon",
         AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0),
+        Position = UDim2.new(0, 29 - MARK / 2, 0.5, 0),
         Size = UDim2.fromOffset(MARK, MARK),
         BorderSizePixel = 0,
         Image = "",
@@ -1280,7 +1364,7 @@ function Library:CreateWindow(info)
         Parent = profile,
     })
     Theme.Bind(avatar, { BackgroundColor3 = "Elevated" })
-    Corner(avatar, 7)
+    Corner(avatar, 8)
     Stroke(avatar, "Border")
     local universe = 0
     pcall(function() universe = game.GameId end)
@@ -1299,44 +1383,128 @@ function Library:CreateWindow(info)
         if typeof(game.Name) == "string" and game.Name ~= "" then fallbackName = game.Name end
     end)
     Window.GameName = fallbackName
-    local playerName = Text({
-        Name = "GameName",
-        Position = UDim2.new(0, MARK + 10, 0.5, -17),
-        Size = UDim2.new(1, -(MARK + 10), 0, 17),
-        Text = fallbackName,
-        TextSize = 13,
-        Weight = "Medium",
-        TextTruncate = Enum.TextTruncate.AtEnd,
+
+    local nameClip = Box({
+        Name = "GameNameClip",
+        Position = UDim2.new(0, TEXT_X, 0.5, -17),
+        Size = UDim2.fromOffset(NAME_W, NAME_H),
+        ClipsDescendants = true,
         Parent = profile,
     })
+    local playerName = Text({
+        Name = "GameName",
+        Size = UDim2.new(0, NAME_W, 1, 0),
+        Text = fallbackName,
+        TextSize = 13,
+        Weight = "Bold",
+        Parent = nameClip,
+    })
+    -- Soft edges in the window's own colour, faded in only while text runs past that edge.
+    local function edgeFade(name, flip)
+        local fade = Create("Frame", {
+            Name = name,
+            Size = UDim2.fromOffset(FADE_W, NAME_H),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 2,
+            Parent = profile,
+        })
+        Theme.Bind(fade, { BackgroundColor3 = "Background" })
+        Create("UIGradient", {
+            Transparency = flip and NumberSequence.new(1, 0) or NumberSequence.new(0, 1),
+            Parent = fade,
+        })
+        return fade
+    end
+    local fadeLeft = edgeFade("FadeLeft", false)
+    local fadeRight = edgeFade("FadeRight", true)
+
     local footerLabel = Text({
-        Position = UDim2.new(0, MARK + 10, 0.5, 1),
-        Size = UDim2.new(1, -(MARK + 10), 0, 15),
-        Text = Window.Footer,
-        TextSize = 12,
+        Name = "Discord",
+        Position = UDim2.new(0, TEXT_X, 0.5, 2),
+        Size = UDim2.fromOffset(NAME_W, 14),
+        Text = "",
+        TextSize = 11,
+        Weight = "Bold",
         Color = "TextFaint",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = profile,
     })
     local showIcon = info.ShowProfile ~= false
+    local nameWidth = NAME_W
+    local marquee = { Overflow = 0, Elapsed = 0, X = 0 }
+    -- Places the name, the fades and the discord line; one line is vertically centred on the icon.
     local function layoutFooter()
-        local left = showIcon and (MARK + 10) or 0
-        local twoLines = Window.Footer ~= ""
-        footerLabel.Visible = twoLines
-        playerName.Position = UDim2.new(0, left, 0.5, twoLines and -17 or -9)
-        playerName.Size = UDim2.new(1, -left, 0, 17)
-        footerLabel.Position = UDim2.new(0, left, 0.5, 1)
-        footerLabel.Size = UDim2.new(1, -left, 0, 15)
+        local left = showIcon and TEXT_X or 16
+        local width = SIDE_W - left - 14
+        local text = discordText()
+        footerLabel.Text = text or ""
+        footerLabel.Visible = text ~= nil
+        local nameY = text and -17 or -(NAME_H / 2)
+        nameClip.Position = UDim2.new(0, left, 0.5, nameY)
+        nameClip.Size = UDim2.fromOffset(width, NAME_H)
+        fadeLeft.Position = UDim2.new(0, left, 0.5, nameY)
+        fadeRight.Position = UDim2.new(0, left + width - FADE_W, 0.5, nameY)
+        footerLabel.Position = UDim2.new(0, left, 0.5, 2)
+        footerLabel.Size = UDim2.fromOffset(width, 14)
+        local measured = math.ceil(U.TextWidth(playerName.Text, 14, Fable.Fonts.Bold)) + 2
+        nameWidth = math.max(width, measured)
+        marquee.Overflow = math.max(0, nameWidth - width)
+        marquee.Elapsed, marquee.X = 0, 0
+        playerName.Size = UDim2.new(0, nameWidth, 1, 0)
+        playerName.Position = UDim2.fromOffset(0, 0)
+        fadeLeft.BackgroundTransparency = 1
+        fadeRight.BackgroundTransparency = marquee.Overflow > 0 and 0 or 1
     end
     avatar.Visible = showIcon
     layoutFooter()
+
+    -- The marquee: hold 2.4 s, glide to the end at 24 px/s (eased in and out), hold 1.6 s, glide back.
+    -- Runs only while the window is on screen and the name actually overflows.
+    local HOLD_START, HOLD_END, GLIDE_SPEED = 2.4, 1.6, 24
+    U.Connect(RunService.Heartbeat, function(dt)
+        if Library.Unloaded or marquee.Overflow <= 0 or not root.Visible or Window.Minimized then return end
+        marquee.Elapsed = marquee.Elapsed + (typeof(dt) == "number" and dt or 0)
+        local overflow = marquee.Overflow
+        local glide = math.max(0.8, overflow / GLIDE_SPEED)
+        local cycle = HOLD_START + glide + HOLD_END + glide
+        local t = marquee.Elapsed % cycle
+        local progress
+        if t < HOLD_START then
+            progress = 0
+        elseif t < HOLD_START + glide then
+            progress = (t - HOLD_START) / glide
+        elseif t < HOLD_START + glide + HOLD_END then
+            progress = 1
+        else
+            progress = 1 - (t - HOLD_START - glide - HOLD_END) / glide
+        end
+        local eased = 0.5 - 0.5 * math.cos(math.pi * progress)
+        local x = -math.floor(overflow * eased + 0.5)
+        if x == marquee.X then return end
+        marquee.X = x
+        playerName.Position = UDim2.fromOffset(x, 0)
+        fadeLeft.BackgroundTransparency = 1 - math.clamp(-x / FADE_W, 0, 1)
+        fadeRight.BackgroundTransparency = 1 - math.clamp((overflow + x) / FADE_W, 0, 1)
+    end)
+
+    local nameHit = Hitbox(nameClip, 3)
+    nameHit.Name = "GameNameHit"
+    Tooltip.Attach(nameHit, function()
+        local text = Window.GameName or ""
+        if Window.Footer and Window.Footer ~= "" then text = text .. "  ·  " .. Window.Footer end
+        return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+    end)
+
     task.spawn(function()
         local ok, product = pcall(function()
             return cloneref(game:GetService("MarketplaceService")):GetProductInfo(game.PlaceId)
         end)
         if ok and typeof(product) == "table" and typeof(product.Name) == "string" and product.Name ~= "" then
+            if Library.Unloaded then return end
             Window.GameName = product.Name
             playerName.Text = product.Name
+            layoutFooter()
         end
     end)
 
@@ -1532,12 +1700,14 @@ function Library:CreateWindow(info)
     local logoScale = Create("UIScale", { Scale = 1, Parent = logoImage })
     local titleScale = Create("UIScale", { Scale = 1, Parent = titleLabel })
     brandHit.MouseEnter:Connect(function()
-        Tween(logoScale, { Scale = 1.04 }, "Base")
-        Tween(titleScale, { Scale = 1.04 }, "Base")
+        Tween(logoScale, { Scale = 1.03 }, "Base")
+        Tween(titleScale, { Scale = 1.03 }, "Base")
+        Fable.TweenToken(brandDiscord, "TextColor3", "Text")
     end)
     brandHit.MouseLeave:Connect(function()
         Tween(logoScale, { Scale = 1 }, "Base")
         Tween(titleScale, { Scale = 1 }, "Base")
+        Fable.TweenToken(brandDiscord, "TextColor3", "TextMuted")
     end)
     local headerHit = Hitbox(header, 0)
     headerHit.Size = UDim2.new(1, -260, 1, 0)
@@ -2219,6 +2389,7 @@ function Library:CreateWindow(info)
     Window.SearchBox = searchBox
     Window._Labels = {
         Title = titleLabel, Footer = footerLabel, GameName = playerName, Logo = logoImage,
+        BrandDiscord = brandDiscord, GameNameClip = nameClip,
         TabTitle = tabTitle, TabDescription = tabDescription,
     }
     Window._Corner = rootCorner
@@ -2230,9 +2401,16 @@ function Library:CreateWindow(info)
         titleLabel.Text = self.Title
     end
 
+    -- The script's footer text no longer takes the footer's second line (that shows the discord);
+    -- it is kept and shown in the game name's tooltip.
     function Window:SetFooter(text)
         self.Footer = text and tostring(text) or ""
-        footerLabel.Text = self.Footer
+    end
+
+    -- Changes the discord line under the logo and in the footer; false or "" hides both.
+    function Window:SetDiscord(text)
+        self.Discord = text
+        layoutBrand()
         layoutFooter()
     end
 

@@ -190,6 +190,20 @@ function U.Connect(signal, fn)
     return connection
 end
 
+-- Connects fn for a single firing. The connection is tracked (so Unload still cuts it if it never
+-- fires) and drops out of Library.Signals once it has run, so repeated use never piles up.
+function U.Once(signal, fn)
+    local connection
+    connection = signal:Connect(function(...)
+        connection:Disconnect()
+        local index = U.Find(Library.Signals, connection)
+        if index then table.remove(Library.Signals, index) end
+        fn(...)
+    end)
+    table.insert(Library.Signals, connection)
+    return connection
+end
+
 -- A tiny signal so elements can expose OnChanged handlers without leaking BindableEvents.
 function U.Signal()
     local handlers = {}
@@ -204,7 +218,10 @@ function U.Signal()
             }
         end,
         Fire = function(_, ...)
-            for _, fn in ipairs(handlers) do
+            -- A copy, so a handler that disconnects itself (or another) never makes the loop skip one.
+            local snapshot = {}
+            for index, fn in ipairs(handlers) do snapshot[index] = fn end
+            for _, fn in ipairs(snapshot) do
                 Library:SafeCallback(fn, ...)
             end
         end,
@@ -231,24 +248,29 @@ function U.Inside(gui, point)
     return point.X >= pos.X and point.X <= pos.X + size.X and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
 end
 
--- Hover/press feedback for a filled control: background shifts between three theme tokens.
+-- Hover/press feedback for a filled control: background fades between three theme tokens (0.12 s for
+-- hover, 0.08 s for press). The first paint snaps, so a control never fades in on creation.
 function U.HoverFill(target, hitbox, tokens, isEnabled)
     tokens = tokens or {}
     local rest, hover, pressed = tokens[1] or "Elevated", tokens[2] or "Hover", tokens[3] or "Pressed"
     local state = { Hovered = false, Pressed = false }
-    local function paint()
+    local function paint(animate)
         local token = rest
         if not isEnabled or isEnabled() then
             if state.Pressed then token = pressed elseif state.Hovered then token = hover end
         end
-        Theme.Bind(target, { BackgroundColor3 = token })
+        if animate and Fable.TweenBind and Fable.Motion then
+            Fable.TweenBind(target, { BackgroundColor3 = token }, state.Pressed and Fable.Motion.Press or Fable.Motion.Hover)
+        else
+            Theme.Bind(target, { BackgroundColor3 = token })
+        end
     end
-    hitbox.MouseEnter:Connect(function() state.Hovered = true paint() end)
-    hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint() end)
-    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint() end)
-    hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint() end)
-    paint()
-    state.Paint = paint
+    hitbox.MouseEnter:Connect(function() state.Hovered = true paint(true) end)
+    hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint(true) end)
+    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint(true) end)
+    hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint(true) end)
+    paint(false)
+    state.Paint = function() paint(false) end
     return state
 end
 
@@ -272,27 +294,29 @@ function U.Chevron(parent, size, token)
     return holder
 end
 
--- Check mark drawn from two bars, as above.
+-- Check mark drawn from two bars, as above. The tick runs (1,5) -> (5,9) -> (11,1) inside a 12x10 box;
+-- both legs are centred on whole pixels with even lengths, so every offset is a whole number and the
+-- mark renders crisp. The long leg runs 1 px past the joint to close the elbow without a notch.
 function U.Check(parent, token)
     local holder = U.Box({
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(10, 10),
+        Size = UDim2.fromOffset(12, 10),
         Parent = parent,
     })
     local short = U.Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromOffset(3, 6),
-        Size = UDim2.fromOffset(5, 2),
+        Position = UDim2.fromOffset(3, 7),
+        Size = UDim2.fromOffset(6, 2),
         Rotation = 45,
         BorderSizePixel = 0,
         Parent = holder,
     })
     local long = U.Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromOffset(6.5, 4.5),
-        Size = UDim2.fromOffset(9, 2),
-        Rotation = -50,
+        Position = UDim2.fromOffset(8, 5),
+        Size = UDim2.fromOffset(12, 2),
+        Rotation = -53,
         BorderSizePixel = 0,
         Parent = holder,
     })
@@ -337,7 +361,9 @@ function U.Draggable(frame, handle, onMove)
         if not dragging or not U.IsMove(input) then return end
         local scale = Library.DPIScale
         local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / scale
-        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        -- Whole-pixel offsets only: a fractional position blurs every label inside the frame.
+        frame.Position = UDim2.new(startPos.X.Scale, math.floor(startPos.X.Offset + delta.X + 0.5),
+            startPos.Y.Scale, math.floor(startPos.Y.Offset + delta.Y + 0.5))
         if onMove then onMove() end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
