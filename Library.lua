@@ -707,8 +707,44 @@ end
 local Tooltip = {}
 Fable.Tooltip = Tooltip
 
+-- Motion presets shared by the structural pieces (popups, tabs, buttons, toasts).
+Fable.Motion = {
+    Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Open = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Close = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+}
+
+-- Re-binds a property to a theme token, but glides there from the current value instead of jumping.
+-- The registry still holds the token, so theme switches repaint it as usual.
+function Fable.TweenBind(instance, map, info)
+    local goals, from = {}, {}
+    for property, token in pairs(map) do from[property] = instance[property] end
+    Theme.Bind(instance, map)
+    for property, token in pairs(map) do
+        goals[property] = Theme.Get(token)
+        instance[property] = from[property]
+    end
+    return Tween(instance, goals, info or Fable.Motion.State)
+end
+
+-- Draws a UIStroke inside its frame's edge where the engine supports it, so a CanvasGroup (which
+-- clips to its own bounds) never cuts its border off.
+function Fable.InnerStroke(stroke)
+    pcall(function() stroke.BorderStrokePosition = Enum.BorderStrokePosition.Inner end)
+    return stroke
+end
+
+-- A group that can fade as one piece (children included). Falls back to a plain Frame.
+function Fable.FadeGroup(props)
+    local ok, group = pcall(Create, "CanvasGroup", props)
+    if ok and group then return group end
+    return Create("Frame", props)
+end
+
 do
-    local frame = Create("Frame", {
+    local frame = Fable.FadeGroup({
         Name = "Tooltip",
         AutomaticSize = Enum.AutomaticSize.XY,
         BorderSizePixel = 0,
@@ -717,9 +753,9 @@ do
         Parent = Fable.OverlayLayer,
     })
     Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
-    Corner(frame, 6)
-    Stroke(frame, "BorderStrong")
-    Padding(frame, 6, 9, 6, 9)
+    Corner(frame, 7)
+    Fable.InnerStroke(Stroke(frame, "BorderStrong"))
+    Padding(frame, 6, 10, 6, 10)
     Create("UISizeConstraint", { MaxSize = Vector2.new(260, 400), Parent = frame })
     local label = Text({
         AutomaticSize = Enum.AutomaticSize.XY,
@@ -732,7 +768,8 @@ do
     })
     Tooltip.Frame, Tooltip.Label = frame, label
 
-    local owner, pending = nil, 0
+    local owner, pending, shownAt = nil, 0, 0
+    local canFade = frame:IsA("CanvasGroup")
     function Tooltip.Attach(gui, getText)
         gui.MouseEnter:Connect(function()
             local text = getText()
@@ -743,6 +780,12 @@ do
             task.delay(0.35, function()
                 if owner ~= gui or ticket ~= pending or Library.Unloaded then return end
                 label.Text = text
+                shownAt = os.clock()
+                -- Fades in while rising a few pixels toward the pointer offset.
+                if canFade then
+                    frame.GroupTransparency = 1
+                    Tween(frame, { GroupTransparency = 0 }, Fable.Motion.Open)
+                end
                 frame.Visible = true
             end)
         end)
@@ -757,28 +800,115 @@ do
     U.Connect(RunService.RenderStepped, function()
         if not frame.Visible then return end
         local point = Fable.ToOverlay(U.MouseLocation())
-        frame.Position = UDim2.fromOffset(point.X + 14, point.Y + 18)
+        local t = U.Clamp((os.clock() - shownAt) / 0.16, 0, 1)
+        local rise = math.floor(5 * (1 - t) * (1 - t) + 0.5)
+        frame.Position = UDim2.fromOffset(math.floor(point.X + 14), math.floor(point.Y + 18 + rise))
     end)
 end
 
 -------------------------------------------------------------------------------------------------------
 -- Popups: one floating panel at a time (dropdown list, colour picker, keybind mode menu).
--- Clicking anywhere outside the open popup and its anchor closes it.
+-- Clicking anywhere outside the open popup and its anchor closes it. Panels open with a short fade,
+-- a 0.96 -> 1 scale and a 4 px slide away from their anchor, and close a little faster.
 -------------------------------------------------------------------------------------------------------
-local Popup = { Current = nil }
+local Popup = { Current = nil, Motion = setmetatable({}, { __mode = "k" }) }
 Fable.Popup = Popup
+
+local function motionOf(panel)
+    local state = Popup.Motion[panel]
+    if not state then
+        state = {
+            Scale = panel:FindFirstChildOfClass("UIScale") or Create("UIScale", { Name = "PopScale", Parent = panel }),
+            Ticket = 0,
+        }
+        Popup.Motion[panel] = state
+    end
+    return state
+end
+
+local function shadowOf(panel)
+    local shadow = Fable.Shadows and Fable.Shadows[panel]
+    if shadow and shadow.Parent then return shadow end
+    return nil
+end
+
+local function animateIn(panel, anchor)
+    local state = motionOf(panel)
+    state.Ticket = state.Ticket + 1
+    local target = panel.Position
+    state.Target = target
+    local below = true
+    if anchor and anchor.Parent then
+        local top = Fable.ToOverlay(anchor.AbsolutePosition)
+        below = target.Y.Offset >= top.Y
+    end
+    local w = panel.Size.X.Offset
+    local h = panel.Size.Y.Offset
+    if h <= 0 then h = panel.AbsoluteSize.Y / Library.DPIScale end
+    local s0 = 0.96
+    local dx = math.floor(w * (1 - s0) / 2 + 0.5)
+    local dy = below and -4 or (math.floor(h * (1 - s0) + 0.5) + 4)
+    local info = Fable.Motion.Open
+    panel.Position = UDim2.new(target.X.Scale, target.X.Offset + dx, target.Y.Scale, target.Y.Offset + dy)
+    state.Scale.Scale = s0
+    if panel:IsA("CanvasGroup") then panel.GroupTransparency = 1 end
+    local shadow = shadowOf(panel)
+    -- The shadow fades with the panel; its theme binding is lifted for the motion and restored after.
+    if shadow then Theme.Unbind(shadow, "ImageTransparency") shadow.ImageTransparency = 1 end
+    panel.Visible = true
+    Tween(state.Scale, { Scale = 1 }, info)
+    state.PositionTween = Tween(panel, { Position = target }, info)
+    if panel:IsA("CanvasGroup") then Tween(panel, { GroupTransparency = 0 }, info) end
+    if shadow then
+        Tween(shadow, { ImageTransparency = Theme.Get("ShadowTransparency") }, info)
+        local ticket = state.Ticket
+        task.delay(info.Time, function()
+            if state.Ticket ~= ticket or shadow.Parent == nil then return end
+            Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" })
+        end)
+    end
+end
+
+local function animateOut(panel)
+    local state = motionOf(panel)
+    state.Ticket = state.Ticket + 1
+    local ticket = state.Ticket
+    if state.PositionTween then state.PositionTween:Cancel() state.PositionTween = nil end
+    if not panel:IsA("CanvasGroup") or Library.Unloaded then
+        panel.Visible = false
+        state.Scale.Scale = 1
+        local shadow = shadowOf(panel)
+        if shadow then Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" }) end
+        return
+    end
+    local info = Fable.Motion.Close
+    Tween(state.Scale, { Scale = 0.98 }, info)
+    Tween(panel, { GroupTransparency = 1 }, info)
+    local shadow = shadowOf(panel)
+    if shadow then Theme.Unbind(shadow, "ImageTransparency") Tween(shadow, { ImageTransparency = 1 }, info) end
+    task.delay(info.Time, function()
+        if state.Ticket ~= ticket or Library.Unloaded or panel.Parent == nil then return end
+        if Popup.IsOpen(panel) then return end
+        panel.Visible = false
+        state.Scale.Scale = 1
+        panel.GroupTransparency = 0
+        if shadow and shadow.Parent then Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" }) end
+    end)
+end
 
 function Popup.Open(panel, anchor, onClose)
     if Popup.Current and Popup.Current.Panel ~= panel then Popup.Close() end
+    local reopen = Popup.Current and Popup.Current.Panel == panel
     Popup.Current = { Panel = panel, Anchor = anchor, OnClose = onClose }
-    panel.Visible = true
+    if reopen and panel.Visible then return end
+    animateIn(panel, anchor)
 end
 
 function Popup.Close()
     local current = Popup.Current
     if not current then return end
     Popup.Current = nil
-    current.Panel.Visible = false
+    animateOut(current.Panel)
     if current.OnClose then Library:SafeCallback(current.OnClose) end
 end
 
@@ -790,11 +920,15 @@ end
 function Popup.Place(panel, anchor, width, gap)
     gap = gap or 6
     local scale = Library.DPIScale
+    local state = Popup.Motion[panel]
+    -- A placement while the open motion runs wins over the motion's own target.
+    if state and state.PositionTween then state.PositionTween:Cancel() state.PositionTween = nil end
+    local popScale = (state and state.Scale.Scale > 0) and state.Scale.Scale or 1
     local topLeft = Fable.ToOverlay(anchor.AbsolutePosition)
     local anchorSize = anchor.AbsoluteSize / scale
     local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
     local w = width or anchorSize.X
-    local h = panel.AbsoluteSize.Y / scale
+    local h = panel.AbsoluteSize.Y / scale / popScale
     if h <= 0 then h = panel.Size.Y.Offset end
     local x = U.Clamp(topLeft.X + anchorSize.X - w, 6, math.max(6, layerSize.X - w - 6))
     if width == nil then x = topLeft.X end
@@ -802,8 +936,9 @@ function Popup.Place(panel, anchor, width, gap)
     if y + h > layerSize.Y - 6 then
         y = math.max(6, topLeft.Y - h - gap)
     end
-    panel.Position = UDim2.fromOffset(x, y)
-    if width then panel.Size = UDim2.fromOffset(w, panel.Size.Y.Offset) end
+    panel.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
+    if state then state.Target = panel.Position end
+    if width then panel.Size = UDim2.fromOffset(math.floor(w + 0.5), panel.Size.Y.Offset) end
 end
 
 U.Connect(UserInputService.InputBegan, function(input)
@@ -822,9 +957,10 @@ U.Connect(UserInputService.InputBegan, function(input)
     Popup.Close()
 end)
 
--- A floating panel in the overlay layer, styled like every other surface.
+-- A floating panel in the overlay layer, styled like every other surface. It is a CanvasGroup so the
+-- whole panel fades as one piece, and it carries a soft shadow that sits just under it in the layer.
 function Fable.Panel(props)
-    local panel = Create("Frame", {
+    local panel = Fable.FadeGroup({
         Name = props.Name or "Panel",
         Size = props.Size or UDim2.fromOffset(200, 100),
         BorderSizePixel = 0,
@@ -834,8 +970,9 @@ function Fable.Panel(props)
         Parent = Fable.OverlayLayer,
     })
     Theme.Bind(panel, { BackgroundColor3 = "Surface" })
-    Corner(panel, 8)
-    Stroke(panel, "BorderStrong")
+    Corner(panel, 9)
+    Fable.InnerStroke(Stroke(panel, "BorderStrong"))
+    if Fable.TrackShadow then Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99) end
     return panel
 end
 
@@ -1391,18 +1528,29 @@ function Library:CreateWindow(info)
     end
     if info.Resizable == false then grip.Visible = false end
 
-    -- Minimise: the window folds into a small floating pill that carries the logo ---------------------
-    -- Sequence: a veil in the window's own colour fades the content out, a plain capsule then morphs
-    -- from the window's rectangle into the pill (size, corner, fill and shadow together), and the pill
-    -- takes its place. Restoring plays the same steps backwards.
-    local PILL_W, PILL_H = 168, 44
-    local PILL_LOGO_H = 20
+    -- Minimise: the window folds into a floating "now playing" pill ------------------------------------
+    -- Left to right: animated audio bars, the Fable logo, a hairline, live ping, a hairline, then the
+    -- pill text ("KEYLESS | discord.gg/fablehub" by default, CreateWindow{ PillText = ... } to change).
+    -- Sequence: a veil in the window's own colour fades the content out, a plain capsule morphs from the
+    -- window's rectangle into the pill (size, corner, fill and shadow together), then the pill's
+    -- contents fade and slide in one column after another. Restoring plays it backwards.
+    local PILL_H = 44
+    local PILL_PAD, PILL_GAP = 14, 12
+    local BAR_COUNT, BAR_W, BAR_GAP, BAR_MIN, BAR_MAX = 4, 3, 2, 4, 16
+    local BARS_W = BAR_COUNT * BAR_W + (BAR_COUNT - 1) * BAR_GAP
+    local PILL_LOGO_H = 18
     local PILL_LOGO_W = math.floor(PILL_LOGO_H * 640 / 139 + 0.5)
+    local PILL_TEXT = 13
     local MORPH = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     local VEIL_IN = TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
     local VEIL_OUT = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    local MARK_IN = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.1)
-    local MARK_OUT = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local ITEM_OUT = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local PILL_HOVER = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local PILL_PRESS = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local pillW = 240
+
+    Window.PillText = info.PillText
+    if Window.PillText == nil then Window.PillText = "KEYLESS | discord.gg/fablehub" end
 
     local veil = Create("Frame", {
         Name = "Veil",
@@ -1426,104 +1574,305 @@ function Library:CreateWindow(info)
         return holder, face, shadow, corner, stroke
     end
 
-    -- The logo (or the title, when there is no logo) centred in a capsule face.
-    local function pillMark(face, zindex)
+    -- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
+    local function tweenToken(instance, property, token, tweenInfo)
+        local before = instance[property]
+        Theme.Bind(instance, { [property] = token })
+        instance[property] = before
+        U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or PILL_HOVER)
+    end
+
+    local function hexOf(token)
+        local c = Theme.Get(token) or Color3.new(1, 1, 1)
+        return string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+    end
+
+    local function escapeRich(text)
+        return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+    end
+
+    -- The pill itself. Anchored at its centre so it pops in and out around its middle.
+    local pillHolder, pillFace, pillShadow, _, pillStroke = capsule(20)
+    pillHolder.Name = "Pill"
+    pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+    pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
+    pillHolder.Visible = false
+    Theme.Bind(pillFace, { BackgroundColor3 = "Surface" })
+    local pillScale = Create("UIScale", { Scale = 1, Parent = pillHolder })
+
+    -- Each column of the pill lives in its own holder so it can slide in on its own beat.
+    -- fades: { instance, property, resting value } for everything that fades with the column.
+    local pillColumns = {}
+    local function column(name, width, height)
+        local frame = Box({
+            Name = name,
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(width, height),
+            ZIndex = 22,
+            Parent = pillFace,
+        })
+        local entry = { Frame = frame, X = 0, Width = width, Fades = {}, Shown = true }
+        table.insert(pillColumns, entry)
+        return entry
+    end
+
+    -- 1. Audio bars, bottom-aligned like a now-playing indicator, each tinted with the slider gradient.
+    local barsColumn = column("Bars", BARS_W, BAR_MAX)
+    local bars, barGradients = {}, {}
+    for index = 1, BAR_COUNT do
+        local bar = Create("Frame", {
+            Name = "Bar" .. index,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, (index - 1) * (BAR_W + BAR_GAP), 1, 0),
+            Size = UDim2.fromOffset(BAR_W, BAR_MIN + 4),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 23,
+            Parent = barsColumn.Frame,
+        })
+        Corner(bar, 2)
+        local gradient = Create("UIGradient", { Rotation = 90, Parent = bar })
+        bars[index], barGradients[index] = bar, gradient
+        table.insert(barsColumn.Fades, { bar, "BackgroundTransparency", 0 })
+    end
+    local function paintBars()
+        local sequence = ColorSequence.new(Theme.Get("SliderEnd"), Theme.Get("SliderStart"))
+        for _, gradient in ipairs(barGradients) do gradient.Color = sequence end
+    end
+    paintBars()
+    Theme.OnRefresh(paintBars)
+
+    -- 2. The logo (or the title, when there is no logo).
+    local logoColumn = column("Mark", PILL_LOGO_W, 22)
+    local pillMarkObject
+    local function buildPillMark()
+        if pillMarkObject then pillMarkObject:Destroy() end
+        logoColumn.Fades = {}
         if Window.Logo then
-            local image = Create("ImageLabel", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromScale(0.5, 0.5),
+            pillMarkObject = Create("ImageLabel", {
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.fromScale(0, 0.5),
                 Size = UDim2.fromOffset(PILL_LOGO_W, PILL_LOGO_H),
                 BackgroundTransparency = 1,
                 Image = Window.Logo,
                 ScaleType = Enum.ScaleType.Fit,
-                ZIndex = zindex,
-                Parent = face,
+                ZIndex = 23,
+                Parent = logoColumn.Frame,
             })
-            return image, "ImageTransparency"
+            logoColumn.Width = PILL_LOGO_W
+            table.insert(logoColumn.Fades, { pillMarkObject, "ImageTransparency", 0 })
+        else
+            local width = math.min(160, math.ceil(U.TextWidth(Window.Title, 15, Fable.Fonts.SemiBold)) + 2)
+            pillMarkObject = Text({
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.fromScale(0, 0.5),
+                Size = UDim2.fromOffset(width, 20),
+                Text = Window.Title,
+                TextSize = 14,
+                Weight = "SemiBold",
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 23,
+                Parent = logoColumn.Frame,
+            })
+            logoColumn.Width = width
+            table.insert(logoColumn.Fades, { pillMarkObject, "TextTransparency", 0 })
         end
-        local label = Text({
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(PILL_W - 64, 20),
-            Text = Window.Title,
-            TextSize = 14,
-            Weight = "SemiBold",
-            TextXAlignment = Enum.TextXAlignment.Center,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = zindex,
-            Parent = face,
-        })
-        return label, "TextTransparency"
     end
 
-    -- The pill itself. Anchored at its centre so it pops in and out around its middle.
-    local pillHolder, pillFace, _, _, pillStroke = capsule(20)
-    pillHolder.Name = "Pill"
-    pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
-    pillHolder.Size = UDim2.fromOffset(PILL_W, PILL_H)
-    pillHolder.Visible = false
-    Theme.Bind(pillFace, { BackgroundColor3 = "Surface" })
-    local pillScale = Create("UIScale", { Scale = 1, Parent = pillHolder })
-    local pillMarkHolder = Box({ Size = UDim2.fromScale(1, 1), ZIndex = 22, Parent = pillFace })
-    local pillMarkObject, pillMarkProp
-    local function buildPillMark()
-        if pillMarkObject then pillMarkObject:Destroy() end
-        pillMarkObject, pillMarkProp = pillMark(pillMarkHolder, 22)
+    local function hairline(name)
+        local entry = column(name, 1, 18)
+        local line = Create("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 23,
+            Parent = entry.Frame,
+        })
+        Theme.Bind(line, { BackgroundColor3 = "BorderStrong" })
+        table.insert(entry.Fades, { line, "BackgroundTransparency", 0 })
+        return entry
     end
+
+    -- 3. Live ping: the number in Text (Danger when it gets high), "ms" in TextMuted.
+    local pingDivider = hairline("PingRule")
+    local pingWidth = math.ceil(U.TextWidth("999 ms", PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+    local pingColumn = column("Ping", pingWidth, 20)
+    local pingLabel = Text({
+        Name = "PingLabel",
+        Size = UDim2.fromScale(1, 1),
+        Text = "",
+        TextSize = PILL_TEXT,
+        Weight = "Bold",
+        Color = "TextMuted",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 23,
+        Parent = pingColumn.Frame,
+    })
+    table.insert(pingColumn.Fades, { pingLabel, "TextTransparency", 0 })
+    local pingValue
+    local function paintPing()
+        local number = pingValue and tostring(pingValue) or "--"
+        local token = (pingValue and pingValue >= 250) and "Danger" or "Text"
+        pingLabel.Text = '<font color="' .. hexOf(token) .. '">' .. number .. "</font> ms"
+    end
+    paintPing()
+    Theme.OnRefresh(paintPing)
+
+    local statsService
+    local function readPing()
+        local ok, seconds = pcall(function() return LocalPlayer:GetNetworkPing() end)
+        if ok and typeof(seconds) == "number" and seconds > 0 then return math.floor(seconds * 1000 + 0.5) end
+        local okStats, ms = pcall(function()
+            statsService = statsService or cloneref(game:GetService("Stats"))
+            return statsService.Network.ServerStatsItem["Data Ping"]:GetValue()
+        end)
+        if okStats and typeof(ms) == "number" and ms > 0 then return math.floor(ms + 0.5) end
+        return nil
+    end
+
+    -- 4. The pill text: the part before the first "|" in AccentText, the rest in TextMuted.
+    local textDivider = hairline("TextRule")
+    local textColumn = column("Text", 10, 20)
+    local pillLabel = Text({
+        Name = "PillLabel",
+        Size = UDim2.fromScale(1, 1),
+        Text = "",
+        TextSize = PILL_TEXT,
+        Weight = "Bold",
+        Color = "TextMuted",
+        ZIndex = 23,
+        Parent = textColumn.Frame,
+    })
+    table.insert(textColumn.Fades, { pillLabel, "TextTransparency", 0 })
+    local function paintPillText()
+        local text = Window.PillText
+        if text == false or text == nil then text = "" end
+        text = tostring(text)
+        local lead, rest = string.match(text, "^%s*(.-)%s*|%s*(.-)%s*$")
+        if lead and lead ~= "" then
+            pillLabel.Text = '<font color="' .. hexOf("AccentText") .. '">' .. escapeRich(lead) .. "</font>  |  " .. escapeRich(rest)
+            textColumn.Width = math.ceil(U.TextWidth(lead .. "  |  " .. rest, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+        else
+            pillLabel.Text = escapeRich(text)
+            textColumn.Width = math.ceil(U.TextWidth(text, PILL_TEXT + 1, Fable.Fonts.Bold)) + 4
+        end
+        local shown = text ~= ""
+        textColumn.Shown, textDivider.Shown = shown, shown
+    end
+    Theme.OnRefresh(paintPillText)
+
+    -- Lays the columns out left to right and sizes the pill to fit, keeping its centre where it is.
+    local function layoutPill()
+        local x = PILL_PAD
+        local first = true
+        for _, entry in ipairs(pillColumns) do
+            entry.Frame.Visible = entry.Shown
+            if entry.Shown then
+                if not first then x = x + PILL_GAP end
+                first = false
+                entry.X = x
+                entry.Frame.Size = UDim2.fromOffset(entry.Width, entry.Frame.Size.Y.Offset)
+                entry.Frame.Position = UDim2.new(0, x, 0.5, 0)
+                x = x + entry.Width
+            end
+        end
+        pillW = math.floor(x + PILL_PAD + 0.5)
+        pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
+    end
+
     buildPillMark()
-    table.insert(Window._LogoTargets, function() buildPillMark() end)
+    paintPillText()
+    layoutPill()
+    table.insert(Window._LogoTargets, function()
+        buildPillMark()
+        layoutPill()
+    end)
 
-    -- Restore affordance on the right: a small expand glyph.
-    local expandIcon
-    local expandResolved = Fable.ResolveIcon("maximize-2")
-    if expandResolved then
-        expandIcon = Create("ImageLabel", {
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, -15, 0.5, 0),
-            Size = UDim2.fromOffset(13, 13),
-            BackgroundTransparency = 1,
-            ZIndex = 22,
-            Parent = pillFace,
-        })
-        Fable.ApplyIcon(expandIcon, expandResolved)
-        Theme.Bind(expandIcon, { ImageColor3 = "TextFaint" })
-    else
-        local chevron = U.Chevron(pillFace, 7, "TextFaint")
-        chevron.AnchorPoint = Vector2.new(1, 0.5)
-        chevron.Position = UDim2.new(1, -14, 0.5, 0)
-        chevron.Rotation = 180
-        chevron.ZIndex = 22
-        for _, bar in ipairs(chevron:GetChildren()) do
-            if bar:IsA("GuiObject") then bar.ZIndex = 22 end
+    -- Contents: fade and slide each column in, one after another.
+    local function revealPill()
+        for index, entry in ipairs(pillColumns) do
+            local delay = (index - 1) * 0.035
+            local tweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, delay)
+            entry.Frame.Position = UDim2.new(0, entry.X - 6, 0.5, 0)
+            U.Tween(entry.Frame, { Position = UDim2.new(0, entry.X, 0.5, 0) }, tweenInfo)
+            for _, fade in ipairs(entry.Fades) do
+                fade[1][fade[2]] = 1
+                U.Tween(fade[1], { [fade[2]] = fade[3] }, tweenInfo)
+            end
         end
     end
+    local function fadePillContents(tweenInfo)
+        local last
+        for _, entry in ipairs(pillColumns) do
+            for _, fade in ipairs(entry.Fades) do
+                last = U.Tween(fade[1], { [fade[2]] = 1 }, tweenInfo or ITEM_OUT)
+            end
+        end
+        return last
+    end
+    -- The pill's own face, stroke and shadow: 0 shows them, 1 hides them.
+    local function pillChrome(alpha, tweenInfo)
+        local goals = {
+            { pillFace, "BackgroundTransparency", alpha },
+            { pillStroke, "Transparency", alpha },
+            { pillShadow, "ImageTransparency", alpha >= 1 and 1 or Theme.Get("ShadowTransparency") },
+        }
+        for _, goal in ipairs(goals) do
+            if tweenInfo then
+                U.Tween(goal[1], { [goal[2]] = goal[3] }, tweenInfo)
+            else
+                goal[1][goal[2]] = goal[3]
+            end
+        end
+    end
+
+    -- One loop drives the bars (every frame) and the ping (twice a second), only while the pill shows.
+    local barPhases = { 0, 1.9, 3.7, 5.3 }
+    local barSpeeds = { { 6.1, 10.7 }, { 7.4, 9.3 }, { 5.3, 12.9 }, { 8.2, 11.1 } }
+    local nextPing = 0
+    U.Connect(RunService.Heartbeat, function()
+        if Library.Unloaded or not pillHolder.Visible then return end
+        local now = os.clock()
+        for index, bar in ipairs(bars) do
+            local phase, speed = barPhases[index], barSpeeds[index]
+            local wave = 0.62 * math.sin(now * speed[1] + phase) + 0.38 * math.sin(now * speed[2] + phase * 1.7)
+            local height = math.floor(BAR_MIN + (BAR_MAX - BAR_MIN) * (0.5 + 0.5 * wave) + 0.5)
+            if bar.Size.Y.Offset ~= height then bar.Size = UDim2.fromOffset(BAR_W, height) end
+        end
+        if now >= nextPing then
+            nextPing = now + 0.5
+            local value = readPing()
+            if value ~= pingValue then
+                pingValue = value
+                paintPing()
+            end
+        end
+    end)
+
     local pillHit = Hitbox(pillFace, 25)
     pillHit.Name = "PillHit"
+    Tooltip.Attach(pillHit, function() return "Click to restore" end)
 
     local pillHovered = false
-    local function paintPill()
-        Theme.Bind(pillStroke, { Color = pillHovered and "BorderStrong" or "Border" })
-        Theme.Bind(pillFace, { BackgroundColor3 = pillHovered and "Elevated" or "Surface" })
-        if expandIcon then Theme.Bind(expandIcon, { ImageColor3 = pillHovered and "Text" or "TextFaint" }) end
-    end
-    pillHit.MouseEnter:Connect(function() pillHovered = true paintPill() end)
-    pillHit.MouseLeave:Connect(function() pillHovered = false paintPill() end)
-
-    -- Drag to move; a press that barely moves is a click and restores the window.
-    local pillMoved = false
-    local pressPosition
-    pillHit.InputBegan:Connect(function(input)
-        if U.IsPointer(input) then pressPosition = pillHolder.Position end
-    end)
-    U.Draggable(pillHolder, pillHit)
-    pillHit.MouseButton1Click:Connect(function()
-        local now = pillHolder.Position
-        if pressPosition and (math.abs(now.X.Offset - pressPosition.X.Offset) > 3 or math.abs(now.Y.Offset - pressPosition.Y.Offset) > 3) then
-            pillMoved = true
-            return
+    local function paintPill(animate)
+        local strokeToken = pillHovered and "BorderStrong" or "Border"
+        local faceToken = pillHovered and "Elevated" or "Surface"
+        if animate then
+            tweenToken(pillStroke, "Color", strokeToken)
+            tweenToken(pillFace, "BackgroundColor3", faceToken)
+        else
+            Theme.Bind(pillStroke, { Color = strokeToken })
+            Theme.Bind(pillFace, { BackgroundColor3 = faceToken })
         end
-        Window:Restore()
+    end
+    pillHit.MouseEnter:Connect(function() pillHovered = true paintPill(true) end)
+    pillHit.MouseLeave:Connect(function()
+        pillHovered = false
+        paintPill(true)
+        U.Tween(pillScale, { Scale = 1 }, PILL_PRESS)
     end)
+    pillHit.MouseButton1Down:Connect(function() U.Tween(pillScale, { Scale = 0.97 }, PILL_PRESS) end)
+    pillHit.MouseButton1Up:Connect(function() U.Tween(pillScale, { Scale = 1 }, PILL_HOVER) end)
 
     local function layerSize()
         local viewport = Fable.WindowLayer.AbsoluteSize
@@ -1533,6 +1882,32 @@ function Library:CreateWindow(info)
         end
         return viewport / Library.DPIScale
     end
+
+    -- Keeps the pill fully on screen, 8 px from every edge.
+    local function clampPill()
+        local layer = layerSize()
+        local p = pillHolder.Position
+        local halfW, halfH = pillW / 2, PILL_H / 2
+        local x = math.clamp(p.X.Offset, 8 + halfW, math.max(8 + halfW, layer.X - halfW - 8))
+        local y = math.clamp(p.Y.Offset, 8 + halfH, math.max(8 + halfH, layer.Y - halfH - 8))
+        if x ~= p.X.Offset or y ~= p.Y.Offset then pillHolder.Position = UDim2.fromOffset(x, y) end
+    end
+
+    -- Drag to move; a press that barely moves is a click and restores the window.
+    local pillMoved = false
+    local pressPosition
+    pillHit.InputBegan:Connect(function(input)
+        if U.IsPointer(input) then pressPosition = pillHolder.Position end
+    end)
+    U.Draggable(pillHolder, pillHit, clampPill)
+    pillHit.MouseButton1Click:Connect(function()
+        local now = pillHolder.Position
+        if pressPosition and (math.abs(now.X.Offset - pressPosition.X.Offset) > 3 or math.abs(now.Y.Offset - pressPosition.Y.Offset) > 3) then
+            pillMoved = true
+            return
+        end
+        Window:Restore()
+    end)
 
     local function windowRect()
         local layer = layerSize()
@@ -1547,24 +1922,18 @@ function Library:CreateWindow(info)
     local function pillRect()
         local p = pillHolder.Position
         return {
-            X = p.X.Offset - PILL_W / 2, Y = p.Y.Offset - PILL_H / 2, W = PILL_W, H = PILL_H,
-            Fill = "Surface", Radius = PILL_H / 2, Spread = 20,
+            X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
+            Fill = pillHovered and "Elevated" or "Surface", Radius = PILL_H / 2, Spread = 20,
         }
     end
 
     -- First minimise: the pill sits centred on the window's top edge. After that it stays wherever it
     -- was dragged, kept on screen.
     local function placePill(win)
-        local layer = layerSize()
-        local x, y
-        if pillMoved then
-            x, y = pillHolder.Position.X.Offset - PILL_W / 2, pillHolder.Position.Y.Offset - PILL_H / 2
-        else
-            x, y = win.X + math.floor((win.W - PILL_W) / 2), win.Y
+        if not pillMoved then
+            pillHolder.Position = UDim2.fromOffset(win.X + math.floor(win.W / 2), win.Y + PILL_H / 2)
         end
-        x = math.floor(math.clamp(x, 8, math.max(8, layer.X - PILL_W - 8)))
-        y = math.floor(math.clamp(y, 8, math.max(8, layer.Y - PILL_H - 8)))
-        pillHolder.Position = UDim2.fromOffset(x + PILL_W / 2, y + PILL_H / 2)
+        clampPill()
     end
 
     local animToken = 0
@@ -1574,7 +1943,7 @@ function Library:CreateWindow(info)
     end
 
     -- Morphs a bare capsule from one rectangle to another, then calls done (unless superseded).
-    local function morph(a, b, markIn, done)
+    local function morph(a, b, done)
         clearGhost()
         local token = animToken
         local holder, face, shadow, corner = capsule(18)
@@ -1585,9 +1954,6 @@ function Library:CreateWindow(info)
         corner.CornerRadius = UDim.new(0, a.Radius)
         shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
         ghost = holder
-        local mark, prop = pillMark(face, 20)
-        mark[prop] = markIn and 1 or 0
-        U.Tween(mark, { [prop] = markIn and 0 or 1 }, markIn and MARK_IN or MARK_OUT)
         U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
         U.Tween(face, { BackgroundColor3 = Theme.Get(b.Fill) }, MORPH)
         U.Tween(corner, { CornerRadius = UDim.new(0, b.Radius) }, MORPH)
@@ -1604,17 +1970,26 @@ function Library:CreateWindow(info)
         veil.BackgroundTransparency = 1
     end
 
+    -- Shows the pill in place, chrome at rest, with its contents revealed.
+    local function showPill()
+        pillScale.Scale = 1
+        pillChrome(0)
+        pillHolder.Visible = true
+        revealPill()
+    end
+
     function Window:Minimize()
         if self.Minimized or Library.Unloaded then return end
         self.Minimized = true
         Fable.Popup.Close()
         Fable.Tooltip.Frame.Visible = false
         pcall(function() searchBox:ReleaseFocus() end)
+        settleHidden()
         local from = windowRect()
         placePill(from)
-        settleHidden()
         pillHovered = false
-        paintPill()
+        paintPill(false)
+        nextPing = 0
         if not Library.Toggled then
             root.Visible = false
             pillHolder.Visible = false
@@ -1628,9 +2003,8 @@ function Library:CreateWindow(info)
             root.Visible = false
             veil.Visible = false
             veil.BackgroundTransparency = 1
-            morph(from, pillRect(), true, function()
-                pillScale.Scale = 1
-                pillHolder.Visible = true
+            morph(from, pillRect(), function()
+                showPill()
                 clearGhost()
             end)
         end)
@@ -1640,32 +2014,53 @@ function Library:CreateWindow(info)
         if not self.Minimized or Library.Unloaded then return end
         self.Minimized = false
         settleHidden()
-        local from, to = pillRect(), windowRect()
-        pillHolder.Visible = false
+        local token = animToken
         root.Visible = false
         if not Library.Toggled then
-            root.Visible = false
+            pillHolder.Visible = false
             return
         end
-        local token = animToken
-        morph(from, to, false, function()
-            popScale.Scale = 1
-            veil.BackgroundTransparency = 0
-            veil.Visible = true
-            root.Visible = true
-            clearGhost()
-            U.Tween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
-                if token == animToken then veil.Visible = false end
+        local function grow()
+            if token ~= animToken then return end
+            local from, to = pillRect(), windowRect()
+            pillHolder.Visible = false
+            morph(from, to, function()
+                popScale.Scale = 1
+                veil.BackgroundTransparency = 0
+                veil.Visible = true
+                root.Visible = true
+                clearGhost()
+                U.Tween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
+                    if token == animToken then veil.Visible = false end
+                end)
             end)
-        end)
+        end
+        -- The pill's contents fade out first, then its capsule grows back into the window.
+        local fade = pillHolder.Visible and fadePillContents(ITEM_OUT)
+        if fade then
+            fade.Completed:Connect(grow)
+        else
+            grow()
+        end
     end
 
     function Window:IsMinimized()
         return self.Minimized == true
     end
 
+    -- Changes the text on the right of the pill; false or "" hides it (and its hairline).
+    function Window:SetPillText(text)
+        self.PillText = text
+        paintPillText()
+        layoutPill()
+        clampPill()
+    end
+
     Window.Pill = pillHolder
     Window._PillHit = pillHit
+    Window._PillLabel = pillLabel
+    Window._PingLabel = pingLabel
+    Window._PillBars = bars
 
     Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
     Window.SearchBox = searchBox
@@ -1741,8 +2136,13 @@ function Library:CreateWindow(info)
             if visible then
                 pillHolder.Visible = true
                 pillScale.Scale = 0.94
+                pillChrome(1)
+                pillChrome(0, U.Ease.Base)
                 U.Tween(pillScale, { Scale = 1 }, "Base")
+                revealPill()
             else
+                fadePillContents(U.Ease.Fast)
+                pillChrome(1, U.Ease.Fast)
                 U.Tween(pillScale, { Scale = 0.94 }, "Fast").Completed:Connect(function()
                     if not Library.Toggled then pillHolder.Visible = false end
                 end)
@@ -1862,9 +2262,14 @@ Fable.Container = Container
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the
 -- surface, and follows its on-screen rectangle.
+Fable.Shadows = setmetatable({}, { __mode = "k" })
 function Fable.TrackShadow(target, layer, spread, zindex)
     spread = spread or 18
+    -- One shadow per surface: a second call (a panel that already got one from Fable.Panel) reuses it.
+    local existing = Fable.Shadows[target]
+    if existing and existing.Parent then return existing end
     local shadow = U.Shadow(layer, spread, zindex or 0)
+    Fable.Shadows[target] = shadow
     shadow.Name = "Shadow"
     shadow.AnchorPoint = Vector2.new(0, 0)
     shadow.Visible = false
@@ -2876,6 +3281,45 @@ function Fable.Shown(gui)
     return false
 end
 
+-- Theme.Bind, but the instance eases to the token's colour instead of snapping. The binding is
+-- recorded first, so a later theme switch still repaints it.
+function Fable.BindTween(instance, map, info)
+    local entry = Theme.Registry[instance]
+    if not entry then
+        entry = {}
+        Theme.Registry[instance] = entry
+    end
+    local goals = {}
+    for property, token in pairs(map) do
+        entry[property] = token
+        goals[property] = Theme.Tokens[token]
+    end
+    return Tween(instance, goals, info or HOVER_EASE)
+end
+
+-- Like U.HoverFill (same tokens and return value), but the fill fades between states: 0.12 s for
+-- hover, 0.08 s for press.
+local PRESS_EASE = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+function Fable.HoverTween(target, hitbox, tokens, isEnabled)
+    tokens = tokens or {}
+    local rest, hover, pressedToken = tokens[1] or "Elevated", tokens[2] or "Hover", tokens[3] or "Pressed"
+    local state = { Hovered = false, Pressed = false }
+    local function paint(info)
+        local token = rest
+        if not isEnabled or isEnabled() then
+            if state.Pressed then token = pressedToken elseif state.Hovered then token = hover end
+        end
+        Fable.BindTween(target, { BackgroundColor3 = token }, info or HOVER_EASE)
+    end
+    hitbox.MouseEnter:Connect(function() state.Hovered = true paint() end)
+    hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint() end)
+    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint(PRESS_EASE) end)
+    hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint() end)
+    Theme.Bind(target, { BackgroundColor3 = rest })
+    state.Paint = function() paint() end
+    return state
+end
+
 -- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
 -- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
 local Flow = { Items = {}, Conn = nil }
@@ -3226,18 +3670,107 @@ end
 -- Slider
 --
 -- A thick squircle track: label on the left and the value on the right above it, the bar underneath.
--- The filled part is a violet gradient with fine diagonal hatching and a faint top sheen. Gradient and
--- hatching are laid out at the width of the whole track and revealed by the fill, so neither stretches
--- as the value moves. The handle is a slim vertical grip riding just inside the fill's edge. The fill is
--- a CanvasGroup so its rounded ends clip the hatching cleanly. The value is editable: click it and type.
+-- The filled part is a living violet gradient: its colours flow slowly along the bar, a soft highlight
+-- band sweeps through it, and a crisp grid of small square pixels sits over it, fading in toward the
+-- fill's leading edge where a few pixels twinkle. Gradient and pixel grid are laid out at the width of
+-- the whole track and revealed by the fill, so neither stretches as the value moves. The handle is a
+-- slim vertical grip riding just inside the fill's edge. The fill is a CanvasGroup so its rounded ends
+-- clip everything cleanly. The value is editable: click it and type.
 -- Geometry is computed in whole pixels of the track's own (unscaled) width.
 -------------------------------------------------------------------------------------------------------
 local SLIDER_H, SLIDER_H_COMPACT = 28, 26
 local SLIDER_RADIUS = 9
 local FILL_MIN = 14          -- the fill never shrinks below this, so the grip always has a seat
 local GRIP_W, GRIP_W_DRAG, GRIP_INSET = 4, 6, 7
-local STRIPE_PITCH, STRIPE_W, STRIPE_ANGLE = 8, 2, 45
 local SHEEN_REST, SHEEN_HOVER, SHEEN_DRAG = 0.9, 0.84, 0.8
+
+-- Everything for the animated fill lives in one table (the bundle shares one scope of locals).
+local SliderFX = {
+    Items = {}, Conn = nil,
+    Pitch = 4,            -- pixel cell 3 px + 1 px gap
+    MaxColumns = 120,     -- past this the pitch grows by a pixel, keeping instance counts modest
+    MaxRows = 7,          -- 7 rows -> 20 gradient keypoints, the most a NumberSequence takes
+    Cycle = 3.2,          -- seconds for the colours to flow one full period along the bar
+    Sweep = 0.55,         -- share of each cycle the highlight band spends crossing the fill
+    Sparks = 5,           -- twinkling pixels near the leading edge
+    SparkZone = 6,        -- ...within this many columns of the grip
+    -- Pixel grid opacity (as transparency below the theme's PatternTransparency) and highlight band.
+    PixelLift = { Rest = 0.1, Hover = 0.16, Drag = 0.2 },
+    Shine = { Rest = 0.74, Hover = 0.64, Drag = 0.58 },
+    SparkPeak = { Rest = 0.42, Hover = 0.55, Drag = 0.62 },
+}
+Fable.SliderFX = SliderFX
+
+function SliderFX.Shown(gui)
+    if Fable.Shown then return Fable.Shown(gui) end
+    local node = gui
+    while node do
+        if node:IsA("GuiObject") then
+            if not node.Visible then return false end
+        elseif node:IsA("LayerCollector") then
+            return node.Enabled
+        end
+        node = node.Parent
+    end
+    return false
+end
+
+-- One shared Heartbeat drives every slider: it flows the gradient, sweeps the highlight and twinkles
+-- the edge pixels. Disabled sliders and sliders off screen are skipped; Unload disconnects it.
+function SliderFX.Add(entry)
+    table.insert(SliderFX.Items, entry)
+    entry.Phase = (#SliderFX.Items % 7) * 0.41
+    entry.NextCheck, entry.OnScreen = 0, false
+    if SliderFX.Conn then return end
+    SliderFX.Conn = U.Connect(RunService.Heartbeat, function()
+        if Library.Unloaded then return end
+        local now = os.clock()
+        local items = SliderFX.Items
+        for index = #items, 1, -1 do
+            local item = items[index]
+            if item.Track.Parent == nil then
+                table.remove(items, index)
+            elseif not item.Disabled() then
+                if now >= item.NextCheck then
+                    item.NextCheck = now + 0.25
+                    local size = item.Track.AbsoluteSize
+                    item.OnScreen = size.X > 0 and size.Y > 0 and SliderFX.Shown(item.Track)
+                end
+                if item.OnScreen then item.Step(now + item.Phase) end
+            end
+        end
+    end)
+end
+
+-- Hard-edged horizontal bands for the pixel rows: opaque on cell rows, clear on the 1 px gaps.
+-- Keypoints sit on pixel centres so the edges stay crisp at 1:1 scale.
+function SliderFX.RowMask(rows, pitch)
+    local span = rows * pitch - 1
+    local points = { NumberSequenceKeypoint.new(0, 0) }
+    for g = 1, rows - 1 do
+        local gap = g * pitch - 1
+        table.insert(points, NumberSequenceKeypoint.new((gap - 0.5) / span, 0))
+        table.insert(points, NumberSequenceKeypoint.new((gap + 0.5) / span, 1))
+        table.insert(points, NumberSequenceKeypoint.new((gap + 1.5) / span, 0))
+    end
+    table.insert(points, NumberSequenceKeypoint.new(1, 0))
+    return NumberSequence.new(points)
+end
+
+-- A plain CanvasGroup (or a clipping Frame where CanvasGroup is missing).
+function SliderFX.Group(props)
+    local ok, group = pcall(Instance.new, "CanvasGroup")
+    local isGroup = ok and group ~= nil
+    if not isGroup then
+        group = Instance.new("Frame")
+        group.ClipsDescendants = true
+    end
+    group.BackgroundTransparency = 1
+    group.BorderSizePixel = 0
+    for key, value in pairs(props) do group[key] = value end
+    return group, isGroup
+end
+
 local SLIDE = TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local INSTANT = TweenInfo.new(0)
 
@@ -3332,7 +3865,8 @@ function Container:AddSlider(idx, info)
     local trackStroke = Stroke(track, "Border")
 
     local fill = clippingFill(track)
-    -- Gradient and hatching are both as wide as the track (sized in layout()), anchored at its left.
+    -- The gradient is twice the track's width and repeats every track width, so sliding its Offset by
+    -- half a turn loops seamlessly (sized in layout()). Anchored at the left, revealed by the fill.
     local base = Create("Frame", {
         Name = "Gradient",
         Size = UDim2.new(0, 0, 1, 0),
@@ -3341,8 +3875,85 @@ function Container:AddSlider(idx, info)
         Parent = fill,
     })
     local gradient = Create("UIGradient", { Parent = base })
-    local pattern = Box({ Name = "Pattern", Size = UDim2.new(0, 0, 1, 0), ZIndex = 2, Parent = fill })
-    local stripes = {}
+    -- Depth: the start of the fill sits a little deeper, so the bar still reads dark-to-bright.
+    local depth = Create("Frame", {
+        Name = "Depth",
+        Size = UDim2.fromScale(1, 1),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.45,
+        ZIndex = 2,
+        Parent = fill,
+    })
+    Create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(0.6, 1),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = depth,
+    })
+
+    -- The pixel grid: columns of white cells masked into rows by a hard-banded gradient on their
+    -- group, inside an outer group that fades them in toward the fill's leading edge. The outer group
+    -- spans the fill, so the brightest pixels always sit at the edge; the columns keep their place.
+    local pixels, pixelsIsGroup = SliderFX.Group({ Name = "Pixels", Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = fill })
+    Create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.92),
+            NumberSequenceKeypoint.new(0.55, 0.55),
+            NumberSequenceKeypoint.new(0.85, 0.12),
+            NumberSequenceKeypoint.new(1, 0),
+        }),
+        Parent = pixels,
+    })
+    local pixelRows, rowsIsGroup = SliderFX.Group({ Name = "Rows", Size = UDim2.new(0, 0, 0, 0), Parent = pixels })
+    local rowMask = Create("UIGradient", { Rotation = 90, Parent = pixelRows })
+    -- Without CanvasGroup the mask can't cut rows, so the grid is left out rather than drawn as stripes.
+    pixels.Visible = pixelsIsGroup and rowsIsGroup
+    local columns = {}
+    local grid = { Pitch = SliderFX.Pitch, Rows = 0, Top = 0, Columns = 0, Width = -1 }
+
+    -- Twinkling pixels near the leading edge, on the same grid (positioned by the shared loop).
+    local sparks = {}
+    for index = 1, SliderFX.Sparks do
+        local spark = Create("Frame", {
+            Name = "Spark",
+            Size = UDim2.fromOffset(SliderFX.Pitch - 1, SliderFX.Pitch - 1),
+            BorderSizePixel = 0,
+            BackgroundTransparency = 1,
+            ZIndex = 4,
+            Parent = fill,
+        })
+        Theme.Bind(spark, { BackgroundColor3 = "Pattern" })
+        sparks[index] = { Frame = spark, Start = 0, Length = 1, Column = -1, Row = 0 }
+    end
+
+    -- The highlight band: a soft white slash that sweeps across the fill once per cycle.
+    local shine = Create("Frame", {
+        Name = "Shine",
+        Size = UDim2.fromScale(1, 1),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = SliderFX.Shine.Rest,
+        ZIndex = 5,
+        Parent = fill,
+    })
+    local shineGradient = Create("UIGradient", {
+        Rotation = 12,
+        Offset = Vector2.new(-1, 0),
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.36, 1),
+            NumberSequenceKeypoint.new(0.47, 0.25),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(0.53, 0.25),
+            NumberSequenceKeypoint.new(0.64, 1),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = shine,
+    })
+
     -- A faint light from above: white fading out by mid-height. Hover and drag lift it a touch.
     local sheen = Create("Frame", {
         Name = "Sheen",
@@ -3350,7 +3961,7 @@ function Container:AddSlider(idx, info)
         BorderSizePixel = 0,
         BackgroundColor3 = Color3.new(1, 1, 1),
         BackgroundTransparency = SHEEN_REST,
-        ZIndex = 3,
+        ZIndex = 6,
         Parent = fill,
     })
     Create("UIGradient", {
@@ -3389,28 +4000,47 @@ function Container:AddSlider(idx, info)
     local localWidth = 0
     local place
 
+    -- Lays the pixel grid out for a track width: whole-pixel cells from the left edge, rows centred.
+    local function layoutGrid(width)
+        local pitch = SliderFX.Pitch
+        while math.ceil(width / pitch) > SliderFX.MaxColumns do pitch = pitch + 1 end
+        local cell = pitch - 1
+        local rows = math.min(math.floor((trackH + 1) / pitch), SliderFX.MaxRows)
+        local span = rows * pitch - 1
+        local top = math.floor((trackH - span) / 2)
+        if pitch ~= grid.Pitch or rows ~= grid.Rows then rowMask.Transparency = SliderFX.RowMask(rows, pitch) end
+        local needed = math.ceil(width / pitch)
+        pixelRows.Position = UDim2.fromOffset(0, top)
+        pixelRows.Size = UDim2.fromOffset(width, span)
+        for index = #columns + 1, needed do
+            local column = Create("Frame", {
+                Size = UDim2.new(0, cell, 1, 0),
+                BorderSizePixel = 0,
+                Parent = pixelRows,
+            })
+            Theme.Bind(column, { BackgroundColor3 = "Pattern" })
+            columns[index] = column
+        end
+        for index, column in ipairs(columns) do
+            column.Visible = index <= needed
+            if index <= needed and (pitch ~= grid.Pitch or column.Position.X.Offset ~= (index - 1) * pitch or grid.Width < 0) then
+                column.Position = UDim2.fromOffset((index - 1) * pitch, 0)
+                column.Size = UDim2.new(0, cell, 1, 0)
+            end
+        end
+        if pitch ~= grid.Pitch then
+            for _, spark in ipairs(sparks) do spark.Frame.Size = UDim2.fromOffset(cell, cell) end
+        end
+        grid.Pitch, grid.Rows, grid.Top, grid.Columns, grid.Width = pitch, rows, top, needed, width
+    end
+
     local function layout()
         local abs = track.AbsoluteSize
         if abs.X <= 0 or abs.Y <= 0 then return end
         local width = math.floor(abs.X * trackH / abs.Y + 0.5)
         localWidth = width
-        base.Size = UDim2.new(0, width, 1, 0)
-        pattern.Size = UDim2.new(0, width, 1, 0)
-        local needed = math.ceil((width + trackH * 2) / STRIPE_PITCH) + 1
-        for index = #stripes + 1, needed do
-            local stripe = Create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0, (index - 1) * STRIPE_PITCH - trackH, 0.5, 0),
-                Size = UDim2.fromOffset(STRIPE_W, trackH * 2),
-                Rotation = STRIPE_ANGLE,
-                BorderSizePixel = 0,
-                ZIndex = 2,
-                Parent = pattern,
-            })
-            Theme.Bind(stripe, { BackgroundColor3 = "Pattern", BackgroundTransparency = "PatternTransparency" })
-            stripes[index] = stripe
-        end
-        for index, stripe in ipairs(stripes) do stripe.Visible = index <= needed end
+        base.Size = UDim2.new(0, width * 2, 1, 0)
+        if width ~= grid.Width then layoutGrid(width) end
         if place then place(false) end
     end
     track:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
@@ -3445,34 +4075,117 @@ function Container:AddSlider(idx, info)
     end
 
     -- Interaction state: track brightens and its hairline firms up on hover, the sheen lifts, the grip
-    -- widens a little while held.
+    -- widens a little while held, and the pixels, highlight band and edge sparkle glow a little more.
+    local fx = { Peak = SliderFX.SparkPeak.Rest }
     local function paintState(animate)
         local disabled = slider.Disabled
         local active = not disabled and (dragging or hovered)
+        local level = dragging and "Drag" or (hovered and "Hover" or "Rest")
         Theme.Bind(track, { BackgroundColor3 = active and "Hover" or "SliderTrack" })
         Theme.Bind(trackStroke, { Color = active and "BorderStrong" or "Border" })
         local sheenGoal = { BackgroundTransparency = disabled and 1
             or (dragging and SHEEN_DRAG or (hovered and SHEEN_HOVER or SHEEN_REST)) }
         local gripGoal = { Size = UDim2.fromOffset((dragging and not disabled) and GRIP_W_DRAG or GRIP_W, gripH) }
+        local patternT = tonumber(Theme.Get("PatternTransparency")) or 0.84
+        local pixelGoal = { GroupTransparency = U.Clamp(patternT - SliderFX.PixelLift[level], 0, 1) }
+        local shineGoal = { BackgroundTransparency = SliderFX.Shine[level] }
+        fx.Peak = SliderFX.SparkPeak[level]
         if animate then
             Tween(sheen, sheenGoal, "Fast")
             Tween(thumb, gripGoal, "Fast")
+            Tween(shine, shineGoal, "Fast")
+            if pixelsIsGroup then Tween(pixels, pixelGoal, "Fast") end
         else
             sheen.BackgroundTransparency = sheenGoal.BackgroundTransparency
             thumb.Size = gripGoal.Size
+            shine.BackgroundTransparency = shineGoal.BackgroundTransparency
+            if pixelsIsGroup then pixels.GroupTransparency = pixelGoal.GroupTransparency end
         end
         paintText()
     end
 
+    -- The flowing colours: start -> cool violet -> end -> warm orchid -> start, twice over the
+    -- double-width gradient. The two in-between hues are nudged off the theme's own pair, so any
+    -- accent gets the same gentle shimmer.
     local function paintFill()
         local disabled = slider.Disabled
-        local a = Theme.Get(disabled and "TextFaint" or "SliderStart")
-        local b = Theme.Get(disabled and "TextFaint" or "SliderEnd")
-        gradient.Color = ColorSequence.new(a, b)
+        if disabled then
+            local faint = Theme.Get("TextFaint")
+            gradient.Color = ColorSequence.new(faint, faint)
+            gradient.Offset = Vector2.new(0, 0)
+        else
+            local a, b = Theme.Get("SliderStart"), Theme.Get("SliderEnd")
+            local mid = a:Lerp(b, 0.5)
+            local h, sat, v = mid:ToHSV()
+            local cool = Color3.fromHSV((h - 0.04) % 1, sat, math.min(1, v * 1.04))
+            local warm = Color3.fromHSV((h + 0.05) % 1, sat, math.min(1, v * 1.08))
+            gradient.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, a),
+                ColorSequenceKeypoint.new(0.125, cool),
+                ColorSequenceKeypoint.new(0.25, b),
+                ColorSequenceKeypoint.new(0.375, warm),
+                ColorSequenceKeypoint.new(0.5, a),
+                ColorSequenceKeypoint.new(0.625, cool),
+                ColorSequenceKeypoint.new(0.75, b),
+                ColorSequenceKeypoint.new(0.875, warm),
+                ColorSequenceKeypoint.new(1, a),
+            })
+        end
         base.BackgroundTransparency = disabled and 0.6 or 0
-        pattern.Visible = not disabled
+        depth.Visible = not disabled
+        pixels.Visible = not disabled and pixelsIsGroup and rowsIsGroup
+        shine.Visible = not disabled
+        for _, spark in ipairs(sparks) do spark.Frame.Visible = not disabled end
         Theme.Bind(thumb, { BackgroundColor3 = disabled and "KnobOff" or "Knob" })
     end
+
+    -- One animation frame (called by the shared loop while enabled and on screen).
+    local function step(t)
+        local cycle = SliderFX.Cycle
+        local phase = (t % cycle) / cycle
+        -- Colours drift rightward one full period per cycle; offset -0.5 -> 0 loops seamlessly.
+        gradient.Offset = Vector2.new(phase * 0.5 - 0.5, 0)
+        -- Highlight band: an eased pass across the fill, then it rests off the edge until the next cycle.
+        local sweep = phase / SliderFX.Sweep
+        if sweep <= 1 then
+            local eased = sweep * sweep * (3 - 2 * sweep)
+            shineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
+        else
+            shineGradient.Offset = Vector2.new(-1, 0)
+        end
+        -- Edge sparkle: a few grid cells just behind the grip fade in and out, then hop elsewhere.
+        local unit = track.AbsoluteSize.Y / trackH
+        if unit <= 0 or grid.Rows <= 0 then return end
+        local pitch = grid.Pitch
+        local fillWidth = math.floor(fill.AbsoluteSize.X / unit + 0.5)
+        local limit = fillWidth - GRIP_INSET - math.ceil(GRIP_W_DRAG / 2) - 2
+        local maxCol = math.floor((limit - (pitch - 1)) / pitch)
+        local minCol = math.max(0, maxCol - SliderFX.SparkZone + 1)
+        for _, spark in ipairs(sparks) do
+            local age = (t - spark.Start) / spark.Length
+            if age >= 1 or age < 0 or spark.Column > maxCol or spark.Column < minCol then
+                if maxCol < 0 then
+                    spark.Frame.BackgroundTransparency = 1
+                    spark.Column = -1
+                    age = nil
+                else
+                    local first = spark.Column < 0
+                    spark.Column = math.random(minCol, maxCol)
+                    spark.Row = math.random(0, grid.Rows - 1)
+                    spark.Length = 0.7 + math.random() * 0.8
+                    spark.Start = first and (t - math.random() * spark.Length) or t
+                    spark.Frame.Position = UDim2.fromOffset(spark.Column * pitch, grid.Top + spark.Row * pitch)
+                    age = (t - spark.Start) / spark.Length
+                end
+            end
+            if age then
+                local pulse = math.sin(math.pi * age)
+                local weight = 0.5 + 0.5 * (spark.Column - minCol + 1) / SliderFX.SparkZone
+                spark.Frame.BackgroundTransparency = 1 - fx.Peak * weight * pulse * pulse
+            end
+        end
+    end
+    SliderFX.Add({ Track = track, Step = step, Disabled = function() return slider.Disabled end })
 
     -- Places the fill and the grip. The fill runs from FILL_MIN to the full width; the grip's centre
     -- sits GRIP_INSET in from the fill's end, so it travels from GRIP_INSET to width - GRIP_INSET.
@@ -3624,6 +4337,9 @@ end
 -- Dropdown (single, multi, searchable, player and team lists)
 -------------------------------------------------------------------------------------------------------
 local ITEM_H, ITEM_GAP, MAX_ITEMS = 28, 2, 8
+local DD_FADE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local DD_STATE = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local DD_STAGGER, DD_STAGGER_COUNT = 0.018, 8
 
 -- Player and team lists. Players show as "DisplayName (@Name)"; the value stays the user name.
 local function specialValues(kind, excludeLocal)
@@ -3721,7 +4437,7 @@ function Container:AddDropdown(idx, info)
     chevron.AnchorPoint = Vector2.new(1, 0.5)
     chevron.Position = UDim2.new(1, -10, 0.5, 1)
     local hit = Hitbox(field, 2)
-    local fill = U.HoverFill(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
+    local fill = Fable.HoverTween(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
     dropdown.Label, dropdown.Field, dropdown.Display = label, field, display
 
     -- Popup list --------------------------------------------------------------------------------
@@ -3740,7 +4456,7 @@ function Container:AddDropdown(idx, info)
         })
         Theme.Bind(searchFrame, { BackgroundColor3 = "Surface" })
         Corner(searchFrame, 6)
-        Stroke(searchFrame, "Border")
+        local searchStroke = Stroke(searchFrame, "Border")
         searchBox = Text({
             Class = "TextBox",
             Position = UDim2.fromOffset(9, 0),
@@ -3753,6 +4469,9 @@ function Container:AddDropdown(idx, info)
             Parent = searchFrame,
         })
         Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
+        -- Focus ring: the hairline eases to the accent while typing and back when focus leaves.
+        searchBox.Focused:Connect(function() Fable.BindTween(searchStroke, { Color = "Accent" }, DD_FADE) end)
+        searchBox.FocusLost:Connect(function() Fable.BindTween(searchStroke, { Color = "Border" }, DD_FADE) end)
         listTop = 34
     end
     local list = Create("ScrollingFrame", {
@@ -3795,9 +4514,46 @@ function Container:AddDropdown(idx, info)
     local function paintItem(item)
         local selected = isSelected(item.Value)
         local disabled = dropdown.DisabledValues[item.Value] == true
-        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "AccentText" or "Text") })
-        item.Check.Visible = selected
-        item.Frame.BackgroundTransparency = item.Hovered and not disabled and 0 or 1
+        local hot = item.Hovered and not disabled
+        -- Only start tweens when something changed: paint() runs over every row.
+        local token = disabled and "TextFaint" or (selected and "AccentText" or "Text")
+        if item.Token ~= token then
+            item.Token = token
+            Fable.BindTween(item.Label, { TextColor3 = token }, DD_FADE)
+        end
+        -- Hover: the highlight fades in and the label nudges 2 px right.
+        if item.Hot ~= hot then
+            item.Hot = hot
+            Tween(item.Frame, { BackgroundTransparency = hot and 0 or 1 }, DD_FADE)
+            if not item.Revealing then
+                Tween(item.Label, { Position = UDim2.fromOffset(hot and 12 or 10, 0) }, DD_FADE)
+            end
+        end
+        -- Selection: the check pops in (scale + fade) or fades out.
+        local check, scale = item.Check, item.CheckScale
+        if item.Selected == nil then
+            check.Visible = selected
+        elseif selected ~= item.Selected then
+            item.CheckTicket = (item.CheckTicket or 0) + 1
+            local ticket = item.CheckTicket
+            if selected then
+                check.Visible = true
+                scale.Scale = 0.5
+                for _, bar in ipairs(item.CheckBars) do bar.BackgroundTransparency = 1 end
+                Tween(scale, { Scale = 1 }, DD_STATE)
+                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 0 }, DD_FADE) end
+            else
+                Tween(scale, { Scale = 0.6 }, DD_FADE)
+                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 1 }, DD_FADE) end
+                task.delay(0.12, function()
+                    if item.CheckTicket ~= ticket or Library.Unloaded then return end
+                    check.Visible = false
+                    scale.Scale = 1
+                    for _, bar in ipairs(item.CheckBars) do bar.BackgroundTransparency = 0 end
+                end)
+            end
+        end
+        item.Selected = selected
     end
 
     local function displayText()
@@ -3820,8 +4576,8 @@ function Container:AddDropdown(idx, info)
         display.Text = text
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
         if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
-        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
-            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") })
+        Fable.BindTween(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
+            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD_FADE)
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -3893,9 +4649,15 @@ function Container:AddDropdown(idx, info)
                 Parent = frame,
             })
             local check = U.Check(checkHolder, "AccentText")
-            for _, bar in ipairs(check:GetChildren()) do bar.ZIndex = 104 end
+            local bars = {}
+            for _, bar in ipairs(check:GetChildren()) do
+                bar.ZIndex = 104
+                table.insert(bars, bar)
+            end
+            local checkScale = Create("UIScale", { Parent = check })
             local itemHit = Hitbox(frame, 105)
-            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false }
+            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
+                CheckBars = bars, CheckScale = checkScale }
             itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
             itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
             itemHit.MouseButton1Click:Connect(function() select(value) end)
@@ -3905,6 +4667,36 @@ function Container:AddDropdown(idx, info)
         if Fable.Popup.IsOpen(panel) then sizePanel() end
     end
 
+    -- Staggered reveal: the first rows fade in and rise 4 px, about 18 ms apart.
+    local revealTicket = 0
+    local function reveal()
+        revealTicket = revealTicket + 1
+        local ticket = revealTicket
+        local order = 0
+        for _, item in ipairs(items) do
+            if item.Frame.Visible then
+                order = order + 1
+                local labelGoal = UDim2.fromOffset(item.Hovered and 12 or 10, 0)
+                if order > DD_STAGGER_COUNT then
+                    item.Revealing = false
+                    item.Label.TextTransparency = 0
+                    item.Label.Position = labelGoal
+                else
+                    item.Revealing = true
+                    item.Label.TextTransparency = 1
+                    item.Label.Position = UDim2.fromOffset(10, 4)
+                    local delay = (order - 1) * DD_STAGGER
+                    local function run()
+                        if ticket ~= revealTicket or Library.Unloaded then return end
+                        item.Revealing = false
+                        Tween(item.Label, { TextTransparency = 0, Position = UDim2.fromOffset(item.Hovered and 12 or 10, 0) }, DD_STATE)
+                    end
+                    if delay <= 0 then run() else task.delay(delay, run) end
+                end
+            end
+        end
+    end
+
     local function open()
         if dropdown.Disabled then return end
         if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
@@ -3912,10 +4704,11 @@ function Container:AddDropdown(idx, info)
         sizePanel()
         Fable.Popup.Place(panel, field)
         Fable.Popup.Open(panel, field, function()
-            Tween(chevron, { Rotation = 0 }, "Fast")
+            Tween(chevron, { Rotation = 0 }, DD_STATE)
             paint()
         end)
-        Tween(chevron, { Rotation = 180 }, "Fast")
+        Tween(chevron, { Rotation = 180 }, DD_STATE)
+        reveal()
         paint()
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
@@ -4065,6 +4858,10 @@ end
 -------------------------------------------------------------------------------------------------------
 -- Input (text box)
 -------------------------------------------------------------------------------------------------------
+local IN_FADE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local IN_STATE = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local IN_SHAKE = TweenInfo.new(0.04, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+
 function Container:AddInput(idx, info)
     info = info or {}
     local input = Fable.Element("Input", {
@@ -4101,6 +4898,18 @@ function Container:AddInput(idx, info)
     Theme.Bind(field, { BackgroundColor3 = "Elevated" })
     Corner(field, 7)
     local stroke = Stroke(field, "Border")
+    -- Focus halo: a soft 2 px accent ring just outside the field (a sibling, since the field clips).
+    local halo = Create("Frame", {
+        Name = "FocusRing",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, -2, 1, 2),
+        Size = UDim2.new(1, 4, 0, 36),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Parent = row,
+    })
+    Corner(halo, 9)
+    local haloStroke = Stroke(halo, "Accent", 2, 1)
     local box = Text({
         Class = "TextBox",
         Position = UDim2.fromOffset(11, 0),
@@ -4114,6 +4923,39 @@ function Container:AddInput(idx, info)
     })
     Theme.Bind(box, { PlaceholderColor3 = "TextFaint" })
     input.Label, input.Box, input.Field = label, box, field
+
+    local focused, hovered = false, false
+    local function paintField()
+        local hot = hovered and not input.Disabled
+        Fable.BindTween(field, { BackgroundColor3 = (hot and not focused) and "Hover" or "Elevated" }, IN_FADE)
+        Fable.BindTween(stroke, { Color = focused and "Accent" or (hot and "BorderStrong" or "Border") }, IN_STATE)
+        Tween(haloStroke, { Transparency = focused and 0.78 or 1 }, IN_STATE)
+        -- The placeholder dims while the box has focus, so the caret reads first.
+        Fable.BindTween(box, { PlaceholderColor3 = focused and "BorderStrong" or "TextFaint" }, IN_STATE)
+    end
+    field.MouseEnter:Connect(function() hovered = true paintField() end)
+    field.MouseLeave:Connect(function() hovered = false paintField() end)
+
+    -- A quick 3 px side-to-side shake when a numeric box rejects a character.
+    local shakeTicket = 0
+    local function shake()
+        shakeTicket = shakeTicket + 1
+        local ticket = shakeTicket
+        local steps = { 3, -3, 2, -1, 0 }
+        local function stepAt(i)
+            if ticket ~= shakeTicket or Library.Unloaded then return end
+            Tween(field, { Position = UDim2.new(0, steps[i], 1, 0) }, IN_SHAKE)
+            if i < #steps then task.delay(0.04, function() stepAt(i + 1) end) end
+        end
+        stepAt(1)
+    end
+
+    -- Reset (EmptyReset or the previous value): the restored text fades in and drops 4 px into place.
+    local function playReset()
+        box.TextTransparency = 1
+        box.Position = UDim2.fromOffset(11, -4)
+        Tween(box, { TextTransparency = 0, Position = UDim2.fromOffset(11, 0) }, IN_STATE)
+    end
 
     local function clean(text)
         if input.Numeric then
@@ -4134,10 +4976,13 @@ function Container:AddInput(idx, info)
 
     local function commit(text)
         text = clean(text)
+        local reset = false
         if text == "" and not input.AllowEmpty then
             text = input.EmptyReset ~= nil and tostring(input.EmptyReset) or input.Value
+            reset = text ~= ""
         end
         box.Text = text
+        if reset then playReset() end
         if text == input.Value then return end
         input.Value = text
         Fable.Fire(input, text)
@@ -4147,6 +4992,7 @@ function Container:AddInput(idx, info)
     box:GetPropertyChangedSignal("Text"):Connect(function()
         local cleaned = clean(box.Text)
         if cleaned ~= box.Text then
+            if editing and input.Numeric then shake() end
             box.Text = cleaned
             return
         end
@@ -4159,11 +5005,13 @@ function Container:AddInput(idx, info)
     box.Focused:Connect(function()
         if input.Disabled then box:ReleaseFocus() return end
         editing = true
-        Theme.Bind(stroke, { Color = "Accent" })
+        focused = true
+        paintField()
     end)
     box.FocusLost:Connect(function(enterPressed)
         editing = false
-        Theme.Bind(stroke, { Color = "Border" })
+        focused = false
+        paintField()
         if input.Finished then
             if enterPressed then commit(box.Text) else box.Text = input.Value end
         else
@@ -4193,8 +5041,9 @@ function Container:AddInput(idx, info)
     function input:SetDisabled(disabled)
         self.Disabled = disabled == true
         box.TextEditable = not self.Disabled
-        Theme.Bind(box, { TextColor3 = self.Disabled and "TextFaint" or "Text" })
-        if label then Theme.Bind(label, { TextColor3 = self.Disabled and "TextFaint" or "Text" }) end
+        Fable.BindTween(box, { TextColor3 = self.Disabled and "TextFaint" or "Text" }, IN_STATE)
+        if label then Fable.BindTween(label, { TextColor3 = self.Disabled and "TextFaint" or "Text" }, IN_STATE) end
+        paintField()
         if self.Disabled and box:IsFocused() then box:ReleaseFocus() end
     end
 

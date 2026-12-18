@@ -395,6 +395,7 @@ local ENUMS = {
     ScrollingDirection = { "X", "Y", "XY" },
     ScaleType = { "Stretch", "Slice", "Tile", "Fit", "Crop" },
     ApplyStrokeMode = { "Contextual", "Border" },
+    BorderStrokePosition = { "Outer", "Center", "Inner" },
     LineJoinMode = { "Round", "Bevel", "Miter" },
     PlaybackState = { "Begin", "Delayed", "Playing", "Paused", "Completed", "Cancelled" },
     MouseBehavior = { "Default", "LockCenter", "LockCurrentPosition" },
@@ -1316,7 +1317,8 @@ defClass("UIComponent", "Instance", { creatable = false })
 defClass("UICorner", "UIComponent", { props = { CornerRadius = P("UDim", udim(0, 8)) } })
 defClass("UIStroke", "UIComponent", {
     props = { ApplyStrokeMode = E("ApplyStrokeMode"), Color = P("Color3", color(0, 0, 0)), Enabled = P("bool", true),
-        LineJoinMode = E("LineJoinMode"), Thickness = P("number", 1), Transparency = P("number", 0) },
+        LineJoinMode = E("LineJoinMode"), Thickness = P("number", 1), Transparency = P("number", 0),
+        BorderStrokePosition = E("BorderStrokePosition") },
 })
 defClass("UIPadding", "UIComponent", {
     props = { PaddingTop = P("UDim", udim(0, 0)), PaddingBottom = P("UDim", udim(0, 0)), PaddingLeft = P("UDim", udim(0, 0)),
@@ -1368,6 +1370,7 @@ defClass("Player", "Instance", {
     methods = {
         Kick = method("Kick", function(self, msg) recordError("Kick", "Player:Kick called: " .. tostring(msg)) end),
         GetMouse = method("GetMouse", function() fail("Player:GetMouse is not mocked") end),
+        GetNetworkPing = method("GetNetworkPing", function() return 0.042 end),
     },
 })
 defClass("BasePlayerGui", "Instance", { creatable = false })

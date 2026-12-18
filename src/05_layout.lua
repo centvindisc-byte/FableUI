@@ -11,9 +11,14 @@ Fable.Container = Container
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the
 -- surface, and follows its on-screen rectangle.
+Fable.Shadows = setmetatable({}, { __mode = "k" })
 function Fable.TrackShadow(target, layer, spread, zindex)
     spread = spread or 18
+    -- One shadow per surface: a second call (a panel that already got one from Fable.Panel) reuses it.
+    local existing = Fable.Shadows[target]
+    if existing and existing.Parent then return existing end
     local shadow = U.Shadow(layer, spread, zindex or 0)
+    Fable.Shadows[target] = shadow
     shadow.Name = "Shadow"
     shadow.AnchorPoint = Vector2.new(0, 0)
     shadow.Visible = false

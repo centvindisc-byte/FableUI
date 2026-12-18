@@ -76,8 +76,44 @@ end
 local Tooltip = {}
 Fable.Tooltip = Tooltip
 
+-- Motion presets shared by the structural pieces (popups, tabs, buttons, toasts).
+Fable.Motion = {
+    Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Open = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Close = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+}
+
+-- Re-binds a property to a theme token, but glides there from the current value instead of jumping.
+-- The registry still holds the token, so theme switches repaint it as usual.
+function Fable.TweenBind(instance, map, info)
+    local goals, from = {}, {}
+    for property, token in pairs(map) do from[property] = instance[property] end
+    Theme.Bind(instance, map)
+    for property, token in pairs(map) do
+        goals[property] = Theme.Get(token)
+        instance[property] = from[property]
+    end
+    return Tween(instance, goals, info or Fable.Motion.State)
+end
+
+-- Draws a UIStroke inside its frame's edge where the engine supports it, so a CanvasGroup (which
+-- clips to its own bounds) never cuts its border off.
+function Fable.InnerStroke(stroke)
+    pcall(function() stroke.BorderStrokePosition = Enum.BorderStrokePosition.Inner end)
+    return stroke
+end
+
+-- A group that can fade as one piece (children included). Falls back to a plain Frame.
+function Fable.FadeGroup(props)
+    local ok, group = pcall(Create, "CanvasGroup", props)
+    if ok and group then return group end
+    return Create("Frame", props)
+end
+
 do
-    local frame = Create("Frame", {
+    local frame = Fable.FadeGroup({
         Name = "Tooltip",
         AutomaticSize = Enum.AutomaticSize.XY,
         BorderSizePixel = 0,
@@ -86,9 +122,9 @@ do
         Parent = Fable.OverlayLayer,
     })
     Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
-    Corner(frame, 6)
-    Stroke(frame, "BorderStrong")
-    Padding(frame, 6, 9, 6, 9)
+    Corner(frame, 7)
+    Fable.InnerStroke(Stroke(frame, "BorderStrong"))
+    Padding(frame, 6, 10, 6, 10)
     Create("UISizeConstraint", { MaxSize = Vector2.new(260, 400), Parent = frame })
     local label = Text({
         AutomaticSize = Enum.AutomaticSize.XY,
@@ -101,7 +137,8 @@ do
     })
     Tooltip.Frame, Tooltip.Label = frame, label
 
-    local owner, pending = nil, 0
+    local owner, pending, shownAt = nil, 0, 0
+    local canFade = frame:IsA("CanvasGroup")
     function Tooltip.Attach(gui, getText)
         gui.MouseEnter:Connect(function()
             local text = getText()
@@ -112,6 +149,12 @@ do
             task.delay(0.35, function()
                 if owner ~= gui or ticket ~= pending or Library.Unloaded then return end
                 label.Text = text
+                shownAt = os.clock()
+                -- Fades in while rising a few pixels toward the pointer offset.
+                if canFade then
+                    frame.GroupTransparency = 1
+                    Tween(frame, { GroupTransparency = 0 }, Fable.Motion.Open)
+                end
                 frame.Visible = true
             end)
         end)
@@ -126,28 +169,115 @@ do
     U.Connect(RunService.RenderStepped, function()
         if not frame.Visible then return end
         local point = Fable.ToOverlay(U.MouseLocation())
-        frame.Position = UDim2.fromOffset(point.X + 14, point.Y + 18)
+        local t = U.Clamp((os.clock() - shownAt) / 0.16, 0, 1)
+        local rise = math.floor(5 * (1 - t) * (1 - t) + 0.5)
+        frame.Position = UDim2.fromOffset(math.floor(point.X + 14), math.floor(point.Y + 18 + rise))
     end)
 end
 
 -------------------------------------------------------------------------------------------------------
 -- Popups: one floating panel at a time (dropdown list, colour picker, keybind mode menu).
--- Clicking anywhere outside the open popup and its anchor closes it.
+-- Clicking anywhere outside the open popup and its anchor closes it. Panels open with a short fade,
+-- a 0.96 -> 1 scale and a 4 px slide away from their anchor, and close a little faster.
 -------------------------------------------------------------------------------------------------------
-local Popup = { Current = nil }
+local Popup = { Current = nil, Motion = setmetatable({}, { __mode = "k" }) }
 Fable.Popup = Popup
+
+local function motionOf(panel)
+    local state = Popup.Motion[panel]
+    if not state then
+        state = {
+            Scale = panel:FindFirstChildOfClass("UIScale") or Create("UIScale", { Name = "PopScale", Parent = panel }),
+            Ticket = 0,
+        }
+        Popup.Motion[panel] = state
+    end
+    return state
+end
+
+local function shadowOf(panel)
+    local shadow = Fable.Shadows and Fable.Shadows[panel]
+    if shadow and shadow.Parent then return shadow end
+    return nil
+end
+
+local function animateIn(panel, anchor)
+    local state = motionOf(panel)
+    state.Ticket = state.Ticket + 1
+    local target = panel.Position
+    state.Target = target
+    local below = true
+    if anchor and anchor.Parent then
+        local top = Fable.ToOverlay(anchor.AbsolutePosition)
+        below = target.Y.Offset >= top.Y
+    end
+    local w = panel.Size.X.Offset
+    local h = panel.Size.Y.Offset
+    if h <= 0 then h = panel.AbsoluteSize.Y / Library.DPIScale end
+    local s0 = 0.96
+    local dx = math.floor(w * (1 - s0) / 2 + 0.5)
+    local dy = below and -4 or (math.floor(h * (1 - s0) + 0.5) + 4)
+    local info = Fable.Motion.Open
+    panel.Position = UDim2.new(target.X.Scale, target.X.Offset + dx, target.Y.Scale, target.Y.Offset + dy)
+    state.Scale.Scale = s0
+    if panel:IsA("CanvasGroup") then panel.GroupTransparency = 1 end
+    local shadow = shadowOf(panel)
+    -- The shadow fades with the panel; its theme binding is lifted for the motion and restored after.
+    if shadow then Theme.Unbind(shadow, "ImageTransparency") shadow.ImageTransparency = 1 end
+    panel.Visible = true
+    Tween(state.Scale, { Scale = 1 }, info)
+    state.PositionTween = Tween(panel, { Position = target }, info)
+    if panel:IsA("CanvasGroup") then Tween(panel, { GroupTransparency = 0 }, info) end
+    if shadow then
+        Tween(shadow, { ImageTransparency = Theme.Get("ShadowTransparency") }, info)
+        local ticket = state.Ticket
+        task.delay(info.Time, function()
+            if state.Ticket ~= ticket or shadow.Parent == nil then return end
+            Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" })
+        end)
+    end
+end
+
+local function animateOut(panel)
+    local state = motionOf(panel)
+    state.Ticket = state.Ticket + 1
+    local ticket = state.Ticket
+    if state.PositionTween then state.PositionTween:Cancel() state.PositionTween = nil end
+    if not panel:IsA("CanvasGroup") or Library.Unloaded then
+        panel.Visible = false
+        state.Scale.Scale = 1
+        local shadow = shadowOf(panel)
+        if shadow then Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" }) end
+        return
+    end
+    local info = Fable.Motion.Close
+    Tween(state.Scale, { Scale = 0.98 }, info)
+    Tween(panel, { GroupTransparency = 1 }, info)
+    local shadow = shadowOf(panel)
+    if shadow then Theme.Unbind(shadow, "ImageTransparency") Tween(shadow, { ImageTransparency = 1 }, info) end
+    task.delay(info.Time, function()
+        if state.Ticket ~= ticket or Library.Unloaded or panel.Parent == nil then return end
+        if Popup.IsOpen(panel) then return end
+        panel.Visible = false
+        state.Scale.Scale = 1
+        panel.GroupTransparency = 0
+        if shadow and shadow.Parent then Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" }) end
+    end)
+end
 
 function Popup.Open(panel, anchor, onClose)
     if Popup.Current and Popup.Current.Panel ~= panel then Popup.Close() end
+    local reopen = Popup.Current and Popup.Current.Panel == panel
     Popup.Current = { Panel = panel, Anchor = anchor, OnClose = onClose }
-    panel.Visible = true
+    if reopen and panel.Visible then return end
+    animateIn(panel, anchor)
 end
 
 function Popup.Close()
     local current = Popup.Current
     if not current then return end
     Popup.Current = nil
-    current.Panel.Visible = false
+    animateOut(current.Panel)
     if current.OnClose then Library:SafeCallback(current.OnClose) end
 end
 
@@ -159,11 +289,15 @@ end
 function Popup.Place(panel, anchor, width, gap)
     gap = gap or 6
     local scale = Library.DPIScale
+    local state = Popup.Motion[panel]
+    -- A placement while the open motion runs wins over the motion's own target.
+    if state and state.PositionTween then state.PositionTween:Cancel() state.PositionTween = nil end
+    local popScale = (state and state.Scale.Scale > 0) and state.Scale.Scale or 1
     local topLeft = Fable.ToOverlay(anchor.AbsolutePosition)
     local anchorSize = anchor.AbsoluteSize / scale
     local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
     local w = width or anchorSize.X
-    local h = panel.AbsoluteSize.Y / scale
+    local h = panel.AbsoluteSize.Y / scale / popScale
     if h <= 0 then h = panel.Size.Y.Offset end
     local x = U.Clamp(topLeft.X + anchorSize.X - w, 6, math.max(6, layerSize.X - w - 6))
     if width == nil then x = topLeft.X end
@@ -171,8 +305,9 @@ function Popup.Place(panel, anchor, width, gap)
     if y + h > layerSize.Y - 6 then
         y = math.max(6, topLeft.Y - h - gap)
     end
-    panel.Position = UDim2.fromOffset(x, y)
-    if width then panel.Size = UDim2.fromOffset(w, panel.Size.Y.Offset) end
+    panel.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
+    if state then state.Target = panel.Position end
+    if width then panel.Size = UDim2.fromOffset(math.floor(w + 0.5), panel.Size.Y.Offset) end
 end
 
 U.Connect(UserInputService.InputBegan, function(input)
@@ -191,9 +326,10 @@ U.Connect(UserInputService.InputBegan, function(input)
     Popup.Close()
 end)
 
--- A floating panel in the overlay layer, styled like every other surface.
+-- A floating panel in the overlay layer, styled like every other surface. It is a CanvasGroup so the
+-- whole panel fades as one piece, and it carries a soft shadow that sits just under it in the layer.
 function Fable.Panel(props)
-    local panel = Create("Frame", {
+    local panel = Fable.FadeGroup({
         Name = props.Name or "Panel",
         Size = props.Size or UDim2.fromOffset(200, 100),
         BorderSizePixel = 0,
@@ -203,7 +339,8 @@ function Fable.Panel(props)
         Parent = Fable.OverlayLayer,
     })
     Theme.Bind(panel, { BackgroundColor3 = "Surface" })
-    Corner(panel, 8)
-    Stroke(panel, "BorderStrong")
+    Corner(panel, 9)
+    Fable.InnerStroke(Stroke(panel, "BorderStrong"))
+    if Fable.TrackShadow then Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99) end
     return panel
 end
