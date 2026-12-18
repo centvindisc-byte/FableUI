@@ -10,7 +10,7 @@ function Fable.Accessories(element, row, label, reserve)
         Name = "Accessories",
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, -reserve, 0.5, 0),
-        Size = UDim2.new(0, 0, 0, 22),
+        Size = UDim2.new(0, 0, 0, 24),
         AutomaticSize = Enum.AutomaticSize.X,
         Parent = row,
     })
@@ -21,7 +21,7 @@ function Fable.Accessories(element, row, label, reserve)
 
     local function fit()
         if not label then return end
-        local width = strip.AbsoluteSize.X / Library.DPIScale
+        local width = math.ceil(strip.AbsoluteSize.X / Library.DPIScale)
         if width <= 0 then width = element._accessoryCount * 44 end
         local gap = (element._accessoryCount > 0) and 8 or 0
         label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
@@ -72,10 +72,11 @@ function Container:AddLabel(a, b)
         DoesWrap = wrap,
         Visible = info.Visible,
     })
-    local row = Fable.NewRow(self, wrap and 0 or 26, label)
+    -- 28 px: room for a 24 px keycap or swatch beside the text with 2 px to spare top and bottom.
+    local row = Fable.NewRow(self, wrap and 0 or 28, label)
     if wrap then
         row.AutomaticSize = Enum.AutomaticSize.Y
-        Padding(row, 2, 0, 4, 0)
+        Padding(row, 3, 0, 3, 0)
     end
 
     local text = Text({
@@ -92,7 +93,7 @@ function Container:AddLabel(a, b)
     if not wrap then Fable.Accessories(label, row, text) end
 
     function label:SetText(value)
-        self.Text = tostring(value)
+        self.Text = tostring(value == nil and "" or value)
         text.Text = self.Text
     end
 
@@ -110,6 +111,8 @@ end
 function Container:AddDivider(info)
     local caption = typeof(info) == "string" and info or (typeof(info) == "table" and info.Text) or nil
     local divider = Fable.Element("Divider", { Text = caption })
+    -- Plain: a 13 px row with the hairline on its 6th pixel (6 px above, 6 below). Captioned: a 24 px row
+    -- with the hairlines on pixel 12, level with the caption's centre. Whole pixels, so the line is crisp.
     local row = Fable.NewRow(self, caption and 24 or 13, divider)
     if caption then
         local label = Text({
@@ -124,26 +127,28 @@ function Container:AddDivider(info)
             Parent = row,
         })
         Padding(label, 0, 8, 0, 8)
+        local lines = {}
         for _, side in ipairs({ 0, 1 }) do
             local line = Create("Frame", {
-                AnchorPoint = Vector2.new(side, 0.5),
-                Position = UDim2.fromScale(side, 0.5),
+                AnchorPoint = Vector2.new(side, 0),
+                Position = UDim2.new(side, 0, 0, 12),
                 Size = UDim2.new(0.5, -40, 0, 1),
                 BorderSizePixel = 0,
                 Parent = row,
             })
             Theme.Bind(line, { BackgroundColor3 = "Border" })
+            table.insert(lines, line)
         end
-        label:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-            local half = label.AbsoluteSize.X / Library.DPIScale / 2
-            for _, child in ipairs(row:GetChildren()) do
-                if child:IsA("Frame") then child.Size = UDim2.new(0.5, -half, 0, 1) end
-            end
-        end)
+        local function fitLines()
+            local half = math.ceil(label.AbsoluteSize.X / Library.DPIScale / 2)
+            if half <= 0 then return end
+            for _, line in ipairs(lines) do line.Size = UDim2.new(0.5, -half, 0, 1) end
+        end
+        label:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitLines)
+        fitLines()
     else
         local line = Create("Frame", {
-            AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.fromScale(0, 0.5),
+            Position = UDim2.fromOffset(0, 6),
             Size = UDim2.new(1, 0, 0, 1),
             BorderSizePixel = 0,
             Parent = row,
@@ -175,7 +180,9 @@ local function buildButton(row, info, element)
         BorderSizePixel = 0,
         Parent = row,
     })
-    Corner(frame, 8)
+    -- 7 px corners: the same radius as every 32 px field (dropdowns, inputs), so a row of controls
+    -- reads as one family.
+    Corner(frame, 7)
     local stroke = Stroke(frame, primary and "SliderEnd" or "Border", 1, primary and 0.55 or 0)
     -- Press feedback: the button scales to 0.97 while held and springs back on release.
     local press = Create("UIScale", { Parent = frame })
@@ -195,7 +202,7 @@ local function buildButton(row, info, element)
             ZIndex = 1,
             Parent = frame,
         })
-        Corner(glaze, 8)
+        Corner(glaze, 7)
         sheen = Create("Frame", {
             Name = "Sheen",
             Size = UDim2.fromScale(1, 1),
@@ -204,7 +211,7 @@ local function buildButton(row, info, element)
             ZIndex = 2,
             Parent = frame,
         })
-        Corner(sheen, 8)
+        Corner(sheen, 7)
         sheenGradient = Create("UIGradient", { Transparency = SHEEN, Rotation = 18, Offset = Vector2.new(-1, 0), Parent = sheen })
     end
 
@@ -256,6 +263,8 @@ local function buildButton(row, info, element)
         local info = animate and motion.Hover or TweenInfo.new(0)
         local strokeToken = primary and "SliderEnd" or "Border"
         local strokeAlpha = primary and 0.55 or 0
+        -- A disabled Primary drops its violet edge with its gradient, so it reads as plainly off.
+        if primary and not live then strokeToken, strokeAlpha = "Border", 0 end
         if armed then
             strokeToken, strokeAlpha = "Danger", 0.2
         elseif live and hovered then
@@ -343,7 +352,8 @@ local function buildButton(row, info, element)
 
     function element:SetText(value)
         self.Text = tostring(value)
-        label.Text = self.Text
+        -- While armed the caption reads "Click again to confirm"; the new text shows once it disarms.
+        if not armed then label.Text = self.Text end
     end
 
     function element:SetDisabled(disabled)
@@ -408,10 +418,13 @@ function Container:AddButton(a, b)
             if sub.Visible ~= false then table.insert(shown, sub.Slot) end
             sub.Slot.Visible = sub.Visible ~= false
         end
+        -- Every slot gives up a whole-pixel share of the 6 px gaps; the first slots take any remainder.
         local count = #shown
-        local gap = 6 * (count - 1) / count
-        for _, frame in ipairs(shown) do
-            frame.Size = UDim2.new(1 / count, -gap, 1, 0)
+        local total = 6 * (count - 1)
+        local share = math.floor(total / count)
+        local extra = total - share * count
+        for index, frame in ipairs(shown) do
+            frame.Size = UDim2.new(1 / count, -(share + (index <= extra and 1 or 0)), 1, 0)
         end
     end
 
