@@ -67,22 +67,26 @@ the part before `|` shows as a small badge.
 
 ## Join popup
 
-Every window shows a "join our Discord" popup a moment after it first opens: the Fable logo, the
-invite (with a Copy button) and a password box. It dims the window while it's up, can be closed with
-its X, and comes back every 5 minutes while locked; if the window is hidden or minimised by then, it
-opens the window first. The password from the Discord's password channel unlocks it for 24 hours,
-saved to `FableUI/unlock.json`, so reloading or re-running the script doesn't bring it back early.
+Every window shows a "join our Discord" screen when it first opens: it covers the whole window with
+the Fable logo, a short headline, the invite (click it to copy) and a password box. It closes with
+its X and comes back every 3 minutes while locked; if the window is hidden or minimised by then, it
+opens the window first. While it shows, the script is paused: every toggle that was on is switched
+off (its callback runs) and key binds are ignored, and closing or unlocking switches back on exactly
+what was on. The password from the Discord's password channel unlocks it for 24 hours, saved to
+`FableUI/unlock.json`, so reloading or re-running the script doesn't bring it back early.
 
 ```lua
 Library:CreateWindow({ Title = "My Hub", JoinGate = {
-    Invite = "discord.gg/fablehub", Password = "Fable2027", Interval = 300, UnlockHours = 24,
+    Invite = "discord.gg/fablehub", Password = "Fable2027", Interval = 180, UnlockHours = 24,
 } })
 Library:CreateWindow({ Title = "My Hub", JoinGate = false })   -- no popup
 -- Library.JoinGate:Show(), :Close(), :Unlock(text), :IsUnlocked(), :Lock(), :Destroy()
+-- Library.Paused is true while it shows; Library:OnPauseChanged(function(paused) ... end)
 ```
 
-The password sits in the script like any client-side check, so it keeps casual users honest rather
-than stopping someone who reads the source.
+Loops a script runs on its own (not behind a toggle) keep running unless they check `Library.Paused`
+or listen with `Library:OnPauseChanged`. The password sits in the script like any client-side check,
+so it keeps casual users honest rather than stopping someone who reads the source.
 
 ## Tab icons
 

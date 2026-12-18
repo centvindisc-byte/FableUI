@@ -727,17 +727,26 @@ test("minimise pill: gradient fill, lettering, search and hide buttons", functio
         eq(fill.Gradient.Size.X.Offset, W.Pill.Size.X.Offset * 2, "pill gradient is twice the pill width")
     end
     eq(W.Pill.Size.X.Offset % 2, 0, "pill width is even (whole-pixel edges)")
-    -- The shadow's 9-slice borders (49 px in the image, times SliceScale) must fit inside the shadow,
-    -- or Roblox squeezes the corners into a boxy, hard-edged shadow.
-    local shadow
+    -- The shadow is drawn from the capsule's own shape: rounded layers, each a true capsule (radius =
+    -- half its height), larger and fainter outward, and no 9-slice image left showing.
     for _, child in ipairs(W.Pill:GetChildren()) do
-        if child:IsA("ImageLabel") and child.ScaleType == Enum.ScaleType.Slice then shadow = child end
+        if child:IsA("ImageLabel") and child.ScaleType == Enum.ScaleType.Slice then
+            check(not child.Visible, "no 9-slice image shadow under the pill")
+        end
     end
-    check(shadow, "pill has a shadow")
-    local border = 49 * shadow.SliceScale
-    check(border * 2 <= W.Pill.Size.Y.Offset + shadow.Size.Y.Offset, "shadow borders fit (%s px each in a %s px shadow)", tostring(border), tostring(W.Pill.Size.Y.Offset + shadow.Size.Y.Offset))
-    check(math.abs(border - shadow.Size.Y.Offset / 2) <= 1, "shadow falloff matches its spread")
-    check(shadow.ImageTransparency > 0.55 and shadow.ImageTransparency < 1, "pill shadow is soft (%s)", tostring(shadow.ImageTransparency))
+    local layers = {}
+    for _, child in ipairs(W.Pill:GetChildren()) do
+        if child.Name == "ShadowLayer" then table.insert(layers, child) end
+    end
+    check(#layers >= 3, "pill has its layered shadow (%d layers)", #layers)
+    local lastSize, lastT = 0, -1
+    for _, layer in ipairs(layers) do
+        local _, _, _, h = M.absRect(layer)
+        eq(layer:FindFirstChildOfClass("UICorner").CornerRadius.Offset, h / 2, "shadow layer is a capsule")
+        check(h > lastSize and layer.BackgroundTransparency > lastT, "shadow layers grow and fade outward")
+        check(layer.BackgroundTransparency > 0.85 and layer.BackgroundTransparency < 1, "shadow layer is faint (%s)", tostring(layer.BackgroundTransparency))
+        lastSize, lastT = h, layer.BackgroundTransparency
+    end
     local before = W.Pill.Size.X.Offset
     W:SetPillText("Hi")
     check(W.Pill.Size.X.Offset < before, "pill narrows for shorter text")
