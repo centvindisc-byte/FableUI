@@ -1,0 +1,4325 @@
+-- ==== 00_header.lua ====
+--[[
+    FableUI — a clean, modern Roblox UI library by Fishy Studios.
+
+    Target : Roblox client (Luau), any executor. Also previews in Studio.
+    API    : Obsidian / Linoria compatible. A script built for either switches over by changing its URL.
+    Load   : loadstring(game:HttpGet("https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/Library.lua"))()
+
+    This file is generated from src/ by tools/build.sh. Edit src/, not Library.lua.
+]]
+
+local cloneref = (typeof(cloneref) == "function" and cloneref) or function(obj) return obj end
+local function service(name) return cloneref(game:GetService(name)) end
+
+local CoreGui = service("CoreGui")
+local HttpService = service("HttpService")
+local Players = service("Players")
+local RunService = service("RunService")
+local TextService = service("TextService")
+local TweenService = service("TweenService")
+local UserInputService = service("UserInputService")
+local Teams = service("Teams")
+
+local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
+local LocalPlayer = Players.LocalPlayer
+local unpackArgs = table.unpack or unpack
+
+-- Re-running the loader replaces the old copy instead of stacking two interfaces on screen.
+do
+    local prior = ENV.FableLibrary
+    if type(prior) == "table" and type(prior.Unload) == "function" then
+        pcall(prior.Unload, prior)
+    end
+end
+
+local Library = {
+    Version = "1.0.0",
+    Name = "Fable",
+
+    Options = {},
+    Toggles = {},
+    Labels = {},
+    Buttons = {},
+
+    Toggled = false,
+    Unloaded = false,
+    Window = nil,
+
+    DPIScale = 1,
+    NotifySide = "Right",
+    ShowCustomCursor = false, -- accepted for Obsidian parity; Fable keeps the system cursor
+    ShowToggleFrameInKeybinds = true,
+    ForceCheckbox = false,
+    IsMobile = false,
+
+    Signals = {},
+    UnloadSignals = {},
+    DependencyBoxes = {},
+}
+
+ENV.Options = Library.Options
+ENV.Toggles = Library.Toggles
+
+-- Shared, private namespace. Everything internal hangs off this one table so the bundled file stays
+-- well under Luau's limit on locals in a single scope.
+local Fable = {}
+
+-- ==== 01_theme.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Theme
+--
+-- A theme is seven base colours. Everything else the interface paints with (muted text, hover fills,
+-- the soft accent behind a selected tab) is derived from them, so a custom five-colour Obsidian scheme
+-- still comes out looking deliberate rather than mismatched.
+-------------------------------------------------------------------------------------------------------
+local Theme = {}
+Fable.Theme = Theme
+
+local function hex(code) return Color3.fromHex(code) end
+
+Theme.Presets = {
+    -- The house theme: near-black surfaces, quiet hairlines and a violet accent.
+    Fable = {
+        Background = hex("#050506"), Surface = hex("#0A0A0C"), Elevated = hex("#121216"),
+        Border = hex("#1C1C22"), Text = hex("#F2F2F4"), Accent = hex("#8B5CF6"), Danger = hex("#F25560"),
+        SliderStart = hex("#6D28D9"), SliderEnd = hex("#C084FC"),
+    },
+    Ember = {
+        Background = hex("#0B0B0D"), Surface = hex("#121215"), Elevated = hex("#19191D"),
+        Border = hex("#24242A"), Text = hex("#ECECEF"), Accent = hex("#FF7A45"), Danger = hex("#F25560"),
+    },
+    Graphite = {
+        Background = hex("#0C0D10"), Surface = hex("#13151A"), Elevated = hex("#1A1D24"),
+        Border = hex("#262A33"), Text = hex("#E8EAF0"), Accent = hex("#5B8CFF"), Danger = hex("#F25560"),
+    },
+    Jade = {
+        Background = hex("#0A0D0C"), Surface = hex("#111614"), Elevated = hex("#171E1B"),
+        Border = hex("#222B27"), Text = hex("#E6EEEA"), Accent = hex("#34D399"), Danger = hex("#F25560"),
+    },
+    Sakura = {
+        Background = hex("#0D0B0C"), Surface = hex("#151214"), Elevated = hex("#1D181B"),
+        Border = hex("#2A2227"), Text = hex("#F0E9EC"), Accent = hex("#FF6B9A"), Danger = hex("#FF5C5C"),
+    },
+    Midnight = {
+        Background = hex("#000000"), Surface = hex("#08080A"), Elevated = hex("#101014"),
+        Border = hex("#1C1C22"), Text = hex("#F2F2F5"), Accent = hex("#8B7CFF"), Danger = hex("#F25560"),
+    },
+    Sand = {
+        Background = hex("#0E0D0B"), Surface = hex("#161513"), Elevated = hex("#1E1C19"),
+        Border = hex("#2B2824"), Text = hex("#EFEBE4"), Accent = hex("#E0B860"), Danger = hex("#F0625A"),
+    },
+    Paper = {
+        Background = hex("#ECECEE"), Surface = hex("#FFFFFF"), Elevated = hex("#F4F4F6"),
+        Border = hex("#E1E1E6"), Text = hex("#17171A"), Accent = hex("#E8622C"), Danger = hex("#D93A45"),
+    },
+}
+Theme.Order = { "Fable", "Ember", "Graphite", "Jade", "Sakura", "Midnight", "Sand", "Paper" }
+
+Theme.Current = "Fable"
+Theme.Tokens = {}
+
+local function luminance(color)
+    return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
+end
+Theme.Luminance = luminance
+
+-- Fills in the derived tokens from the seven base colours.
+function Theme.Derive(base)
+    local t = {}
+    for key, value in pairs(base) do t[key] = value end
+
+    local light = luminance(t.Surface) > 0.5
+    t.IsLight = light
+    t.TextMuted = t.Text:Lerp(t.Surface, 0.38)
+    t.TextFaint = t.Text:Lerp(t.Surface, 0.62)
+    t.BorderStrong = t.Border:Lerp(t.Text, light and 0.14 or 0.1)
+    t.Hover = t.Elevated:Lerp(t.Text, light and 0.04 or 0.045)
+    t.Pressed = t.Elevated:Lerp(t.Text, light and 0.08 or 0.08)
+    t.AccentSoft = t.Accent:Lerp(t.Surface, light and 0.86 or 0.84)
+    t.AccentHover = t.Accent:Lerp(Color3.new(1, 1, 1), 0.12)
+    t.OnAccent = luminance(t.Accent) > 0.6 and Color3.fromRGB(20, 20, 22) or Color3.new(1, 1, 1)
+    t.DangerSoft = t.Danger:Lerp(t.Surface, 0.82)
+    t.Knob = light and Color3.new(1, 1, 1) or Color3.fromRGB(245, 245, 247)
+    t.KnobOff = light and Color3.new(1, 1, 1) or t.Text:Lerp(t.Surface, 0.45)
+    -- Slider fills run as a gradient; themes may set the two ends, otherwise they come from the accent.
+    t.SliderStart = base.SliderStart or t.Accent:Lerp(Color3.new(0, 0, 0), 0.22)
+    t.SliderEnd = base.SliderEnd or t.Accent:Lerp(Color3.new(1, 1, 1), 0.3)
+    t.Pattern = light and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
+    t.Glow = t.SliderEnd
+    t.Shadow = Color3.new(0, 0, 0)
+    t.ShadowTransparency = light and 0.86 or 0.55
+    return t
+end
+
+Theme.Tokens = Theme.Derive(Theme.Presets.Fable)
+
+-- Every themed property in the interface is recorded here: instance -> { Property = token }.
+-- A theme change walks the registry once. Weak keys let destroyed instances fall out on their own.
+Theme.Registry = setmetatable({}, { __mode = "k" })
+-- Elements whose colours depend on their own state (a toggle that is on, a hovered row) register a
+-- refresh function instead; it runs after the static properties have been repainted.
+Theme.Refreshers = {}
+
+function Theme.Get(token)
+    return Theme.Tokens[token]
+end
+
+function Theme.Bind(instance, map)
+    local entry = Theme.Registry[instance]
+    if not entry then
+        entry = {}
+        Theme.Registry[instance] = entry
+    end
+    for property, token in pairs(map) do
+        entry[property] = token
+        instance[property] = Theme.Tokens[token]
+    end
+    return instance
+end
+
+function Theme.Unbind(instance, property)
+    local entry = Theme.Registry[instance]
+    if entry then entry[property] = nil end
+end
+
+function Theme.OnRefresh(fn)
+    table.insert(Theme.Refreshers, fn)
+    return fn
+end
+
+function Theme.Apply(base, animate)
+    Theme.Tokens = Theme.Derive(base)
+    local info = TweenInfo.new(animate and 0.28 or 0, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    for instance, entry in pairs(Theme.Registry) do
+        if instance.Parent ~= nil then
+            local goals = {}
+            for property, token in pairs(entry) do
+                local value = Theme.Tokens[token]
+                if typeof(value) == "Color3" then
+                    goals[property] = value
+                elseif value ~= nil then
+                    instance[property] = value
+                end
+            end
+            if next(goals) then
+                if animate then
+                    TweenService:Create(instance, info, goals):Play()
+                else
+                    for property, value in pairs(goals) do instance[property] = value end
+                end
+            end
+        end
+    end
+    for _, fn in ipairs(Theme.Refreshers) do
+        pcall(fn, animate)
+    end
+end
+
+-- Obsidian's scheme keys, mapped onto Fable's base tokens. Library.Scheme mirrors the live theme so a
+-- script that reads or edits it the Obsidian way keeps working.
+Theme.SchemeKeys = {
+    BackgroundColor = "Background",
+    MainColor = "Surface",
+    AccentColor = "Accent",
+    OutlineColor = "Border",
+    FontColor = "Text",
+    RedColor = "Danger",
+    DarkColor = "Elevated",
+}
+
+function Theme.BaseFromScheme(scheme)
+    local base = {}
+    for _, key in ipairs({ "Background", "Surface", "Elevated", "Border", "Text", "Accent", "Danger" }) do
+        base[key] = Theme.Tokens[key]
+    end
+    -- Keep the slider gradient only while the accent is unchanged; a new accent derives its own.
+    local accent = scheme.AccentColor or scheme.Accent
+    if typeof(accent) ~= "Color3" or accent == Theme.Tokens.Accent then
+        base.SliderStart, base.SliderEnd = Theme.Tokens.SliderStart, Theme.Tokens.SliderEnd
+    end
+    if typeof(scheme.SliderStart) == "Color3" then base.SliderStart = scheme.SliderStart end
+    if typeof(scheme.SliderEnd) == "Color3" then base.SliderEnd = scheme.SliderEnd end
+    for schemeKey, token in pairs(Theme.SchemeKeys) do
+        local value = scheme[schemeKey]
+        if typeof(value) == "Color3" then base[token] = value end
+    end
+    for token in pairs(base) do
+        local value = scheme[token]
+        if typeof(value) == "Color3" then base[token] = value end
+    end
+    -- A five-colour scheme has no Elevated; place it between Surface and the text so inputs still read.
+    if scheme.DarkColor == nil and scheme.Elevated == nil and scheme.MainColor ~= nil then
+        base.Elevated = base.Surface:Lerp(base.Text, 0.04)
+    end
+    return base
+end
+
+function Theme.SchemeFromTokens()
+    local scheme = {}
+    for schemeKey, token in pairs(Theme.SchemeKeys) do
+        scheme[schemeKey] = Theme.Tokens[token]
+    end
+    scheme.Font = Fable.Fonts and Fable.Fonts.Regular
+    return scheme
+end
+
+-- ==== 02_util.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Utilities: instance construction, fonts, motion, text measurement
+-------------------------------------------------------------------------------------------------------
+local U = {}
+Fable.U = U
+
+-- Builder Sans is Roblox's own UI typeface: neutral, tight and very legible at small sizes.
+local BUILDER = "rbxasset://fonts/families/BuilderSans.json"
+Fable.Fonts = {
+    Family = BUILDER,
+    Regular = Font.new(BUILDER, Enum.FontWeight.Regular),
+    Medium = Font.new(BUILDER, Enum.FontWeight.Medium),
+    SemiBold = Font.new(BUILDER, Enum.FontWeight.SemiBold),
+    Bold = Font.new(BUILDER, Enum.FontWeight.Bold),
+    Mono = Font.fromEnum(Enum.Font.RobotoMono),
+}
+-- Every label records which weight it uses so Library:SetFont can re-skin the whole interface.
+Fable.FontRegistry = setmetatable({}, { __mode = "k" })
+
+function U.SetFamily(family)
+    local fonts = Fable.Fonts
+    fonts.Family = family
+    fonts.Regular = Font.new(family, Enum.FontWeight.Regular)
+    fonts.Medium = Font.new(family, Enum.FontWeight.Medium)
+    fonts.SemiBold = Font.new(family, Enum.FontWeight.SemiBold)
+    fonts.Bold = Font.new(family, Enum.FontWeight.Bold)
+    for label, weight in pairs(Fable.FontRegistry) do
+        if label.Parent ~= nil and weight ~= "Mono" then
+            label.FontFace = fonts[weight]
+        end
+    end
+end
+
+-- Create("Frame", { Size = ..., Parent = ... }, { children }). Parent is applied last so the instance
+-- is fully configured before it enters the tree.
+function U.Create(class, props, children)
+    local instance = Instance.new(class)
+    local parent
+    if props then
+        for key, value in pairs(props) do
+            if key == "Parent" then
+                parent = value
+            else
+                instance[key] = value
+            end
+        end
+    end
+    if children then
+        for _, child in ipairs(children) do child.Parent = instance end
+    end
+    if parent then instance.Parent = parent end
+    return instance
+end
+
+-- A frame with no fill and no border: the building block for layout-only containers.
+function U.Box(props)
+    props = props or {}
+    if props.BackgroundTransparency == nil then props.BackgroundTransparency = 1 end
+    if props.BorderSizePixel == nil then props.BorderSizePixel = 0 end
+    return U.Create("Frame", props)
+end
+
+function U.Corner(parent, radius)
+    return U.Create("UICorner", { CornerRadius = UDim.new(0, radius or 6), Parent = parent })
+end
+
+function U.Stroke(parent, token, thickness, transparency)
+    local stroke = U.Create("UIStroke", {
+        Thickness = thickness or 1,
+        Transparency = transparency or 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Parent = parent,
+    })
+    Theme.Bind(stroke, { Color = token or "Border" })
+    return stroke
+end
+
+function U.Padding(parent, top, right, bottom, left)
+    right = right or top
+    bottom = bottom or top
+    left = left or right
+    return U.Create("UIPadding", {
+        PaddingTop = UDim.new(0, top), PaddingRight = UDim.new(0, right),
+        PaddingBottom = UDim.new(0, bottom), PaddingLeft = UDim.new(0, left),
+        Parent = parent,
+    })
+end
+
+function U.List(parent, padding, direction, align)
+    return U.Create("UIListLayout", {
+        Padding = UDim.new(0, padding or 0),
+        FillDirection = direction or Enum.FillDirection.Vertical,
+        HorizontalAlignment = align or Enum.HorizontalAlignment.Left,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Parent = parent,
+    })
+end
+
+-- A text label bound to the theme and the font registry.
+function U.Text(props)
+    local weight = props.Weight or "Regular"
+    local token = props.Color or "Text"
+    props.Weight = nil
+    props.Color = nil
+    if props.BackgroundTransparency == nil then props.BackgroundTransparency = 1 end
+    if props.BorderSizePixel == nil then props.BorderSizePixel = 0 end
+    props.FontFace = Fable.Fonts[weight]
+    if props.TextSize == nil then props.TextSize = 14 end
+    if props.TextXAlignment == nil then props.TextXAlignment = Enum.TextXAlignment.Left end
+    if props.RichText == nil then props.RichText = true end
+    local class = props.Class or "TextLabel"
+    props.Class = nil
+    local label = U.Create(class, props)
+    Fable.FontRegistry[label] = weight
+    Theme.Bind(label, { TextColor3 = token })
+    return label
+end
+
+-- An invisible button laid over a region: input without any default Roblox button visuals.
+function U.Hitbox(parent, zindex)
+    return U.Create("TextButton", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = zindex or 1,
+        Parent = parent,
+    })
+end
+
+local EASE = {
+    Fast = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    Base = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Slow = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Spring = TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+}
+U.Ease = EASE
+
+function U.Tween(instance, goals, info)
+    if typeof(info) == "string" then info = EASE[info] end
+    local tween = TweenService:Create(instance, info or EASE.Base, goals)
+    tween:Play()
+    return tween
+end
+
+function U.TextWidth(text, size, font)
+    local ok, bounds = pcall(function()
+        local params = Instance.new("GetTextBoundsParams")
+        params.Text = text
+        params.Size = size
+        params.Font = font or Fable.Fonts.Medium
+        params.Width = 10000
+        return TextService:GetTextBoundsAsync(params)
+    end)
+    if ok and bounds then return bounds.X end
+    return #tostring(text) * size * 0.52
+end
+
+function U.Round(value, places)
+    local mult = 10 ^ (places or 0)
+    return math.floor(value * mult + 0.5) / mult
+end
+
+function U.Clamp(value, low, high)
+    if value < low then return low end
+    if value > high then return high end
+    return value
+end
+
+function U.FormatNumber(value, places)
+    places = places or 0
+    if places <= 0 then return tostring(math.floor(value + 0.5)) end
+    local text = string.format("%." .. places .. "f", value)
+    return text
+end
+
+function U.Find(list, value)
+    for index, item in ipairs(list) do
+        if item == value then return index end
+    end
+    return nil
+end
+
+function U.Connect(signal, fn)
+    local connection = signal:Connect(fn)
+    table.insert(Library.Signals, connection)
+    return connection
+end
+
+-- A tiny signal so elements can expose OnChanged handlers without leaking BindableEvents.
+function U.Signal()
+    local handlers = {}
+    return {
+        Connect = function(_, fn)
+            table.insert(handlers, fn)
+            return {
+                Disconnect = function()
+                    local index = U.Find(handlers, fn)
+                    if index then table.remove(handlers, index) end
+                end,
+            }
+        end,
+        Fire = function(_, ...)
+            for _, fn in ipairs(handlers) do
+                Library:SafeCallback(fn, ...)
+            end
+        end,
+    }
+end
+
+function U.MouseLocation()
+    return UserInputService:GetMouseLocation()
+end
+
+function U.IsPointer(input)
+    return input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch
+end
+
+function U.IsMove(input)
+    return input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+end
+
+-- True when the point (screen pixels) lies inside a GuiObject's on-screen rectangle.
+function U.Inside(gui, point)
+    local pos, size = gui.AbsolutePosition, gui.AbsoluteSize
+    return point.X >= pos.X and point.X <= pos.X + size.X and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
+end
+
+-- Hover/press feedback for a filled control: background shifts between three theme tokens.
+function U.HoverFill(target, hitbox, tokens, isEnabled)
+    tokens = tokens or {}
+    local rest, hover, pressed = tokens[1] or "Elevated", tokens[2] or "Hover", tokens[3] or "Pressed"
+    local state = { Hovered = false, Pressed = false }
+    local function paint()
+        local token = rest
+        if not isEnabled or isEnabled() then
+            if state.Pressed then token = pressed elseif state.Hovered then token = hover end
+        end
+        Theme.Bind(target, { BackgroundColor3 = token })
+    end
+    hitbox.MouseEnter:Connect(function() state.Hovered = true paint() end)
+    hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint() end)
+    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint() end)
+    hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint() end)
+    paint()
+    state.Paint = paint
+    return state
+end
+
+-- Chevron drawn from two thin rotated bars, so it never depends on an image asset loading.
+function U.Chevron(parent, size, token)
+    size = size or 8
+    local holder = U.Box({ Size = UDim2.fromOffset(size + 2, size + 2), Parent = parent })
+    local length = math.floor(size * 0.72 + 0.5)
+    for index, rotation in ipairs({ 45, -45 }) do
+        local bar = U.Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, (index == 1 and -1 or 1) * math.floor(length * 0.34 + 0.5), 0.5, 0),
+            Size = UDim2.fromOffset(length, 2),
+            Rotation = rotation,
+            BorderSizePixel = 0,
+            Parent = holder,
+        })
+        U.Corner(bar, 1)
+        Theme.Bind(bar, { BackgroundColor3 = token or "TextMuted" })
+    end
+    return holder
+end
+
+-- Check mark drawn from two bars, as above.
+function U.Check(parent, token)
+    local holder = U.Box({
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(10, 10),
+        Parent = parent,
+    })
+    local short = U.Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(3, 6),
+        Size = UDim2.fromOffset(5, 2),
+        Rotation = 45,
+        BorderSizePixel = 0,
+        Parent = holder,
+    })
+    local long = U.Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(6.5, 4.5),
+        Size = UDim2.fromOffset(9, 2),
+        Rotation = -50,
+        BorderSizePixel = 0,
+        Parent = holder,
+    })
+    U.Corner(short, 1)
+    U.Corner(long, 1)
+    Theme.Bind(short, { BackgroundColor3 = token or "OnAccent" })
+    Theme.Bind(long, { BackgroundColor3 = token or "OnAccent" })
+    return holder
+end
+
+-- Soft drop shadow: a blurred 9-slice image behind a panel. Purely cosmetic; if the asset is
+-- unavailable the panel simply has no shadow.
+local SHADOW_IMAGE = "rbxassetid://6014261993"
+function U.Shadow(parent, spread, zindex)
+    spread = spread or 28
+    local shadow = U.Create("ImageLabel", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 6),
+        Size = UDim2.new(1, spread * 2, 1, spread * 2),
+        BackgroundTransparency = 1,
+        Image = SHADOW_IMAGE,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = Rect.new(49, 49, 450, 450),
+        ImageTransparency = Theme.Tokens.ShadowTransparency,
+        ZIndex = zindex or 0,
+        Parent = parent,
+    })
+    Theme.Bind(shadow, { ImageColor3 = "Shadow", ImageTransparency = "ShadowTransparency" })
+    return shadow
+end
+
+-- Drag a frame by a handle. Positions are kept in offset so the window stays where it was put.
+function U.Draggable(frame, handle, onMove)
+    local dragging, startPoint, startPos
+    handle.InputBegan:Connect(function(input)
+        if not U.IsPointer(input) then return end
+        dragging = true
+        startPoint = Vector2.new(input.Position.X, input.Position.Y)
+        startPos = frame.Position
+    end)
+    U.Connect(UserInputService.InputChanged, function(input)
+        if not dragging or not U.IsMove(input) then return end
+        local scale = Library.DPIScale
+        local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / scale
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        if onMove then onMove() end
+    end)
+    U.Connect(UserInputService.InputEnded, function(input)
+        if U.IsPointer(input) then dragging = false end
+    end)
+end
+
+-- ==== 03_core.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Core runtime: the ScreenGui, its layers, callbacks, tooltips and popups
+-------------------------------------------------------------------------------------------------------
+local Create, Box, Corner, Stroke, Padding, List, Text, Hitbox, Tween =
+    U.Create, U.Box, U.Corner, U.Stroke, U.Padding, U.List, U.Text, U.Hitbox, U.Tween
+
+function Library:SafeCallback(fn, ...)
+    if typeof(fn) ~= "function" then return end
+    local results = { pcall(fn, ...) }
+    if not results[1] then
+        local message = tostring(results[2])
+        warn("[FableUI] callback error: " .. message)
+        if self.NotifyOnError then
+            self:Notify({ Title = "Callback error", Description = message, Time = 5 })
+        end
+        return
+    end
+    return unpackArgs(results, 2)
+end
+
+function Library:GiveSignal(connection)
+    table.insert(self.Signals, connection)
+    return connection
+end
+
+function Library:OnUnload(callback)
+    table.insert(self.UnloadSignals, callback)
+end
+
+-- Where the interface lives: the executor's hidden container if it has one, CoreGui if it can be
+-- reached, otherwise the player's own PlayerGui (which is also what Studio uses).
+local function mountTarget()
+    if typeof(gethui) == "function" then
+        local ok, container = pcall(gethui)
+        if ok and container then return container end
+    end
+    local ok = pcall(function() return CoreGui:GetChildren() end)
+    if ok and not RunService:IsStudio() then return CoreGui end
+    if LocalPlayer then
+        return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
+    end
+    return CoreGui
+end
+
+local ScreenGui = Create("ScreenGui", {
+    Name = "FableUI",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 9999,
+})
+pcall(function() ScreenGui.Parent = mountTarget() end)
+if ScreenGui.Parent == nil then ScreenGui.Parent = CoreGui end
+Library.ScreenGui = ScreenGui
+
+local function layer(name, zindex)
+    local frame = Box({ Name = name, Size = UDim2.fromScale(1, 1), ZIndex = zindex, Parent = ScreenGui })
+    local scale = Create("UIScale", { Scale = Library.DPIScale, Parent = frame })
+    return frame, scale
+end
+
+-- Windows, then anything that floats above them (dropdowns, pickers, tooltips), then toasts.
+Fable.WindowLayer, Fable.WindowScale = layer("Windows", 10)
+Fable.OverlayLayer, Fable.OverlayScale = layer("Overlay", 50)
+Fable.NotifyLayer, Fable.NotifyScale = layer("Notifications", 80)
+
+-- Converts a screen-space point into the overlay layer's local, unscaled offset space.
+function Fable.ToOverlay(point)
+    local origin = Fable.OverlayLayer.AbsolutePosition
+    return (point - origin) / Library.DPIScale
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Tooltip
+-------------------------------------------------------------------------------------------------------
+local Tooltip = {}
+Fable.Tooltip = Tooltip
+
+do
+    local frame = Create("Frame", {
+        Name = "Tooltip",
+        AutomaticSize = Enum.AutomaticSize.XY,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 200,
+        Parent = Fable.OverlayLayer,
+    })
+    Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
+    Corner(frame, 6)
+    Stroke(frame, "BorderStrong")
+    Padding(frame, 6, 9, 6, 9)
+    Create("UISizeConstraint", { MaxSize = Vector2.new(260, 400), Parent = frame })
+    local label = Text({
+        AutomaticSize = Enum.AutomaticSize.XY,
+        Size = UDim2.fromOffset(0, 0),
+        TextSize = 13,
+        TextWrapped = true,
+        Color = "TextMuted",
+        ZIndex = 201,
+        Parent = frame,
+    })
+    Tooltip.Frame, Tooltip.Label = frame, label
+
+    local owner, pending = nil, 0
+    function Tooltip.Attach(gui, getText)
+        gui.MouseEnter:Connect(function()
+            local text = getText()
+            if not text or text == "" then return end
+            owner = gui
+            pending = pending + 1
+            local ticket = pending
+            task.delay(0.35, function()
+                if owner ~= gui or ticket ~= pending or Library.Unloaded then return end
+                label.Text = text
+                frame.Visible = true
+            end)
+        end)
+        gui.MouseLeave:Connect(function()
+            if owner == gui then
+                owner = nil
+                frame.Visible = false
+            end
+        end)
+    end
+
+    U.Connect(RunService.RenderStepped, function()
+        if not frame.Visible then return end
+        local point = Fable.ToOverlay(U.MouseLocation())
+        frame.Position = UDim2.fromOffset(point.X + 14, point.Y + 18)
+    end)
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Popups: one floating panel at a time (dropdown list, colour picker, keybind mode menu).
+-- Clicking anywhere outside the open popup and its anchor closes it.
+-------------------------------------------------------------------------------------------------------
+local Popup = { Current = nil }
+Fable.Popup = Popup
+
+function Popup.Open(panel, anchor, onClose)
+    if Popup.Current and Popup.Current.Panel ~= panel then Popup.Close() end
+    Popup.Current = { Panel = panel, Anchor = anchor, OnClose = onClose }
+    panel.Visible = true
+end
+
+function Popup.Close()
+    local current = Popup.Current
+    if not current then return end
+    Popup.Current = nil
+    current.Panel.Visible = false
+    if current.OnClose then Library:SafeCallback(current.OnClose) end
+end
+
+function Popup.IsOpen(panel)
+    return Popup.Current ~= nil and Popup.Current.Panel == panel
+end
+
+-- Places a panel directly under (or above, if there is no room below) an anchor element.
+function Popup.Place(panel, anchor, width, gap)
+    gap = gap or 6
+    local scale = Library.DPIScale
+    local topLeft = Fable.ToOverlay(anchor.AbsolutePosition)
+    local anchorSize = anchor.AbsoluteSize / scale
+    local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
+    local w = width or anchorSize.X
+    local h = panel.AbsoluteSize.Y / scale
+    if h <= 0 then h = panel.Size.Y.Offset end
+    local x = U.Clamp(topLeft.X + anchorSize.X - w, 6, math.max(6, layerSize.X - w - 6))
+    if width == nil then x = topLeft.X end
+    local y = topLeft.Y + anchorSize.Y + gap
+    if y + h > layerSize.Y - 6 then
+        y = math.max(6, topLeft.Y - h - gap)
+    end
+    panel.Position = UDim2.fromOffset(x, y)
+    if width then panel.Size = UDim2.fromOffset(w, panel.Size.Y.Offset) end
+end
+
+U.Connect(UserInputService.InputBegan, function(input)
+    local current = Popup.Current
+    if not current then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch
+        and input.UserInputType ~= Enum.UserInputType.MouseButton2 then
+        return
+    end
+    local point = U.MouseLocation()
+    if input.UserInputType == Enum.UserInputType.Touch then
+        point = Vector2.new(input.Position.X, input.Position.Y)
+    end
+    if U.Inside(current.Panel, point) then return end
+    if current.Anchor and U.Inside(current.Anchor, point) then return end
+    Popup.Close()
+end)
+
+-- A floating panel in the overlay layer, styled like every other surface.
+function Fable.Panel(props)
+    local panel = Create("Frame", {
+        Name = props.Name or "Panel",
+        Size = props.Size or UDim2.fromOffset(200, 100),
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 100,
+        ClipsDescendants = props.Clip == true,
+        Parent = Fable.OverlayLayer,
+    })
+    Theme.Bind(panel, { BackgroundColor3 = "Surface" })
+    Corner(panel, 8)
+    Stroke(panel, "BorderStrong")
+    return panel
+end
+
+-- ==== 04_window.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Window
+--
+-- Layout: a sidebar on the left (brand, tabs, profile) and a content pane on the right (tab header with
+-- search, then two columns of groupboxes). Flat surfaces separated by hairlines, one accent colour.
+-------------------------------------------------------------------------------------------------------
+Library.Icons = {}
+
+-- Icons come from Lucide (the same sprite sheets Obsidian uses), fetched once on load. Any Lucide name
+-- works: "house", "swords", "settings", "eye", ... An rbxassetid works too. If the fetch fails the
+-- tab simply shows its initial instead.
+do
+    local ok, lucide = pcall(function()
+        return loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/lucide-roblox-direct/refs/heads/main/source.lua"))()
+    end)
+    Fable.Lucide = (ok and typeof(lucide) == "table" and typeof(lucide.GetAsset) == "function") and lucide or nil
+end
+
+-- Tabs without an icon get one from their name, so a sidebar is never a column of blanks.
+Fable.DefaultIcons = {
+    { "home", "house" }, { "main", "house" }, { "general", "house" }, { "dashboard", "layout-dashboard" },
+    { "combat", "swords" }, { "aim", "crosshair" }, { "fight", "swords" }, { "pvp", "swords" },
+    { "visual", "eye" }, { "esp", "eye" }, { "render", "eye" },
+    { "player", "user" }, { "local", "user" }, { "character", "person-standing" },
+    { "movement", "move" }, { "teleport", "map-pin" }, { "world", "globe" }, { "map", "map" },
+    { "farm", "wheat" }, { "auto", "bot" }, { "economy", "coins" }, { "shop", "shopping-cart" },
+    { "misc", "shapes" }, { "extra", "sparkles" }, { "fun", "party-popper" }, { "server", "server" },
+    { "config", "sliders-horizontal" }, { "setting", "settings" }, { "ui", "palette" }, { "theme", "palette" },
+    { "credit", "heart" }, { "info", "info" }, { "about", "info" }, { "element", "component" },
+    { "input", "keyboard" }, { "key", "keyboard" },
+}
+
+function Fable.GuessIcon(name)
+    local lower = string.lower(tostring(name))
+    for _, pair in ipairs(Fable.DefaultIcons) do
+        if string.find(lower, pair[1], 1, true) then return pair[2] end
+    end
+    return "circle-dot"
+end
+
+-- Returns { Image, RectOffset, RectSize } for an icon name, asset id or number, or nil.
+function Fable.ResolveIcon(icon)
+    if icon == nil or icon == "" or icon == false then return nil end
+    if typeof(icon) == "number" then return { Image = "rbxassetid://" .. icon } end
+    if typeof(icon) ~= "string" then return nil end
+    if icon:find("rbxassetid://", 1, true) or icon:find("rbxasset://", 1, true) or icon:find("http", 1, true) then
+        return { Image = icon }
+    end
+    if tonumber(icon) then return { Image = "rbxassetid://" .. icon } end
+    local custom = Library.Icons[icon] or Library.Icons[icon:lower()]
+    if custom then return typeof(custom) == "table" and custom or { Image = tostring(custom) } end
+    if Fable.Lucide then
+        local ok, asset = pcall(Fable.Lucide.GetAsset, icon:lower())
+        if ok and typeof(asset) == "table" and asset.Url then
+            return { Image = asset.Url, RectOffset = asset.ImageRectOffset, RectSize = asset.ImageRectSize }
+        end
+    end
+    return nil
+end
+
+function Fable.ApplyIcon(image, resolved)
+    image.Image = resolved.Image
+    if resolved.RectSize then
+        image.ImageRectOffset = resolved.RectOffset
+        image.ImageRectSize = resolved.RectSize
+    end
+end
+
+local SIDEBAR_WIDTH = 210
+local HEADER_HEIGHT = 60
+local MIN_SIZE = Vector2.new(640, 400)
+
+function Library:CreateWindow(info)
+    info = info or {}
+    if self.Window then return self.Window end
+
+    local Window = {
+        Tabs = {},
+        TabOrder = {},
+        ActiveTab = nil,
+        Title = info.Title or "FableUI",
+        Footer = info.Footer or "",
+        Brand = info.Brand,
+    }
+    self.Window = Window
+
+    if info.NotifySide then self.NotifySide = info.NotifySide end
+    if info.ShowCustomCursor ~= nil then self.ShowCustomCursor = info.ShowCustomCursor end
+    self.IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+    if info.DPIScale then self.DPIScale = info.DPIScale end
+    if self.IsMobile and not info.DPIScale then self.DPIScale = 0.8 end
+    Fable.WindowScale.Scale, Fable.OverlayScale.Scale, Fable.NotifyScale.Scale = self.DPIScale, self.DPIScale, self.DPIScale
+    if info.Font then
+        if typeof(info.Font) == "EnumItem" then
+            U.SetFamily(Font.fromEnum(info.Font).Family)
+        elseif typeof(info.Font) == "Font" then
+            U.SetFamily(info.Font.Family)
+        end
+    end
+
+    local size = info.Size or UDim2.fromOffset(880, 540)
+    local radius = info.CornerRadius or 10
+
+    -- Root ------------------------------------------------------------------------------------------
+    local root = Create("Frame", {
+        Name = "Window",
+        AnchorPoint = Vector2.new(0, 0),
+        Size = size,
+        BorderSizePixel = 0,
+        Visible = false,
+        Parent = Fable.WindowLayer,
+    })
+    Theme.Bind(root, { BackgroundColor3 = "Background" })
+    local rootCorner = Corner(root, radius)
+    Stroke(root, "Border")
+    U.Shadow(root, 34, 0)
+    local popScale = Create("UIScale", { Scale = 1, Parent = root })
+
+    if info.Position then
+        root.Position = info.Position
+    end
+    if info.Center ~= false or not info.Position then
+        local viewport = Fable.WindowLayer.AbsoluteSize
+        if viewport.X <= 0 then
+            local camera = workspace.CurrentCamera
+            viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
+        end
+        viewport = viewport / self.DPIScale
+        local w, h = size.X.Offset, size.Y.Offset
+        root.Position = UDim2.fromOffset(math.floor((viewport.X - w) / 2), math.floor((viewport.Y - h) / 2))
+    end
+
+    -- Sidebar ---------------------------------------------------------------------------------------
+    local sidebar = Create("Frame", {
+        Name = "Sidebar",
+        Size = UDim2.new(0, SIDEBAR_WIDTH, 1, 0),
+        BorderSizePixel = 0,
+        Parent = root,
+    })
+    Theme.Bind(sidebar, { BackgroundColor3 = "Surface" })
+    Corner(sidebar, radius)
+    -- Square off the sidebar's right edge where it meets the content pane.
+    local sidebarJoin = Create("Frame", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, radius, 1, 0),
+        BorderSizePixel = 0,
+        Parent = sidebar,
+    })
+    Theme.Bind(sidebarJoin, { BackgroundColor3 = "Surface" })
+    local divider = Create("Frame", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, 1, 1, 0),
+        BorderSizePixel = 0,
+        Parent = sidebar,
+    })
+    Theme.Bind(divider, { BackgroundColor3 = "Border" })
+
+    -- Brand: a small accent mark with the title's initial, the title, and a subtitle.
+    local brand = Box({ Name = "Brand", Size = UDim2.new(1, 0, 0, 64), Parent = sidebar })
+    Padding(brand, 0, 16, 0, 16)
+    local mark = Create("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(30, 30),
+        BorderSizePixel = 0,
+        Parent = brand,
+    })
+    Theme.Bind(mark, { BackgroundColor3 = "Accent" })
+    Corner(mark, 8)
+    Create("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.18) }),
+        Parent = mark,
+    })
+    local markLetter = Text({
+        Size = UDim2.fromScale(1, 1),
+        Text = string.upper(string.sub(Window.Title, 1, 1)),
+        TextSize = 15,
+        Weight = "Bold",
+        Color = "OnAccent",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Parent = mark,
+    })
+    local titleLabel = Text({
+        Position = UDim2.new(0, 42, 0.5, -16),
+        Size = UDim2.new(1, -42, 0, 18),
+        Text = Window.Title,
+        TextSize = 15,
+        Weight = "SemiBold",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = brand,
+    })
+    local brandLabel = Text({
+        Position = UDim2.new(0, 42, 0.5, 2),
+        Size = UDim2.new(1, -42, 0, 15),
+        Text = info.Brand or "Fishy Studios",
+        TextSize = 12,
+        Color = "TextFaint",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = brand,
+    })
+    if info.Brand == "" then
+        brandLabel.Visible = false
+        titleLabel.Position = UDim2.new(0, 42, 0.5, -9)
+    end
+
+    local tabList = Create("ScrollingFrame", {
+        Name = "Tabs",
+        Position = UDim2.fromOffset(0, 64),
+        Size = UDim2.new(1, 0, 1, -64 - 64),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Parent = sidebar,
+    })
+    Padding(tabList, 4, 10, 8, 10)
+    List(tabList, 2)
+
+    -- Profile: the local player's headshot and name, with the footer under it.
+    local profile = Box({
+        Name = "Profile",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 64),
+        Parent = sidebar,
+    })
+    local profileRule = Create("Frame", { Size = UDim2.new(1, -1, 0, 1), BorderSizePixel = 0, Parent = profile })
+    Theme.Bind(profileRule, { BackgroundColor3 = "Border" })
+    Padding(profile, 0, 16, 0, 16)
+    local avatar = Create("ImageLabel", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(30, 30),
+        BorderSizePixel = 0,
+        Image = "",
+        Parent = profile,
+    })
+    Theme.Bind(avatar, { BackgroundColor3 = "Elevated" })
+    Corner(avatar, 15)
+    if LocalPlayer then
+        task.spawn(function()
+            local ok, image = pcall(function()
+                return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+            end)
+            if ok and image then avatar.Image = image end
+        end)
+    end
+    local playerName = Text({
+        Position = UDim2.new(0, 42, 0.5, -16),
+        Size = UDim2.new(1, -42, 0, 17),
+        Text = LocalPlayer and LocalPlayer.DisplayName or "Player",
+        TextSize = 13,
+        Weight = "Medium",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = profile,
+    })
+    local footerLabel = Text({
+        Position = UDim2.new(0, 42, 0.5, 2),
+        Size = UDim2.new(1, -42, 0, 15),
+        Text = Window.Footer ~= "" and Window.Footer or ("@" .. (LocalPlayer and LocalPlayer.Name or "player")),
+        TextSize = 12,
+        Color = "TextFaint",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = profile,
+    })
+    if info.ShowProfile == false then
+        avatar.Visible = false
+        playerName.Visible = false
+        footerLabel.Position = UDim2.new(0, 0, 0.5, -8)
+        footerLabel.Size = UDim2.new(1, 0, 0, 16)
+    end
+
+    -- Content pane ----------------------------------------------------------------------------------
+    local content = Box({
+        Name = "Content",
+        Position = UDim2.fromOffset(SIDEBAR_WIDTH, 0),
+        Size = UDim2.new(1, -SIDEBAR_WIDTH, 1, 0),
+        Parent = root,
+    })
+
+    local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, HEADER_HEIGHT), Parent = content })
+    Padding(header, 0, 16, 0, 20)
+    local headerRule = Create("Frame", {
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, -20, 1, 0),
+        Size = UDim2.new(1, 36, 0, 1),
+        BorderSizePixel = 0,
+        Parent = header,
+    })
+    Theme.Bind(headerRule, { BackgroundColor3 = "Border" })
+
+    local tabTitle = Text({
+        Position = UDim2.new(0, 0, 0.5, -18),
+        Size = UDim2.new(1, -260, 0, 20),
+        Text = "",
+        TextSize = 17,
+        Weight = "SemiBold",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = header,
+    })
+    local tabDescription = Text({
+        Position = UDim2.new(0, 0, 0.5, 3),
+        Size = UDim2.new(1, -260, 0, 16),
+        Text = "",
+        TextSize = 13,
+        Color = "TextMuted",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = header,
+    })
+
+    -- Window controls: minimise to hide. Built right to left.
+    local controls = Box({
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.fromOffset(250, 30),
+        Parent = header,
+    })
+    local closeButton = Create("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.fromOffset(30, 30),
+        BorderSizePixel = 0,
+        Parent = controls,
+    })
+    Corner(closeButton, 7)
+    local minimiseBar = Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(10, 2),
+        BorderSizePixel = 0,
+        Parent = closeButton,
+    })
+    Corner(minimiseBar, 1)
+    Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
+    local closeHit = Hitbox(closeButton)
+    U.HoverFill(closeButton, closeHit, { "Background", "Elevated", "Hover" })
+    closeHit.MouseButton1Click:Connect(function() Library:Toggle(false) end)
+    Tooltip.Attach(closeHit, function()
+        local key = Library.ToggleKeybind
+        local name = key and (typeof(key) == "EnumItem" and key.Name or key.Value) or nil
+        return name and ("Hide  ·  " .. tostring(name)) or "Hide"
+    end)
+
+    -- Search: filters the current tab's elements by their label.
+    local search = Create("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -38, 0.5, 0),
+        Size = UDim2.fromOffset(196, 30),
+        BorderSizePixel = 0,
+        Parent = controls,
+    })
+    Theme.Bind(search, { BackgroundColor3 = "Elevated" })
+    Corner(search, 7)
+    local searchStroke = Stroke(search, "Border")
+    -- Magnifier drawn from a ring and a short handle.
+    local lens = Box({ Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(14, 14), Parent = search })
+    local ring = Box({ Size = UDim2.fromOffset(10, 10), Parent = lens })
+    Corner(ring, 5)
+    local ringStroke = Create("UIStroke", { Thickness = 1.5, Parent = ring })
+    Theme.Bind(ringStroke, { Color = "TextFaint" })
+    local handle = Create("Frame", {
+        Position = UDim2.fromOffset(8, 10),
+        Size = UDim2.fromOffset(5, 1.5),
+        Rotation = 45,
+        BorderSizePixel = 0,
+        Parent = lens,
+    })
+    Theme.Bind(handle, { BackgroundColor3 = "TextFaint" })
+    local searchBox = Text({
+        Class = "TextBox",
+        Position = UDim2.fromOffset(30, 0),
+        Size = UDim2.new(1, -38, 1, 0),
+        Text = "",
+        PlaceholderText = "Search",
+        ClearTextOnFocus = false,
+        TextSize = 13,
+        Parent = search,
+    })
+    Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
+    searchBox.Focused:Connect(function() Theme.Bind(searchStroke, { Color = "Accent" }) end)
+    searchBox.FocusLost:Connect(function() Theme.Bind(searchStroke, { Color = "Border" }) end)
+    searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        if Window.ActiveTab then Window.ActiveTab:ApplySearch(searchBox.Text) end
+    end)
+
+    local pages = Box({
+        Name = "Pages",
+        Position = UDim2.fromOffset(0, HEADER_HEIGHT),
+        Size = UDim2.new(1, 0, 1, -HEADER_HEIGHT),
+        ClipsDescendants = true,
+        Parent = content,
+    })
+
+    -- Resize grip in the bottom-right corner: three dots on a diagonal.
+    local grip = Box({
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -4, 1, -4),
+        Size = UDim2.fromOffset(14, 14),
+        ZIndex = 5,
+        Parent = root,
+    })
+    for index, offset in ipairs({ { 10, 4 }, { 10, 10 }, { 4, 10 } }) do
+        local dot = Create("Frame", {
+            Position = UDim2.fromOffset(offset[1] - 1, offset[2] - 1),
+            Size = UDim2.fromOffset(2, 2),
+            BorderSizePixel = 0,
+            ZIndex = 5,
+            Name = "Dot" .. index,
+            Parent = grip,
+        })
+        Corner(dot, 1)
+        Theme.Bind(dot, { BackgroundColor3 = "TextFaint" })
+    end
+    local gripHit = Hitbox(grip, 6)
+
+    -- Dragging (brand area and header) and resizing --------------------------------------------------
+    U.Draggable(root, Hitbox(brand, 2))
+    local headerHit = Hitbox(header, 0)
+    headerHit.Size = UDim2.new(1, -260, 1, 0)
+    U.Draggable(root, headerHit)
+
+    do
+        local resizing, startPoint, startSize
+        gripHit.InputBegan:Connect(function(input)
+            if not U.IsPointer(input) then return end
+            resizing = true
+            startPoint = Vector2.new(input.Position.X, input.Position.Y)
+            startSize = root.AbsoluteSize / Library.DPIScale
+        end)
+        U.Connect(UserInputService.InputChanged, function(input)
+            if not resizing or not U.IsMove(input) then return end
+            local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / Library.DPIScale
+            local w = math.max(MIN_SIZE.X, startSize.X + delta.X)
+            local h = math.max(MIN_SIZE.Y, startSize.Y + delta.Y)
+            root.Size = UDim2.fromOffset(math.floor(w), math.floor(h))
+        end)
+        U.Connect(UserInputService.InputEnded, function(input)
+            if U.IsPointer(input) then resizing = false end
+        end)
+    end
+    if info.Resizable == false then grip.Visible = false end
+
+    Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
+    Window.SearchBox = searchBox
+    Window._Labels = {
+        Title = titleLabel, Brand = brandLabel, Footer = footerLabel, Mark = markLetter,
+        TabTitle = tabTitle, TabDescription = tabDescription,
+    }
+    Window._Corner = rootCorner
+    Window._PopScale = popScale
+
+    -- Window API -------------------------------------------------------------------------------------
+    function Window:SetTitle(text)
+        self.Title = tostring(text)
+        titleLabel.Text = self.Title
+        markLetter.Text = string.upper(string.sub(self.Title, 1, 1))
+    end
+
+    function Window:SetFooter(text)
+        self.Footer = tostring(text)
+        footerLabel.Text = self.Footer
+    end
+
+    function Window:SetCornerRadius(value)
+        rootCorner.CornerRadius = UDim.new(0, value)
+    end
+
+    function Window:SetAlwaysOnTop(value)
+        ScreenGui.DisplayOrder = value and 9999 or 100
+    end
+
+    function Window:SetSize(value)
+        root.Size = value
+    end
+
+    function Window:AddTab(name, icon, description)
+        return Fable.NewTab(self, name, icon, description)
+    end
+
+    function Window:GetTabOrder()
+        local order = {}
+        for _, tab in ipairs(self.TabOrder) do table.insert(order, tab.Name) end
+        return order
+    end
+
+    function Window:SetTabOrder(order)
+        for index, name in ipairs(order) do
+            local tab = self.Tabs[name]
+            if tab then tab.Button.LayoutOrder = index end
+        end
+        table.sort(self.TabOrder, function(a, b) return a.Button.LayoutOrder < b.Button.LayoutOrder end)
+        if self.OnTabOrderChanged then Library:SafeCallback(self.OnTabOrderChanged, self:GetTabOrder()) end
+    end
+
+    function Window:SelectTab(name)
+        local tab = typeof(name) == "table" and name or self.Tabs[name]
+        if tab then tab:Show() end
+    end
+
+    function Window:_setVisible(visible)
+        Fable.Popup.Close()
+        Fable.Tooltip.Frame.Visible = false
+        if visible then
+            root.Visible = true
+            popScale.Scale = 0.97
+            U.Tween(popScale, { Scale = 1 }, "Base")
+        else
+            local tween = U.Tween(popScale, { Scale = 0.97 }, "Fast")
+            tween.Completed:Connect(function()
+                if not Library.Toggled then root.Visible = false end
+            end)
+        end
+        if Fable.MobileButton then Fable.MobileButton.Visible = not visible end
+    end
+
+    function Window:_rescale()
+        local scale = Library.DPIScale
+        Fable.WindowScale.Scale, Fable.OverlayScale.Scale, Fable.NotifyScale.Scale = scale, scale, scale
+    end
+
+    -- Header text follows the active tab.
+    function Window:_showHeader(tab)
+        tabTitle.Text = tab.Name
+        tabDescription.Text = tab.Description or ""
+        tabTitle.Position = (tab.Description and tab.Description ~= "") and UDim2.new(0, 0, 0.5, -18) or UDim2.new(0, 0, 0.5, -10)
+    end
+
+    if self.IsMobile then Fable.CreateMobileButton() end
+
+    -- The toggle keybind. Library.ToggleKeybind can be swapped for a KeyPicker (Options.MenuKeybind)
+    -- the Obsidian way; either form is honoured.
+    self.ToggleKeybind = info.ToggleKeybind or Enum.KeyCode.RightControl
+    U.Connect(UserInputService.InputBegan, function(input, processed)
+        if Library.Unloaded then return end
+        local bind = Library.ToggleKeybind
+        local keyName
+        if typeof(bind) == "EnumItem" then
+            keyName = bind.Name
+        elseif typeof(bind) == "table" then
+            keyName = bind.Value
+        end
+        if not keyName or keyName == "None" then return end
+        if processed and UserInputService:GetFocusedTextBox() then return end
+        if Fable.KeyMatches(input, keyName) then Library:Toggle() end
+    end)
+
+    if info.AutoShow ~= false then
+        task.defer(function() Library:Toggle(true) end)
+    end
+    return Window
+end
+
+-- A floating round button for touch devices: tap to open the window, drag to move.
+function Fable.CreateMobileButton()
+    if Fable.MobileButton then return end
+    local button = Create("TextButton", {
+        Name = "FableToggle",
+        Position = UDim2.fromOffset(18, 90),
+        Size = UDim2.fromOffset(46, 46),
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = "",
+        ZIndex = 90,
+        Visible = false,
+        Parent = Fable.OverlayLayer,
+    })
+    Theme.Bind(button, { BackgroundColor3 = "Accent" })
+    Corner(button, 23)
+    Stroke(button, "AccentHover", 1, 0.4)
+    local letter = Text({
+        Size = UDim2.fromScale(1, 1),
+        Text = string.upper(string.sub(Library.Window and Library.Window.Title or "F", 1, 1)),
+        TextSize = 18,
+        Weight = "Bold",
+        Color = "OnAccent",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 91,
+        Parent = button,
+    })
+    local moved = false
+    local startPoint
+    button.InputBegan:Connect(function(input)
+        if U.IsPointer(input) then
+            moved = false
+            startPoint = Vector2.new(input.Position.X, input.Position.Y)
+        end
+    end)
+    button.InputChanged:Connect(function(input)
+        if startPoint and U.IsMove(input) then
+            if (Vector2.new(input.Position.X, input.Position.Y) - startPoint).Magnitude > 6 then moved = true end
+        end
+    end)
+    U.Draggable(button, button)
+    button.MouseButton1Click:Connect(function()
+        if not moved then Library:Toggle(true) end
+    end)
+    Fable.MobileButton = button
+    Fable.MobileLetter = letter
+end
+
+-- ==== 05_layout.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Tabs, groupboxes, tabboxes, dependency boxes and the warning box
+-------------------------------------------------------------------------------------------------------
+
+-- Every container (groupbox, tabbox page, dependency box) shares these methods. Element constructors
+-- (AddToggle, AddSlider, ...) are added to it by the element files that follow.
+local Container = {}
+Container.__index = Container
+Fable.Container = Container
+
+function Container:NextOrder()
+    self._order = (self._order or 0) + 1
+    return self._order
+end
+
+function Fable.NewContainer(content, tab, parent)
+    local container = setmetatable({
+        Content = content,
+        Tab = tab,
+        Parent = parent,
+        Elements = {},
+        _order = 0,
+    }, Container)
+    return container
+end
+
+-- Shows or hides an element's row, honouring both its own Visible flag and the current search.
+function Fable.RefreshElement(element)
+    if element.Holder then
+        element.Holder.Visible = element.Visible ~= false and not element.SearchHidden
+    end
+end
+
+-- A full-width row in a container that an element draws into.
+function Fable.NewRow(container, height, element)
+    local holder = Box({
+        Name = element and element.Type or "Row",
+        Size = UDim2.new(1, 0, 0, height or 30),
+        LayoutOrder = container:NextOrder(),
+        Parent = container.Content,
+    })
+    if element then
+        element.Holder = holder
+        element.Container = container
+        element.Visible = element.Visible ~= false
+        table.insert(container.Elements, element)
+        Fable.RefreshElement(element)
+    end
+    return holder
+end
+
+-- Shared element methods, mixed into each element type.
+local ElementBase = {}
+Fable.ElementBase = ElementBase
+
+function ElementBase:SetVisible(visible)
+    self.Visible = visible ~= false
+    Fable.RefreshElement(self)
+    if self.Container and self.Container.Tab then self.Container.Tab:_refreshBoxes() end
+end
+
+function ElementBase:OnChanged(fn)
+    self.Changed = fn
+    if self.Value ~= nil then Library:SafeCallback(fn, self.Value) end
+end
+
+function Fable.Element(kind, fields)
+    local element = fields or {}
+    element.Type = kind
+    for key, fn in pairs(ElementBase) do
+        if element[key] == nil then element[key] = fn end
+    end
+    return element
+end
+
+-- Calls an element's callbacks and changed handlers after its value moved.
+function Fable.Fire(element, ...)
+    Library:SafeCallback(element.Callback, ...)
+    Library:SafeCallback(element.Changed, ...)
+    Library:UpdateDependencyBoxes()
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Tab
+-------------------------------------------------------------------------------------------------------
+local Tab = {}
+Tab.__index = Tab
+
+function Fable.NewTab(window, name, icon, description)
+    if typeof(name) == "table" then
+        icon, description, name = name.Icon, name.Description, name.Name
+    end
+    name = tostring(name or ("Tab " .. (#window.TabOrder + 1)))
+
+    local tab = setmetatable({
+        Name = name,
+        Description = description,
+        Window = window,
+        Groupboxes = {},
+        Tabboxes = {},
+        Boxes = {},
+    }, Tab)
+
+    -- Sidebar button -----------------------------------------------------------------------------
+    local button = Create("Frame", {
+        Name = name,
+        Size = UDim2.new(1, 0, 0, 38),
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        LayoutOrder = #window.TabOrder + 1,
+        Parent = window.TabList,
+    })
+    Theme.Bind(button, { BackgroundColor3 = "Elevated" })
+    Corner(button, 7)
+    local indicator = Create("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(3, 0),
+        BorderSizePixel = 0,
+        Parent = button,
+    })
+    Theme.Bind(indicator, { BackgroundColor3 = "Accent" })
+    Corner(indicator, 2)
+
+    -- Every tab carries an icon: the one given, or one guessed from its name, or its initial as a
+    -- last resort when icons could not be fetched.
+    local resolved = Fable.ResolveIcon(icon) or (icon ~= false and Fable.ResolveIcon(Fable.GuessIcon(name))) or nil
+    local iconLabel
+    local tile = Create("Frame", {
+        Name = "Icon",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 8, 0.5, 0),
+        Size = UDim2.fromOffset(24, 24),
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        Parent = button,
+    })
+    Theme.Bind(tile, { BackgroundColor3 = "AccentSoft" })
+    Corner(tile, 6)
+    if resolved then
+        iconLabel = Create("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(16, 16),
+            BackgroundTransparency = 1,
+            Parent = tile,
+        })
+        Fable.ApplyIcon(iconLabel, resolved)
+        Theme.Bind(iconLabel, { ImageColor3 = "TextMuted" })
+    else
+        iconLabel = Text({
+            Size = UDim2.fromScale(1, 1),
+            Text = string.upper(string.sub(name, 1, 1)),
+            TextSize = 13,
+            Weight = "SemiBold",
+            Color = "TextMuted",
+            TextXAlignment = Enum.TextXAlignment.Center,
+            Parent = tile,
+        })
+    end
+    local label = Text({
+        Position = UDim2.fromOffset(42, 0),
+        Size = UDim2.new(1, -50, 1, 0),
+        Text = name,
+        TextSize = 14,
+        Weight = "Medium",
+        Color = "TextMuted",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = button,
+    })
+    local hit = Hitbox(button, 2)
+    local hovered = false
+
+    local function paint(animate)
+        local active = window.ActiveTab == tab
+        local info = animate and U.Ease.Base or TweenInfo.new(0)
+        Theme.Bind(label, { TextColor3 = active and "Text" or (hovered and "Text" or "TextMuted") })
+        if iconLabel:IsA("ImageLabel") then
+            Theme.Bind(iconLabel, { ImageColor3 = active and "Accent" or (hovered and "Text" or "TextMuted") })
+        else
+            Theme.Bind(iconLabel, { TextColor3 = active and "Accent" or (hovered and "Text" or "TextMuted") })
+        end
+        Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
+        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.55 or 1) }, info)
+        Tween(indicator, { Size = UDim2.fromOffset(3, active and 16 or 0) }, info)
+    end
+    tab._paint = paint
+    hit.MouseEnter:Connect(function() hovered = true paint(true) end)
+    hit.MouseLeave:Connect(function() hovered = false paint(true) end)
+    hit.MouseButton1Click:Connect(function() tab:Show() end)
+
+    -- Page -----------------------------------------------------------------------------------------
+    local page = Create("ScrollingFrame", {
+        Name = name,
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Visible = false,
+        Parent = window.Pages,
+    })
+    Theme.Bind(page, { ScrollBarImageColor3 = "BorderStrong" })
+    Padding(page, 16, 16, 16, 16)
+    List(page, 12)
+
+    local warning = Create("Frame", {
+        Name = "Warning",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BorderSizePixel = 0,
+        Visible = false,
+        LayoutOrder = 0,
+        Parent = page,
+    })
+    Theme.Bind(warning, { BackgroundColor3 = "DangerSoft" })
+    Corner(warning, 8)
+    local warningStroke = Stroke(warning, "Danger", 1, 0.55)
+    Padding(warning, 12, 14, 12, 14)
+    List(warning, 4)
+    local warningTitle = Text({
+        Size = UDim2.new(1, 0, 0, 16),
+        Text = "Warning",
+        TextSize = 13,
+        Weight = "SemiBold",
+        Color = "Danger",
+        LayoutOrder = 1,
+        Parent = warning,
+    })
+    local warningText = Text({
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Text = "",
+        TextSize = 13,
+        TextWrapped = true,
+        Color = "TextMuted",
+        LayoutOrder = 2,
+        Parent = warning,
+    })
+
+    local columns = Box({
+        Name = "Columns",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 1,
+        Parent = page,
+    })
+    local function column(side)
+        local frame = Box({
+            Name = side,
+            Position = side == "Left" and UDim2.new() or UDim2.new(0.5, 6, 0, 0),
+            Size = UDim2.new(0.5, -6, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            Parent = columns,
+        })
+        List(frame, 12)
+        return frame
+    end
+    tab.Left, tab.Right = column("Left"), column("Right")
+
+    tab.Button, tab.Page, tab.Columns = button, page, columns
+    tab._warning = { Frame = warning, Title = warningTitle, Text = warningText, Stroke = warningStroke }
+
+    window.Tabs[name] = tab
+    table.insert(window.TabOrder, tab)
+    if not window.ActiveTab then tab:Show() else paint(false) end
+    return tab
+end
+
+function Tab:Show()
+    local window = self.Window
+    local previous = window.ActiveTab
+    if previous == self then return end
+    Fable.Popup.Close()
+    window.ActiveTab = self
+    for _, tab in ipairs(window.TabOrder) do
+        tab.Page.Visible = tab == self
+        tab._paint(true)
+    end
+    window:_showHeader(self)
+    -- A short rise on the incoming page; nothing else moves.
+    self.Columns.Position = UDim2.fromOffset(0, 8)
+    Tween(self.Columns, { Position = UDim2.new() }, "Base")
+    if window.SearchBox and window.SearchBox.Text ~= "" then
+        self:ApplySearch(window.SearchBox.Text)
+    end
+end
+
+function Tab:UpdateWarningBox(info)
+    info = info or {}
+    local w = self._warning
+    if info.Title ~= nil then w.Title.Text = tostring(info.Title) end
+    if info.Text ~= nil then w.Text.Text = tostring(info.Text) end
+    local normal = info.IsNormal == true
+    Theme.Bind(w.Frame, { BackgroundColor3 = normal and "Elevated" or "DangerSoft" })
+    Theme.Bind(w.Stroke, { Color = normal and "Border" or "Danger" })
+    Theme.Bind(w.Title, { TextColor3 = normal and "Text" or "Danger" })
+    w.Stroke.Transparency = normal and 0 or 0.55
+    if info.Visible ~= nil then w.Frame.Visible = info.Visible == true end
+end
+
+function Tab:SelectSection(name)
+    for _, box in ipairs(self.Boxes) do
+        if box.Name == name and box.Frame then
+            local offset = box.Frame.AbsolutePosition.Y - self.Page.AbsolutePosition.Y
+            self.Page.CanvasPosition = Vector2.new(0, math.max(0, self.Page.CanvasPosition.Y + offset - 16))
+            return true
+        end
+    end
+    return false
+end
+
+local function elementMatches(element, query)
+    local text = element.Text
+    if typeof(text) ~= "string" then return false end
+    return string.find(string.lower(text), query, 1, true) ~= nil
+end
+
+-- Walks a container, marking elements hidden by the search. Returns whether anything matched.
+local function searchContainer(container, query)
+    local any = false
+    for _, element in ipairs(container.Elements) do
+        local match
+        if element.Type == "DependencyBox" then
+            match = searchContainer(element, query)
+        else
+            match = query == "" or elementMatches(element, query)
+        end
+        element.SearchHidden = not match
+        Fable.RefreshElement(element)
+        if match and element.Visible ~= false then any = true end
+    end
+    return any
+end
+
+function Tab:ApplySearch(text)
+    local query = string.lower(tostring(text or ""))
+    query = query:gsub("^%s+", ""):gsub("%s+$", "")
+    self._query = query
+    for _, box in ipairs(self.Boxes) do
+        if box.IsTabbox then
+            local any = false
+            for _, page in ipairs(box.Tabs) do
+                if searchContainer(page, query) then any = true end
+            end
+            box.Frame.Visible = query == "" or any
+        else
+            local nameMatch = query ~= "" and string.find(string.lower(box.Name or ""), query, 1, true) ~= nil
+            local any = searchContainer(box, nameMatch and "" or query)
+            box.Frame.Visible = query == "" or any or nameMatch
+        end
+    end
+end
+
+function Tab:_refreshBoxes()
+    if self._query and self._query ~= "" then self:ApplySearch(self._query) end
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Groupbox
+-------------------------------------------------------------------------------------------------------
+local function boxFrame(tab, side, name)
+    local frame = Create("Frame", {
+        Name = name or "Groupbox",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BorderSizePixel = 0,
+        LayoutOrder = #tab.Boxes + 1,
+        Parent = side == "Right" and tab.Right or tab.Left,
+    })
+    Theme.Bind(frame, { BackgroundColor3 = "Surface" })
+    Corner(frame, 9)
+    Stroke(frame, "Border")
+    return frame
+end
+
+local function contentFrame(parent, top)
+    local content = Box({
+        Name = "Content",
+        Position = UDim2.fromOffset(0, top),
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Parent = parent,
+    })
+    Padding(content, 0, 14, 12, 14)
+    List(content, 4)
+    return content
+end
+
+function Tab:AddGroupbox(side, name, icon)
+    local frame = boxFrame(self, side, name)
+    local inner = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = frame })
+    List(inner, 0)
+
+    local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, 40), LayoutOrder = 1, Parent = inner })
+    Padding(header, 0, 14, 0, 14)
+    local image = Fable.ResolveIcon(icon)
+    if image then
+        local iconLabel = Create("ImageLabel", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(15, 15),
+            BackgroundTransparency = 1,
+            Parent = header,
+        })
+        Fable.ApplyIcon(iconLabel, image)
+        Theme.Bind(iconLabel, { ImageColor3 = "Accent" })
+    end
+    local title = Text({
+        Position = UDim2.fromOffset(image and 23 or 0, 0),
+        Size = UDim2.new(1, image and -23 or 0, 1, 0),
+        Text = tostring(name or "Groupbox"),
+        TextSize = 14,
+        Weight = "SemiBold",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = header,
+    })
+
+    local content = contentFrame(inner, 0)
+    content.LayoutOrder = 2
+
+    local box = Fable.NewContainer(content, self)
+    box.Name = tostring(name or "Groupbox")
+    box.Frame = frame
+    box.Title = title
+    box.Side = side
+    function box:SetTitle(text)
+        self.Name = tostring(text)
+        title.Text = self.Name
+    end
+    function box:SetVisible(visible) frame.Visible = visible ~= false end
+    table.insert(self.Boxes, box)
+    self.Groupboxes[box.Name] = box
+    return box
+end
+
+function Tab:AddLeftGroupbox(name, icon) return self:AddGroupbox("Left", name, icon) end
+function Tab:AddRightGroupbox(name, icon) return self:AddGroupbox("Right", name, icon) end
+
+-------------------------------------------------------------------------------------------------------
+-- Tabbox: a groupbox whose header is a segmented control switching between pages
+-------------------------------------------------------------------------------------------------------
+function Tab:AddTabbox(side, name)
+    local frame = boxFrame(self, side, name)
+    List(frame, 0)
+    local top = Box({ Name = "Top", Size = UDim2.new(1, 0, 0, 52), LayoutOrder = 1, Parent = frame })
+    local segment = Create("Frame", {
+        Name = "Segments",
+        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.new(1, -24, 0, 30),
+        BorderSizePixel = 0,
+        Parent = top,
+    })
+    Theme.Bind(segment, { BackgroundColor3 = "Background" })
+    Corner(segment, 7)
+    Stroke(segment, "Border")
+    local pill = Create("Frame", {
+        Name = "Pill",
+        Position = UDim2.fromOffset(3, 3),
+        Size = UDim2.new(0, 0, 1, -6),
+        BorderSizePixel = 0,
+        Parent = segment,
+    })
+    Theme.Bind(pill, { BackgroundColor3 = "Elevated" })
+    Corner(pill, 5)
+    Stroke(pill, "BorderStrong")
+    local buttons = Box({ Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = segment })
+    local buttonLayout = List(buttons, 0, Enum.FillDirection.Horizontal)
+    buttonLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+    local body = Box({
+        Name = "Body",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 2,
+        Parent = frame,
+    })
+
+    local tabbox = {
+        Name = tostring(name or "Tabbox"),
+        Frame = frame,
+        Tabs = {},
+        IsTabbox = true,
+        Active = nil,
+        Owner = self,
+    }
+
+    local function layoutPill(animate)
+        local count = #tabbox.Tabs
+        if count == 0 then return end
+        local active = tabbox.Active
+        local index = U.Find(tabbox.Tabs, active) or 1
+        local width = 1 / count
+        for _, page in ipairs(tabbox.Tabs) do
+            page.Button.Size = UDim2.new(width, 0, 1, 0)
+            Theme.Bind(page.Label, { TextColor3 = page == active and "Text" or "TextMuted" })
+        end
+        local goal = {
+            Position = UDim2.new(width * (index - 1), 3, 0, 3),
+            Size = UDim2.new(width, -6, 1, -6),
+        }
+        if animate then Tween(pill, goal, "Base") else pill.Position, pill.Size = goal.Position, goal.Size end
+    end
+
+    function tabbox:AddTab(tabName)
+        local content = contentFrame(body, 0)
+        content.Visible = false
+        local page = Fable.NewContainer(content, tabbox.Owner)
+        page.Name = tostring(tabName)
+        local button = Create("TextButton", {
+            Name = page.Name,
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Text = "",
+            AutoButtonColor = false,
+            LayoutOrder = #self.Tabs + 1,
+            ZIndex = 3,
+            Parent = buttons,
+        })
+        page.Label = Text({
+            Size = UDim2.fromScale(1, 1),
+            Text = page.Name,
+            TextSize = 13,
+            Weight = "Medium",
+            Color = "TextMuted",
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 3,
+            Parent = button,
+        })
+        page.Button = button
+        function page:Show() tabbox:Select(page) end
+        button.MouseButton1Click:Connect(function() tabbox:Select(page) end)
+        table.insert(self.Tabs, page)
+        if not self.Active then self.Active = page content.Visible = true end
+        layoutPill(false)
+        return page
+    end
+
+    function tabbox:Select(page)
+        if self.Active == page then return end
+        if self.Active then self.Active.Content.Visible = false end
+        self.Active = page
+        page.Content.Visible = true
+        layoutPill(true)
+    end
+
+    function tabbox:SetVisible(visible) frame.Visible = visible ~= false end
+
+    table.insert(self.Boxes, tabbox)
+    self.Tabboxes[tabbox.Name] = tabbox
+    return tabbox
+end
+
+function Tab:AddLeftTabbox(name) return self:AddTabbox("Left", name) end
+function Tab:AddRightTabbox(name) return self:AddTabbox("Right", name) end
+
+-------------------------------------------------------------------------------------------------------
+-- Dependency box: a nested container shown only while its conditions hold
+-------------------------------------------------------------------------------------------------------
+function Container:AddDependencyBox()
+    local frame = Box({
+        Name = "DependencyBox",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = self:NextOrder(),
+        Parent = self.Content,
+    })
+    List(frame, 4)
+
+    local box = Fable.NewContainer(frame, self.Tab, self)
+    box.Type = "DependencyBox"
+    box.Holder = frame
+    box.Visible = true
+    box.Dependencies = {}
+    box.Container = self
+    table.insert(self.Elements, box)
+
+    function box:SetupDependencies(dependencies)
+        for _, dependency in ipairs(dependencies) do
+            assert(typeof(dependency) == "table", "SetupDependencies: each dependency must be { element, value }")
+            assert(dependency[1] ~= nil, "SetupDependencies: dependency element is nil")
+        end
+        self.Dependencies = dependencies
+        self:Update()
+    end
+
+    function box:Update()
+        local visible = true
+        for _, dependency in ipairs(self.Dependencies) do
+            local element, wanted = dependency[1], dependency[2]
+            local value = element.Value
+            if element.Type == "Dropdown" and element.Multi and typeof(value) == "table" then
+                if value[wanted] ~= true then visible = false break end
+            elseif value ~= wanted then
+                visible = false
+                break
+            end
+        end
+        -- A parent dependency box that is hidden hides everything nested in it.
+        local parent = self.Parent
+        if parent and parent.Type == "DependencyBox" and parent.Visible == false then visible = false end
+        self.Visible = visible
+        Fable.RefreshElement(self)
+    end
+
+    function box:SetVisible(visible)
+        self.Visible = visible ~= false
+        Fable.RefreshElement(self)
+    end
+
+    table.insert(Library.DependencyBoxes, box)
+    return box
+end
+
+function Container:AddDependencyGroupbox()
+    return self:AddDependencyBox()
+end
+
+function Library:UpdateDependencyBoxes()
+    for _, box in ipairs(self.DependencyBoxes) do
+        box:Update()
+    end
+end
+
+-- ==== 06_basic.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Accessories, labels, dividers and buttons
+-------------------------------------------------------------------------------------------------------
+
+-- A right-aligned strip at the end of a row that holds key pickers and colour pickers. The row's label
+-- is narrowed as accessories are added so the two never overlap.
+function Fable.Accessories(element, row, label, reserve)
+    reserve = reserve or 0
+    local strip = Box({
+        Name = "Accessories",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -reserve, 0.5, 0),
+        Size = UDim2.new(0, 0, 0, 22),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Parent = row,
+    })
+    local layout = List(strip, 6, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right)
+    layout.VerticalAlignment = Enum.VerticalAlignment.Center
+    element._strip = strip
+    element._accessoryCount = 0
+
+    local function fit()
+        if not label then return end
+        local width = strip.AbsoluteSize.X / Library.DPIScale
+        if width <= 0 then width = element._accessoryCount * 44 end
+        local gap = (element._accessoryCount > 0) and 8 or 0
+        label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
+    end
+    strip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+    element._fitLabel = fit
+
+    function element:AddKeyPicker(idx, info)
+        self._accessoryCount = self._accessoryCount + 1
+        local picker = Fable.KeyPicker(self, strip, idx, info)
+        fit()
+        return self
+    end
+
+    function element:AddColorPicker(idx, info)
+        self._accessoryCount = self._accessoryCount + 1
+        Fable.ColorPicker(self, strip, idx, info)
+        fit()
+        return self
+    end
+end
+
+-- Hover text for an element, switching to its DisabledTooltip while it is disabled.
+function Fable.AttachTooltip(element, gui)
+    Tooltip.Attach(gui, function()
+        if element.Disabled then return element.DisabledTooltip or element.Tooltip end
+        return element.Tooltip
+    end)
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Label
+-------------------------------------------------------------------------------------------------------
+function Container:AddLabel(a, b)
+    local idx, info
+    if typeof(a) == "table" then
+        info = a
+    elseif typeof(b) == "table" then
+        idx, info = a, b
+    else
+        info = { Text = a, DoesWrap = b }
+    end
+    info = info or {}
+    local wrap = info.DoesWrap == true or info.Wrap == true
+
+    local label = Fable.Element("Label", {
+        Text = tostring(info.Text or ""),
+        DoesWrap = wrap,
+        Visible = info.Visible,
+    })
+    local row = Fable.NewRow(self, wrap and 0 or 26, label)
+    if wrap then
+        row.AutomaticSize = Enum.AutomaticSize.Y
+        Padding(row, 2, 0, 4, 0)
+    end
+
+    local text = Text({
+        Size = wrap and UDim2.new(1, 0, 0, 0) or UDim2.fromScale(1, 1),
+        AutomaticSize = wrap and Enum.AutomaticSize.Y or Enum.AutomaticSize.None,
+        Text = label.Text,
+        TextSize = info.Size or 14,
+        TextWrapped = wrap,
+        Color = wrap and "TextMuted" or "Text",
+        TextTruncate = wrap and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd,
+        Parent = row,
+    })
+    label.TextLabel = text
+    if not wrap then Fable.Accessories(label, row, text) end
+
+    function label:SetText(value)
+        self.Text = tostring(value)
+        text.Text = self.Text
+    end
+
+    local key = idx or info.Idx
+    if key then
+        Library.Options[key] = label
+        Library.Labels[key] = label
+    end
+    return label
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Divider
+-------------------------------------------------------------------------------------------------------
+function Container:AddDivider(info)
+    local caption = typeof(info) == "string" and info or (typeof(info) == "table" and info.Text) or nil
+    local divider = Fable.Element("Divider", { Text = caption })
+    local row = Fable.NewRow(self, caption and 24 or 13, divider)
+    if caption then
+        local label = Text({
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(0, 16),
+            AutomaticSize = Enum.AutomaticSize.X,
+            Text = caption,
+            TextSize = 12,
+            Weight = "Medium",
+            Color = "TextFaint",
+            Parent = row,
+        })
+        Padding(label, 0, 8, 0, 8)
+        for _, side in ipairs({ 0, 1 }) do
+            local line = Create("Frame", {
+                AnchorPoint = Vector2.new(side, 0.5),
+                Position = UDim2.fromScale(side, 0.5),
+                Size = UDim2.new(0.5, -40, 0, 1),
+                BorderSizePixel = 0,
+                Parent = row,
+            })
+            Theme.Bind(line, { BackgroundColor3 = "Border" })
+        end
+        label:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            local half = label.AbsoluteSize.X / Library.DPIScale / 2
+            for _, child in ipairs(row:GetChildren()) do
+                if child:IsA("Frame") then child.Size = UDim2.new(0.5, -half, 0, 1) end
+            end
+        end)
+    else
+        local line = Create("Frame", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+            Size = UDim2.new(1, 0, 0, 1),
+            BorderSizePixel = 0,
+            Parent = row,
+        })
+        Theme.Bind(line, { BackgroundColor3 = "Border" })
+    end
+    return divider
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Button
+-------------------------------------------------------------------------------------------------------
+local BUTTON_HEIGHT = 32
+
+local function buildButton(row, info, element)
+    local primary = info.Variant == "Primary"
+    local frame = Create("Frame", {
+        Name = "Button",
+        Size = UDim2.fromScale(1, 1),
+        BorderSizePixel = 0,
+        Parent = row,
+    })
+    Corner(frame, 7)
+    local stroke = Stroke(frame, primary and "Accent" or "Border")
+    local label = Text({
+        Size = UDim2.new(1, -16, 1, 0),
+        Position = UDim2.fromOffset(8, 0),
+        Text = element.Text,
+        TextSize = 13,
+        Weight = "Medium",
+        Color = primary and "OnAccent" or (element.Risky and "Danger" or "Text"),
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = frame,
+    })
+    local hit = Hitbox(frame, 2)
+    local fill = U.HoverFill(frame, hit, primary and { "Accent", "AccentHover", "Accent" } or { "Elevated", "Hover", "Pressed" },
+        function() return not element.Disabled end)
+
+    element.Frame, element.Label, element.Hit = frame, label, hit
+    element._stroke = stroke
+
+    local armed = false
+    local function restText()
+        label.Text = element.Text
+        Theme.Bind(label, { TextColor3 = element.Disabled and "TextFaint" or (primary and "OnAccent" or (element.Risky and "Danger" or "Text")) })
+    end
+    element._restText = restText
+
+    hit.MouseButton1Click:Connect(function()
+        if element.Disabled or Library.Unloaded then return end
+        if element.DoubleClick and not armed then
+            armed = true
+            label.Text = "Click again to confirm"
+            Theme.Bind(label, { TextColor3 = "Danger" })
+            task.delay(1.6, function()
+                if armed then armed = false restText() end
+            end)
+            return
+        end
+        armed = false
+        restText()
+        -- A quick press-in so every click is felt, then the callback.
+        frame.Size = UDim2.new(1, -2, 1, -2)
+        frame.Position = UDim2.fromOffset(1, 1)
+        Tween(frame, { Size = UDim2.fromScale(1, 1), Position = UDim2.new() }, "Fast")
+        Library:SafeCallback(element.Func)
+        Library:SafeCallback(element.Callback)
+    end)
+    Fable.AttachTooltip(element, hit)
+
+    function element:SetText(value)
+        self.Text = tostring(value)
+        label.Text = self.Text
+    end
+
+    function element:SetDisabled(disabled)
+        self.Disabled = disabled == true
+        fill.Paint()
+        restText()
+    end
+
+    function element:SetVisible(visible)
+        self.Visible = visible ~= false
+        if self.IsSub then
+            frame.Visible = self.Visible
+            if self._relayout then self._relayout() end
+        else
+            Fable.RefreshElement(self)
+        end
+    end
+
+    if element.Disabled then element:SetDisabled(true) end
+    return element
+end
+
+local function buttonInfo(a, b)
+    if typeof(a) == "table" then return a end
+    return { Text = a, Func = b }
+end
+
+function Container:AddButton(a, b)
+    local info = buttonInfo(a, b)
+    local button = Fable.Element("Button", {
+        Text = tostring(info.Text or "Button"),
+        Func = info.Func or info.Callback,
+        DoubleClick = info.DoubleClick == true,
+        Tooltip = info.Tooltip,
+        DisabledTooltip = info.DisabledTooltip,
+        Risky = info.Risky == true,
+        Disabled = info.Disabled == true,
+        Visible = info.Visible,
+    })
+    local row = Fable.NewRow(self, BUTTON_HEIGHT, button)
+    local strip = Box({ Size = UDim2.fromScale(1, 1), Parent = row })
+    local layout = List(strip, 6, Enum.FillDirection.Horizontal)
+    layout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+    local slot = Box({ Size = UDim2.fromScale(1, 1), LayoutOrder = 1, Parent = strip })
+    buildButton(slot, info, button)
+    button.Slot = slot
+    button.Subs = {}
+
+    local function relayout()
+        local shown = { slot }
+        for _, sub in ipairs(button.Subs) do
+            if sub.Visible ~= false then table.insert(shown, sub.Slot) end
+            sub.Slot.Visible = sub.Visible ~= false
+        end
+        local count = #shown
+        local gap = 6 * (count - 1) / count
+        for _, frame in ipairs(shown) do
+            frame.Size = UDim2.new(1 / count, -gap, 1, 0)
+        end
+    end
+
+    -- Chaining :AddButton puts another button beside this one, splitting the row evenly.
+    function button:AddButton(c, d)
+        local subInfo = buttonInfo(c, d)
+        local sub = Fable.Element("Button", {
+            Text = tostring(subInfo.Text or "Button"),
+            Func = subInfo.Func or subInfo.Callback,
+            DoubleClick = subInfo.DoubleClick == true,
+            Tooltip = subInfo.Tooltip,
+            DisabledTooltip = subInfo.DisabledTooltip,
+            Risky = subInfo.Risky == true,
+            Disabled = subInfo.Disabled == true,
+            IsSub = true,
+            Visible = subInfo.Visible,
+        })
+        local subSlot = Box({ Size = UDim2.fromScale(1, 1), LayoutOrder = #button.Subs + 2, Parent = strip })
+        sub.Slot = subSlot
+        sub._relayout = relayout
+        buildButton(subSlot, subInfo, sub)
+        table.insert(button.Subs, sub)
+        relayout()
+        if subInfo.Idx then Library.Buttons[subInfo.Idx] = sub end
+        return sub
+    end
+
+    if info.Idx then Library.Buttons[info.Idx] = button end
+    return button
+end
+
+-- ==== 07_toggle.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Toggle and Checkbox
+-------------------------------------------------------------------------------------------------------
+local SWITCH_W, SWITCH_H, KNOB = 34, 20, 14
+
+local function toggleCommon(container, idx, info, style)
+    info = info or {}
+    local toggle = Fable.Element("Toggle", {
+        Text = tostring(info.Text or idx or "Toggle"),
+        Value = info.Default == true,
+        Risky = info.Risky == true,
+        Disabled = info.Disabled == true,
+        Tooltip = info.Tooltip,
+        DisabledTooltip = info.DisabledTooltip,
+        Callback = info.Callback,
+        Visible = info.Visible,
+        Style = style,
+        Addons = {},
+    })
+    local row = Fable.NewRow(container, 30, toggle)
+    local hit = Hitbox(row, 1)
+
+    local checkbox = style == "Checkbox"
+    local control, knob, check
+    local label
+
+    if checkbox then
+        control = Create("Frame", {
+            Name = "Box",
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(18, 18),
+            BorderSizePixel = 0,
+            Parent = row,
+        })
+        Corner(control, 5)
+        check = U.Check(control)
+        label = Text({
+            Position = UDim2.fromOffset(28, 0),
+            Size = UDim2.new(1, -28, 1, 0),
+            Text = toggle.Text,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = row,
+        })
+        toggle._labelInset = 28
+        Fable.Accessories(toggle, row, label, 0)
+    else
+        control = Create("Frame", {
+            Name = "Switch",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, 0, 0.5, 0),
+            Size = UDim2.fromOffset(SWITCH_W, SWITCH_H),
+            BorderSizePixel = 0,
+            Parent = row,
+        })
+        Corner(control, SWITCH_H / 2)
+        knob = Create("Frame", {
+            Name = "Knob",
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 3, 0.5, 0),
+            Size = UDim2.fromOffset(KNOB, KNOB),
+            BorderSizePixel = 0,
+            Parent = control,
+        })
+        Corner(knob, KNOB / 2)
+        label = Text({
+            Size = UDim2.new(1, -(SWITCH_W + 10), 1, 0),
+            Text = toggle.Text,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = row,
+        })
+        Fable.Accessories(toggle, row, label, SWITCH_W + 10)
+    end
+    local stroke = Stroke(control, "BorderStrong")
+    toggle.Label, toggle.Control = label, control
+
+    local hovered = false
+    local function paint(animate)
+        local on = toggle.Value
+        local info = animate and U.Ease.Base or TweenInfo.new(0)
+        local labelToken = toggle.Disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
+        Theme.Bind(label, { TextColor3 = labelToken })
+        if on then
+            Theme.Unbind(control, "BackgroundColor3")
+            Tween(control, { BackgroundColor3 = Theme.Get(toggle.Risky and "Danger" or "Accent") }, info)
+            Theme.Bind(stroke, { Color = toggle.Risky and "Danger" or "Accent" })
+        else
+            Theme.Unbind(control, "BackgroundColor3")
+            Tween(control, { BackgroundColor3 = Theme.Get(hovered and not toggle.Disabled and "Hover" or "Elevated") }, info)
+            Theme.Bind(stroke, { Color = "BorderStrong" })
+        end
+        control.BackgroundTransparency = toggle.Disabled and 0.4 or 0
+        if knob then
+            Theme.Unbind(knob, "BackgroundColor3")
+            local x = on and (SWITCH_W - KNOB - 3) or 3
+            Tween(knob, {
+                Position = UDim2.new(0, x, 0.5, 0),
+                BackgroundColor3 = Theme.Get(on and "Knob" or "KnobOff"),
+            }, animate and U.Ease.Spring or info)
+        end
+        if check then
+            check.Visible = on
+            if on and animate then
+                local scale = check:FindFirstChildOfClass("UIScale") or Create("UIScale", { Parent = check })
+                scale.Scale = 0.6
+                Tween(scale, { Scale = 1 }, "Spring")
+            end
+        end
+    end
+    toggle._paint = paint
+    Theme.OnRefresh(function() paint(false) end)
+
+    hit.MouseEnter:Connect(function() hovered = true paint(true) end)
+    hit.MouseLeave:Connect(function() hovered = false paint(true) end)
+    hit.MouseButton1Click:Connect(function()
+        if toggle.Disabled or Library.Unloaded then return end
+        toggle:SetValue(not toggle.Value)
+    end)
+    Fable.AttachTooltip(toggle, hit)
+
+    function toggle:SetValue(value)
+        value = value == true
+        if self.Value == value then
+            paint(true)
+            return
+        end
+        self.Value = value
+        paint(true)
+        -- Key pickers bound with SyncToggleState follow the toggle's state.
+        for _, addon in ipairs(self.Addons) do
+            if addon.Type == "KeyPicker" and addon.SyncToggleState then
+                addon.Toggled = value
+                Library:UpdateKeybindFrame()
+            end
+        end
+        Fable.Fire(self, value)
+    end
+
+    function toggle:SetText(value)
+        self.Text = tostring(value)
+        label.Text = self.Text
+    end
+
+    function toggle:SetDisabled(disabled)
+        self.Disabled = disabled == true
+        paint(true)
+    end
+
+    function toggle:SetRisky(risky)
+        self.Risky = risky == true
+        paint(true)
+    end
+
+    paint(false)
+    if idx then Library.Toggles[idx] = toggle end
+    toggle.Idx = idx
+    return toggle
+end
+
+function Container:AddToggle(idx, info)
+    local style = (Library.ForceCheckbox or (info and info.Checkbox == true)) and "Checkbox" or "Switch"
+    return toggleCommon(self, idx, info, style)
+end
+
+function Container:AddCheckbox(idx, info)
+    return toggleCommon(self, idx, info, "Checkbox")
+end
+
+-- ==== 08_slider.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Slider
+--
+-- Label and value on one line, the track underneath. The filled part of the track is a violet
+-- gradient with a fine diagonal stripe texture laid over it. The value is editable: click it and type.
+-------------------------------------------------------------------------------------------------------
+local TRACK_H, THUMB = 8, 16
+local STRIPE_GAP, STRIPE_W = 7, 3
+
+function Container:AddSlider(idx, info)
+    info = info or {}
+    local slider = Fable.Element("Slider", {
+        Text = tostring(info.Text or idx or "Slider"),
+        Min = tonumber(info.Min) or 0,
+        Max = tonumber(info.Max) or 100,
+        Rounding = tonumber(info.Rounding) or 0,
+        Prefix = info.Prefix or "",
+        Suffix = info.Suffix or "",
+        Compact = info.Compact == true,
+        HideMax = info.HideMax == true,
+        Disabled = info.Disabled == true,
+        Tooltip = info.Tooltip,
+        DisabledTooltip = info.DisabledTooltip,
+        Callback = info.Callback,
+        FormatDisplayValue = info.FormatDisplayValue,
+        Visible = info.Visible,
+    })
+    if slider.Max < slider.Min then slider.Min, slider.Max = slider.Max, slider.Min end
+    local default = tonumber(info.Default) or slider.Min
+    slider.Value = U.Clamp(U.Round(default, slider.Rounding), slider.Min, slider.Max)
+
+    local compact = slider.Compact
+    local row = Fable.NewRow(self, compact and 26 or 44, slider)
+
+    local label = Text({
+        Size = UDim2.new(1, -90, 0, 20),
+        Text = slider.Text,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Visible = not compact,
+        Parent = row,
+    })
+    local valueBox = Text({
+        Class = "TextBox",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = compact and UDim2.new(1, 0, 0.5, -10) or UDim2.new(1, 0, 0, 0),
+        Size = UDim2.fromOffset(compact and 54 or 86, 20),
+        Text = "",
+        TextSize = 13,
+        Weight = "Medium",
+        Color = "TextMuted",
+        ClearTextOnFocus = false,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        Parent = row,
+    })
+
+    local trackHolder = Box({
+        Name = "Track",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = compact and UDim2.new(0, 0, 0.5, 10) or UDim2.new(0, 0, 1, 0),
+        Size = compact and UDim2.new(1, -64, 0, 20) or UDim2.new(1, 0, 0, 18),
+        Parent = row,
+    })
+    local track = Create("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.new(1, 0, 0, TRACK_H),
+        BorderSizePixel = 0,
+        Parent = trackHolder,
+    })
+    Theme.Bind(track, { BackgroundColor3 = "Elevated" })
+    Corner(track, TRACK_H / 2)
+    Stroke(track, "Border")
+    local fill = Create("Frame", {
+        Name = "Fill",
+        Size = UDim2.fromScale(0, 1),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        ClipsDescendants = true,
+        Parent = track,
+    })
+    Corner(fill, TRACK_H / 2)
+    local gradient = Create("UIGradient", { Parent = fill })
+
+    -- The texture: thin slanted bars at a fixed pitch. They live in a strip as wide as the whole track,
+    -- so the pattern stays put while the fill grows over it instead of stretching.
+    local pattern = Box({ Name = "Pattern", Size = UDim2.new(0, 0, 1, 0), Parent = fill })
+    local stripes = {}
+    local function buildStripes()
+        local width = math.floor(track.AbsoluteSize.X / Library.DPIScale + 0.5)
+        if width <= 0 then return end
+        pattern.Size = UDim2.new(0, width, 1, 0)
+        local needed = math.ceil((width + TRACK_H * 2) / STRIPE_GAP) + 1
+        for index = #stripes + 1, needed do
+            local stripe = Create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0, (index - 1) * STRIPE_GAP - TRACK_H, 0.5, 0),
+                Size = UDim2.fromOffset(STRIPE_W, TRACK_H * 3),
+                Rotation = 35,
+                BorderSizePixel = 0,
+                BackgroundTransparency = 0.8,
+                Parent = pattern,
+            })
+            Theme.Bind(stripe, { BackgroundColor3 = "Pattern" })
+            stripes[index] = stripe
+        end
+        for index, stripe in ipairs(stripes) do stripe.Visible = index <= needed end
+    end
+    track:GetPropertyChangedSignal("AbsoluteSize"):Connect(buildStripes)
+    task.defer(buildStripes)
+
+    -- A sheen across the top half of the fill gives the bar a little depth.
+    local sheen = Create("Frame", {
+        Size = UDim2.new(1, 0, 0.5, 0),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.88,
+        Parent = fill,
+    })
+    sheen.Name = "Sheen"
+
+    local thumb = Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0, 0.5),
+        Size = UDim2.fromOffset(THUMB, THUMB),
+        BorderSizePixel = 0,
+        ZIndex = 3,
+        Parent = track,
+    })
+    Theme.Bind(thumb, { BackgroundColor3 = "Knob" })
+    Corner(thumb, THUMB / 2)
+    -- Soft halo in the gradient's light end.
+    local thumbStroke = Create("UIStroke", { Thickness = 4, Transparency = 0.55, Parent = thumb })
+    local thumbScale = Create("UIScale", { Scale = 0.9, Parent = thumb })
+
+    local function paintGradient()
+        local disabled = slider.Disabled
+        local a = Theme.Get(disabled and "BorderStrong" or "SliderStart")
+        local b = Theme.Get(disabled and "BorderStrong" or "SliderEnd")
+        gradient.Color = ColorSequence.new(a, b)
+        thumbStroke.Color = b
+        thumbStroke.Transparency = disabled and 1 or 0.55
+    end
+
+    slider.Label, slider.Track, slider.ValueBox = label, track, valueBox
+
+    local function displayValue()
+        if slider.FormatDisplayValue then
+            local ok, result = pcall(slider.FormatDisplayValue, slider, slider.Value)
+            if ok and result ~= nil then return tostring(result) end
+        end
+        local text = slider.Prefix .. U.FormatNumber(slider.Value, slider.Rounding) .. slider.Suffix
+        if slider.HideMax == false and info.ShowMax == true then
+            text = text .. " / " .. slider.Prefix .. U.FormatNumber(slider.Max, slider.Rounding) .. slider.Suffix
+        end
+        return text
+    end
+
+    local function paint(animate)
+        local range = slider.Max - slider.Min
+        local alpha = range == 0 and 0 or (slider.Value - slider.Min) / range
+        local infoTween = animate and U.Ease.Fast or TweenInfo.new(0)
+        Tween(fill, { Size = UDim2.fromScale(alpha, 1) }, infoTween)
+        Tween(thumb, { Position = UDim2.fromScale(alpha, 0.5) }, infoTween)
+        if not valueBox:IsFocused() then valueBox.Text = displayValue() end
+        Theme.Bind(label, { TextColor3 = slider.Disabled and "TextFaint" or "Text" })
+        paintGradient()
+    end
+
+    function slider:SetValue(value)
+        value = tonumber(value)
+        if value == nil then return end
+        value = U.Clamp(U.Round(value, self.Rounding), self.Min, self.Max)
+        if value == self.Value then
+            paint(true)
+            return
+        end
+        self.Value = value
+        paint(true)
+        Fable.Fire(self, value)
+    end
+
+    function slider:SetMin(value)
+        self.Min = tonumber(value) or self.Min
+        if self.Value < self.Min then self:SetValue(self.Min) else paint(false) end
+    end
+
+    function slider:SetMax(value)
+        self.Max = tonumber(value) or self.Max
+        if self.Value > self.Max then self:SetValue(self.Max) else paint(false) end
+    end
+
+    function slider:SetPrefix(value) self.Prefix = tostring(value or "") paint(false) end
+    function slider:SetSuffix(value) self.Suffix = tostring(value or "") paint(false) end
+
+    function slider:SetText(value)
+        self.Text = tostring(value)
+        label.Text = self.Text
+    end
+
+    function slider:SetDisabled(disabled)
+        self.Disabled = disabled == true
+        valueBox.TextEditable = not self.Disabled
+        paint(false)
+    end
+
+    -- Dragging ------------------------------------------------------------------------------------
+    local hit = Hitbox(trackHolder, 4)
+    local dragging = false
+
+    local function fromPoint(x)
+        local start = track.AbsolutePosition.X
+        local width = track.AbsoluteSize.X
+        if width <= 0 then return end
+        local alpha = U.Clamp((x - start) / width, 0, 1)
+        slider:SetValue(slider.Min + (slider.Max - slider.Min) * alpha)
+    end
+
+    hit.InputBegan:Connect(function(input)
+        if slider.Disabled or not U.IsPointer(input) then return end
+        dragging = true
+        Tween(thumbScale, { Scale = 1.12 }, "Fast")
+        Theme.Bind(valueBox, { TextColor3 = "Accent" })
+        fromPoint(input.Position.X)
+    end)
+    hit.MouseEnter:Connect(function()
+        if not slider.Disabled and not dragging then Tween(thumbScale, { Scale = 1 }, "Fast") end
+    end)
+    hit.MouseLeave:Connect(function()
+        if not dragging then Tween(thumbScale, { Scale = 0.9 }, "Fast") end
+    end)
+    U.Connect(UserInputService.InputChanged, function(input)
+        if dragging and U.IsMove(input) then fromPoint(input.Position.X) end
+    end)
+    U.Connect(UserInputService.InputEnded, function(input)
+        if dragging and U.IsPointer(input) then
+            dragging = false
+            Tween(thumbScale, { Scale = 0.9 }, "Fast")
+            if not valueBox:IsFocused() then Theme.Bind(valueBox, { TextColor3 = "TextMuted" }) end
+        end
+    end)
+    Fable.AttachTooltip(slider, hit)
+
+    -- Typing a value ------------------------------------------------------------------------------
+    valueBox.Focused:Connect(function()
+        if slider.Disabled then valueBox:ReleaseFocus() return end
+        valueBox.Text = U.FormatNumber(slider.Value, slider.Rounding)
+        Theme.Bind(valueBox, { TextColor3 = "Accent" })
+    end)
+    valueBox.FocusLost:Connect(function()
+        Theme.Bind(valueBox, { TextColor3 = "TextMuted" })
+        local cleaned = valueBox.Text:gsub("[^%d%.%-]", "")
+        local number = tonumber(cleaned)
+        if number then slider:SetValue(number) end
+        valueBox.Text = displayValue()
+    end)
+
+    Theme.OnRefresh(function() paint(false) end)
+    paint(false)
+    if slider.Disabled then slider:SetDisabled(true) end
+
+    if idx then Library.Options[idx] = slider end
+    slider.Idx = idx
+    return slider
+end
+
+-- ==== 09_dropdown.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Dropdown (single, multi, searchable, player and team lists)
+-------------------------------------------------------------------------------------------------------
+local ITEM_H, MAX_ITEMS = 30, 8
+
+local function specialValues(kind, excludeLocal)
+    local values = {}
+    if kind == "Player" then
+        for _, player in ipairs(Players:GetPlayers()) do
+            if not (excludeLocal and player == LocalPlayer) then table.insert(values, player.Name) end
+        end
+    elseif kind == "Team" then
+        for _, team in ipairs(Teams:GetTeams()) do table.insert(values, team.Name) end
+    end
+    table.sort(values, function(a, b) return string.lower(a) < string.lower(b) end)
+    return values
+end
+
+function Container:AddDropdown(idx, info)
+    info = info or {}
+    local dropdown = Fable.Element("Dropdown", {
+        Text = info.Text and tostring(info.Text) or nil,
+        Values = {},
+        DisabledValues = {},
+        Multi = info.Multi == true,
+        AllowNull = info.AllowNull == true,
+        Searchable = info.Searchable == true,
+        SpecialType = info.SpecialType,
+        Disabled = info.Disabled == true,
+        Tooltip = info.Tooltip,
+        DisabledTooltip = info.DisabledTooltip,
+        Callback = info.Callback,
+        FormatDisplayValue = info.FormatDisplayValue,
+        MaxVisibleDropdownItems = tonumber(info.MaxVisibleDropdownItems) or MAX_ITEMS,
+        Visible = info.Visible,
+    })
+    if dropdown.SpecialType then
+        dropdown.Values = specialValues(dropdown.SpecialType, info.ExcludeLocalPlayer == true)
+    else
+        for _, value in ipairs(info.Values or {}) do table.insert(dropdown.Values, value) end
+    end
+    for _, value in ipairs(info.DisabledValues or {}) do dropdown.DisabledValues[value] = true end
+    dropdown.Value = dropdown.Multi and {} or nil
+
+    local hasLabel = dropdown.Text ~= nil and dropdown.Text ~= ""
+    local row = Fable.NewRow(self, hasLabel and 56 or 32, dropdown)
+
+    local label
+    if hasLabel then
+        label = Text({ Size = UDim2.new(1, 0, 0, 20), Text = dropdown.Text, TextTruncate = Enum.TextTruncate.AtEnd, Parent = row })
+    end
+    local field = Create("Frame", {
+        Name = "Field",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 32),
+        BorderSizePixel = 0,
+        Parent = row,
+    })
+    Corner(field, 7)
+    local fieldStroke = Stroke(field, "Border")
+    local display = Text({
+        Position = UDim2.fromOffset(11, 0),
+        Size = UDim2.new(1, -36, 1, 0),
+        Text = "",
+        TextSize = 13,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = field,
+    })
+    local chevron = U.Chevron(field, 8, "TextMuted")
+    chevron.AnchorPoint = Vector2.new(1, 0.5)
+    chevron.Position = UDim2.new(1, -10, 0.5, 1)
+    local hit = Hitbox(field, 2)
+    local fill = U.HoverFill(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
+    dropdown.Label, dropdown.Field, dropdown.Display = label, field, display
+
+    -- Popup list --------------------------------------------------------------------------------
+    local panel = Fable.Panel({ Name = "DropdownList", Clip = true })
+    Padding(panel, 4, 4, 4, 4)
+    local searchBox
+    local listTop = 0
+    if dropdown.Searchable then
+        local searchFrame = Create("Frame", {
+            Size = UDim2.new(1, 0, 0, 30),
+            BorderSizePixel = 0,
+            ZIndex = 101,
+            Parent = panel,
+        })
+        Theme.Bind(searchFrame, { BackgroundColor3 = "Elevated" })
+        Corner(searchFrame, 6)
+        searchBox = Text({
+            Class = "TextBox",
+            Position = UDim2.fromOffset(9, 0),
+            Size = UDim2.new(1, -18, 1, 0),
+            Text = "",
+            PlaceholderText = "Search…",
+            ClearTextOnFocus = false,
+            TextSize = 13,
+            ZIndex = 102,
+            Parent = searchFrame,
+        })
+        Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
+        listTop = 34
+    end
+    local list = Create("ScrollingFrame", {
+        Position = UDim2.fromOffset(0, listTop),
+        Size = UDim2.new(1, 0, 1, -listTop),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Theme.Bind(list, { ScrollBarImageColor3 = "BorderStrong" })
+    List(list, 1)
+    local empty = Text({
+        Size = UDim2.new(1, 0, 0, ITEM_H),
+        Text = "No results",
+        TextSize = 13,
+        Color = "TextFaint",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Visible = false,
+        ZIndex = 102,
+        LayoutOrder = 100000,
+        Parent = list,
+    })
+
+    local items = {}
+
+    local function isSelected(value)
+        if dropdown.Multi then return dropdown.Value[value] == true end
+        return dropdown.Value == value
+    end
+
+    local function paintItem(item)
+        local selected = isSelected(item.Value)
+        local disabled = dropdown.DisabledValues[item.Value] == true
+        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "Accent" or "Text") })
+        item.Check.Visible = selected
+        item.Frame.BackgroundTransparency = item.Hovered and not disabled and 0 or 1
+    end
+
+    local function displayText()
+        if dropdown.FormatDisplayValue then
+            local ok, result = pcall(dropdown.FormatDisplayValue, dropdown, dropdown.Value)
+            if ok and result ~= nil then return tostring(result), true end
+        end
+        if dropdown.Multi then
+            local chosen = {}
+            for _, value in ipairs(dropdown.Values) do
+                if dropdown.Value[value] then table.insert(chosen, tostring(value)) end
+            end
+            if #chosen == 0 then return "None", false end
+            return table.concat(chosen, ", "), true
+        end
+        if dropdown.Value == nil then return "Select…", false end
+        return tostring(dropdown.Value), true
+    end
+
+    local function paint()
+        local text, chosen = displayText()
+        display.Text = text
+        Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
+        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
+        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent" or "Border" })
+        for _, item in ipairs(items) do paintItem(item) end
+    end
+
+    local function select(value)
+        if dropdown.DisabledValues[value] then return end
+        if dropdown.Multi then
+            local nextValue = {}
+            for key, flag in pairs(dropdown.Value) do nextValue[key] = flag end
+            if nextValue[value] then nextValue[value] = nil else nextValue[value] = true end
+            dropdown:SetValue(nextValue)
+        else
+            if dropdown.Value == value then
+                if dropdown.AllowNull then dropdown:SetValue(nil) end
+            else
+                dropdown:SetValue(value)
+            end
+            Fable.Popup.Close()
+        end
+    end
+
+    local function filter()
+        local query = searchBox and string.lower(searchBox.Text) or ""
+        local shown = 0
+        for _, item in ipairs(items) do
+            local visible = query == "" or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
+            item.Frame.Visible = visible
+            if visible then shown = shown + 1 end
+        end
+        empty.Visible = shown == 0
+        return shown
+    end
+
+    local function sizePanel()
+        local shown = math.max(1, math.min(filter(), dropdown.MaxVisibleDropdownItems))
+        local height = shown * (ITEM_H + 1) + 8 + listTop
+        panel.Size = UDim2.fromOffset(field.AbsoluteSize.X / Library.DPIScale, height)
+    end
+
+    local function rebuild()
+        for _, item in ipairs(items) do item.Frame:Destroy() end
+        table.clear(items)
+        for index, value in ipairs(dropdown.Values) do
+            local frame = Create("Frame", {
+                Name = tostring(value),
+                Size = UDim2.new(1, 0, 0, ITEM_H),
+                BorderSizePixel = 0,
+                BackgroundTransparency = 1,
+                LayoutOrder = index,
+                ZIndex = 102,
+                Parent = list,
+            })
+            Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
+            Corner(frame, 5)
+            local itemLabel = Text({
+                Position = UDim2.fromOffset(10, 0),
+                Size = UDim2.new(1, -36, 1, 0),
+                Text = tostring(value),
+                TextSize = 13,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 103,
+                Parent = frame,
+            })
+            local checkHolder = Box({
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -8, 0.5, 0),
+                Size = UDim2.fromOffset(14, 14),
+                ZIndex = 103,
+                Parent = frame,
+            })
+            local check = U.Check(checkHolder, "Accent")
+            for _, bar in ipairs(check:GetChildren()) do bar.ZIndex = 104 end
+            local itemHit = Hitbox(frame, 105)
+            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false }
+            itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
+            itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
+            itemHit.MouseButton1Click:Connect(function() select(value) end)
+            table.insert(items, item)
+        end
+        paint()
+        if Fable.Popup.IsOpen(panel) then sizePanel() end
+    end
+
+    local function open()
+        if dropdown.Disabled then return end
+        if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
+        if searchBox then searchBox.Text = "" end
+        sizePanel()
+        Fable.Popup.Place(panel, field)
+        Fable.Popup.Open(panel, field, function()
+            Tween(chevron, { Rotation = 0 }, "Fast")
+            paint()
+        end)
+        Tween(chevron, { Rotation = 180 }, "Fast")
+        paint()
+        if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
+    end
+    hit.MouseButton1Click:Connect(open)
+    Fable.AttachTooltip(dropdown, hit)
+    if searchBox then
+        searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+            if Fable.Popup.IsOpen(panel) then sizePanel() end
+        end)
+    end
+
+    -- API ----------------------------------------------------------------------------------------
+    function dropdown:SetValue(value)
+        if self.Multi then
+            local set = {}
+            if typeof(value) == "table" then
+                for key, flag in pairs(value) do
+                    -- Accept both { "A", "B" } and { A = true, B = true }.
+                    if typeof(key) == "number" then
+                        if U.Find(self.Values, flag) then set[flag] = true end
+                    elseif flag == true and U.Find(self.Values, key) then
+                        set[key] = true
+                    end
+                end
+            end
+            self.Value = set
+        else
+            if value ~= nil and not U.Find(self.Values, value) then value = nil end
+            if value == nil and not self.AllowNull and #self.Values > 0 and self.Value ~= nil and U.Find(self.Values, self.Value) then
+                -- A single dropdown that may not be empty keeps its value instead of clearing it.
+                paint()
+                return
+            end
+            if self.Value == value then paint() return end
+            self.Value = value
+        end
+        paint()
+        Fable.Fire(self, self.Value)
+    end
+
+    function dropdown:SetValues(values)
+        self.Values = {}
+        for _, value in ipairs(values or {}) do table.insert(self.Values, value) end
+        if self.Multi then
+            for key in pairs(self.Value) do
+                if not U.Find(self.Values, key) then self.Value[key] = nil end
+            end
+        elseif self.Value ~= nil and not U.Find(self.Values, self.Value) then
+            self.Value = nil
+        end
+        rebuild()
+    end
+
+    function dropdown:AddValues(values)
+        if typeof(values) ~= "table" then values = { values } end
+        for _, value in ipairs(values) do
+            if not U.Find(self.Values, value) then table.insert(self.Values, value) end
+        end
+        rebuild()
+    end
+
+    function dropdown:SetDisabledValues(values)
+        self.DisabledValues = {}
+        for _, value in ipairs(values or {}) do self.DisabledValues[value] = true end
+        paint()
+    end
+
+    function dropdown:GetActiveValues()
+        if not self.Multi then return self.Value ~= nil and 1 or 0 end
+        local active = {}
+        for _, value in ipairs(self.Values) do
+            if self.Value[value] then table.insert(active, value) end
+        end
+        return active
+    end
+
+    function dropdown:SetText(value)
+        self.Text = tostring(value)
+        if label then label.Text = self.Text end
+    end
+
+    function dropdown:SetDisabled(disabled)
+        self.Disabled = disabled == true
+        if self.Disabled and Fable.Popup.IsOpen(panel) then Fable.Popup.Close() end
+        fill.Paint()
+        paint()
+    end
+
+    function dropdown:Refresh()
+        if self.SpecialType then self:SetValues(specialValues(self.SpecialType, info.ExcludeLocalPlayer == true)) end
+    end
+
+    rebuild()
+
+    -- Defaults: an index into Values, a value, or (multi) a list or set of values.
+    local default = info.Default
+    if dropdown.Multi then
+        if typeof(default) == "table" then
+            local set = {}
+            for key, flag in pairs(default) do
+                if typeof(key) == "number" then
+                    local value = typeof(flag) == "number" and dropdown.Values[flag] or flag
+                    if value ~= nil then set[value] = true end
+                elseif flag == true then
+                    set[key] = true
+                end
+            end
+            dropdown.Value = set
+        end
+    else
+        if typeof(default) == "number" and dropdown.Values[default] ~= nil and not U.Find(dropdown.Values, default) then
+            dropdown.Value = dropdown.Values[default]
+        elseif default ~= nil and U.Find(dropdown.Values, default) then
+            dropdown.Value = default
+        end
+    end
+    paint()
+    Theme.OnRefresh(function() paint() end)
+
+    if dropdown.SpecialType then
+        U.Connect(Players.PlayerAdded, function() dropdown:Refresh() end)
+        U.Connect(Players.PlayerRemoving, function() task.defer(function() dropdown:Refresh() end) end)
+    end
+
+    if dropdown.Disabled then dropdown:SetDisabled(true) end
+    if idx then Library.Options[idx] = dropdown end
+    dropdown.Idx = idx
+    return dropdown
+end
+
+-- ==== 10_input.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Input (text box)
+-------------------------------------------------------------------------------------------------------
+function Container:AddInput(idx, info)
+    info = info or {}
+    local input = Fable.Element("Input", {
+        Text = info.Text and tostring(info.Text) or nil,
+        Value = tostring(info.Default or ""),
+        Numeric = info.Numeric == true,
+        Finished = info.Finished == true,
+        AllowEmpty = info.AllowEmpty ~= false,
+        EmptyReset = info.EmptyReset,
+        MaxLength = tonumber(info.MaxLength),
+        Placeholder = info.Placeholder or "",
+        Disabled = info.Disabled == true,
+        Tooltip = info.Tooltip,
+        DisabledTooltip = info.DisabledTooltip,
+        Callback = info.Callback,
+        Visible = info.Visible,
+    })
+
+    local hasLabel = input.Text ~= nil and input.Text ~= ""
+    local row = Fable.NewRow(self, hasLabel and 56 or 32, input)
+    local label
+    if hasLabel then
+        label = Text({ Size = UDim2.new(1, 0, 0, 20), Text = input.Text, TextTruncate = Enum.TextTruncate.AtEnd, Parent = row })
+    end
+    local field = Create("Frame", {
+        Name = "Field",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 32),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        Parent = row,
+    })
+    Theme.Bind(field, { BackgroundColor3 = "Elevated" })
+    Corner(field, 7)
+    local stroke = Stroke(field, "Border")
+    local box = Text({
+        Class = "TextBox",
+        Position = UDim2.fromOffset(11, 0),
+        Size = UDim2.new(1, -22, 1, 0),
+        Text = input.Value,
+        PlaceholderText = input.Placeholder,
+        ClearTextOnFocus = info.ClearTextOnFocus == true,
+        TextSize = 13,
+        TextTruncate = Enum.TextTruncate.None,
+        Parent = field,
+    })
+    Theme.Bind(box, { PlaceholderColor3 = "TextFaint" })
+    input.Label, input.Box, input.Field = label, box, field
+
+    local function clean(text)
+        if input.Numeric then
+            -- Keep one leading minus and one decimal point.
+            local sign = string.sub(text, 1, 1) == "-" and "-" or ""
+            local digits = text:gsub("[^%d%.]", "")
+            local first = string.find(digits, ".", 1, true)
+            if first then
+                digits = string.sub(digits, 1, first) .. string.gsub(string.sub(digits, first + 1), "%.", "")
+            end
+            text = sign .. digits
+        end
+        if input.MaxLength and #text > input.MaxLength then
+            text = string.sub(text, 1, input.MaxLength)
+        end
+        return text
+    end
+
+    local function commit(text)
+        text = clean(text)
+        if text == "" and not input.AllowEmpty then
+            text = input.EmptyReset ~= nil and tostring(input.EmptyReset) or input.Value
+        end
+        box.Text = text
+        if text == input.Value then return end
+        input.Value = text
+        Fable.Fire(input, text)
+    end
+
+    local editing = false
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        local cleaned = clean(box.Text)
+        if cleaned ~= box.Text then
+            box.Text = cleaned
+            return
+        end
+        if editing and not input.Finished then commit(box.Text) end
+    end)
+    box.Focused:Connect(function()
+        if input.Disabled then box:ReleaseFocus() return end
+        editing = true
+        Theme.Bind(stroke, { Color = "Accent" })
+    end)
+    box.FocusLost:Connect(function(enterPressed)
+        editing = false
+        Theme.Bind(stroke, { Color = "Border" })
+        if input.Finished then
+            if enterPressed then commit(box.Text) else box.Text = input.Value end
+        else
+            commit(box.Text)
+        end
+    end)
+    Fable.AttachTooltip(input, field)
+
+    function input:SetValue(value)
+        value = clean(tostring(value or ""))
+        box.Text = value
+        if value == self.Value then return end
+        self.Value = value
+        Fable.Fire(self, value)
+    end
+
+    function input:SetText(value)
+        self.Text = tostring(value)
+        if label then label.Text = self.Text end
+    end
+
+    function input:SetPlaceholder(value)
+        self.Placeholder = tostring(value)
+        box.PlaceholderText = self.Placeholder
+    end
+
+    function input:SetDisabled(disabled)
+        self.Disabled = disabled == true
+        box.TextEditable = not self.Disabled
+        Theme.Bind(box, { TextColor3 = self.Disabled and "TextFaint" or "Text" })
+        if label then Theme.Bind(label, { TextColor3 = self.Disabled and "TextFaint" or "Text" }) end
+        if self.Disabled and box:IsFocused() then box:ReleaseFocus() end
+    end
+
+    if input.Disabled then input:SetDisabled(true) end
+    if idx then Library.Options[idx] = input end
+    input.Idx = idx
+    return input
+end
+
+-- ==== 11_keypicker.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Key picker and the keybind list
+-------------------------------------------------------------------------------------------------------
+local MOUSE_KEYS = {
+    MB1 = Enum.UserInputType.MouseButton1,
+    MB2 = Enum.UserInputType.MouseButton2,
+    MB3 = Enum.UserInputType.MouseButton3,
+}
+
+local SHORT_NAMES = {
+    LeftShift = "LShift", RightShift = "RShift", LeftControl = "LCtrl", RightControl = "RCtrl",
+    LeftAlt = "LAlt", RightAlt = "RAlt", LeftSuper = "LSuper", RightSuper = "RSuper",
+    Return = "Enter", Backspace = "Back", CapsLock = "Caps", PageUp = "PgUp", PageDown = "PgDn",
+    One = "1", Two = "2", Three = "3", Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8",
+    Nine = "9", Zero = "0", Minus = "-", Equals = "=", LeftBracket = "[", RightBracket = "]",
+    Semicolon = ";", Quote = "'", Comma = ",", Period = ".", Slash = "/", BackSlash = "\\",
+    Backquote = "`", Insert = "Ins", Delete = "Del",
+}
+
+function Fable.KeyName(key)
+    if key == nil or key == "" then return "None" end
+    if typeof(key) == "EnumItem" then
+        if key.EnumType == Enum.UserInputType then
+            for name, kind in pairs(MOUSE_KEYS) do
+                if kind == key then return name end
+            end
+            return "None"
+        end
+        return key.Name
+    end
+    return tostring(key)
+end
+
+function Fable.KeyDisplay(name)
+    return SHORT_NAMES[name] or name
+end
+
+function Fable.KeyMatches(input, name)
+    if name == nil or name == "None" then return false end
+    local mouse = MOUSE_KEYS[name]
+    if mouse then return input.UserInputType == mouse end
+    return input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode.Name == name
+end
+
+local function keyFromInput(input)
+    for name, kind in pairs(MOUSE_KEYS) do
+        if input.UserInputType == kind then return name end
+    end
+    if input.UserInputType == Enum.UserInputType.Keyboard then return input.KeyCode.Name end
+    return nil
+end
+
+local function isHeld(name)
+    local mouse = MOUSE_KEYS[name]
+    if mouse then return UserInputService:IsMouseButtonPressed(mouse) end
+    local ok, code = pcall(function() return Enum.KeyCode[name] end)
+    return ok and code ~= nil and UserInputService:IsKeyDown(code)
+end
+
+Fable.KeyPickers = {}
+
+-------------------------------------------------------------------------------------------------------
+-- Keybind list: a small floating panel listing every bound key and whether it is active.
+-------------------------------------------------------------------------------------------------------
+do
+    local frame = Create("Frame", {
+        Name = "Keybinds",
+        Position = UDim2.fromOffset(18, 260),
+        Size = UDim2.fromOffset(210, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 40,
+        Parent = Fable.OverlayLayer,
+    })
+    Theme.Bind(frame, { BackgroundColor3 = "Surface" })
+    Corner(frame, 8)
+    Stroke(frame, "Border")
+    List(frame, 0)
+    local head = Box({ Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 1, Parent = frame })
+    Padding(head, 0, 12, 0, 12)
+    local dot = Create("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(6, 6),
+        BorderSizePixel = 0,
+        Parent = head,
+    })
+    Theme.Bind(dot, { BackgroundColor3 = "Accent" })
+    Corner(dot, 3)
+    Text({
+        Position = UDim2.fromOffset(14, 0),
+        Size = UDim2.new(1, -14, 1, 0),
+        Text = "Keybinds",
+        TextSize = 13,
+        Weight = "SemiBold",
+        Parent = head,
+    })
+    local rule = Create("Frame", { Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = 2, Parent = frame })
+    Theme.Bind(rule, { BackgroundColor3 = "Border" })
+    local body = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 3, Parent = frame })
+    Padding(body, 6, 12, 8, 12)
+    List(body, 2)
+    local none = Text({
+        Size = UDim2.new(1, 0, 0, 22),
+        Text = "No keybinds",
+        TextSize = 12,
+        Color = "TextFaint",
+        LayoutOrder = 100000,
+        Parent = body,
+    })
+    U.Draggable(frame, Hitbox(head, 2))
+
+    Library.KeybindFrame = frame
+    Library.KeybindContainer = body
+    Fable.KeybindNone = none
+end
+
+function Library:UpdateKeybindFrame()
+    local any = false
+    for _, picker in ipairs(Fable.KeyPickers) do
+        local row = picker._listRow
+        if row then
+            local show = not picker.NoUI and picker.Value ~= "None" and picker.Value ~= nil
+            if picker.Mode == "Toggle" and picker.SyncToggleState and not self.ShowToggleFrameInKeybinds then show = false end
+            row.Visible = show
+            if show then
+                any = true
+                local active = picker:GetState()
+                row.Name = picker.Text
+                picker._listName.Text = picker.Text
+                picker._listKey.Text = Fable.KeyDisplay(picker.Value) .. "  ·  " .. string.lower(picker.Mode)
+                Theme.Bind(picker._listName, { TextColor3 = active and "Text" or "TextMuted" })
+                Theme.Bind(picker._listKey, { TextColor3 = active and "Accent" or "TextFaint" })
+            end
+        end
+    end
+    Fable.KeybindNone.Visible = not any
+end
+
+-------------------------------------------------------------------------------------------------------
+-- KeyPicker: attached to a toggle or label row via :AddKeyPicker(idx, info)
+-------------------------------------------------------------------------------------------------------
+function Fable.KeyPicker(parent, strip, idx, info)
+    info = info or {}
+    local picker = {
+        Type = "KeyPicker",
+        Text = tostring(info.Text or parent.Text or idx or "Keybind"),
+        Value = Fable.KeyName(info.Default) ,
+        Mode = info.Mode or "Toggle",
+        Modes = info.Modes or { "Always", "Toggle", "Hold" },
+        SyncToggleState = info.SyncToggleState == true and parent.Type == "Toggle",
+        NoUI = info.NoUI == true,
+        Callback = info.Callback,
+        ChangedCallback = info.ChangedCallback,
+        Clicked = info.Clicked,
+        Toggled = false,
+        Parent = parent,
+        Idx = idx,
+    }
+    if picker.SyncToggleState then picker.Toggled = parent.Value == true end
+    if parent.Addons then table.insert(parent.Addons, picker) end
+
+    -- Chip ---------------------------------------------------------------------------------------
+    local chip = Create("Frame", {
+        Name = "KeyPicker",
+        Size = UDim2.fromOffset(32, 22),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BorderSizePixel = 0,
+        LayoutOrder = 1,
+        Visible = not picker.NoUI,
+        Parent = strip,
+    })
+    Corner(chip, 6)
+    local chipStroke = Stroke(chip, "Border")
+    Create("UISizeConstraint", { MinSize = Vector2.new(32, 22), Parent = chip })
+    local chipLabel = Text({
+        Size = UDim2.fromScale(0, 1),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Text = "",
+        TextSize = 12,
+        Weight = "Mono",
+        Color = "TextMuted",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Parent = chip,
+    })
+    chipLabel.FontFace = Fable.Fonts.Mono
+    Padding(chipLabel, 0, 8, 0, 8)
+    local chipHit = Hitbox(chip, 3)
+    local fill = U.HoverFill(chip, chipHit, { "Elevated", "Hover", "Pressed" })
+
+    -- Mode menu (right click) -------------------------------------------------------------------
+    local menu = Fable.Panel({ Name = "KeyModes", Size = UDim2.fromOffset(120, 8 + #picker.Modes * 28) })
+    Padding(menu, 4, 4, 4, 4)
+    List(menu, 0)
+    local modeRows = {}
+    for index, mode in ipairs(picker.Modes) do
+        local option = Create("Frame", {
+            Name = mode,
+            Size = UDim2.new(1, 0, 0, 28),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            LayoutOrder = index,
+            ZIndex = 101,
+            Parent = menu,
+        })
+        Theme.Bind(option, { BackgroundColor3 = "Elevated" })
+        Corner(option, 5)
+        local optionLabel = Text({
+            Position = UDim2.fromOffset(10, 0),
+            Size = UDim2.new(1, -20, 1, 0),
+            Text = mode,
+            TextSize = 13,
+            ZIndex = 102,
+            Parent = option,
+        })
+        local optionHit = Hitbox(option, 103)
+        optionHit.MouseEnter:Connect(function() option.BackgroundTransparency = 0 end)
+        optionHit.MouseLeave:Connect(function() option.BackgroundTransparency = 1 end)
+        optionHit.MouseButton1Click:Connect(function()
+            picker:SetValue({ picker.Value, mode })
+            Fable.Popup.Close()
+        end)
+        modeRows[mode] = optionLabel
+    end
+
+    -- Keybind list row --------------------------------------------------------------------------
+    if not picker.NoUI then
+        local listRow = Box({ Size = UDim2.new(1, 0, 0, 22), Visible = false, Parent = Library.KeybindContainer })
+        picker._listName = Text({
+            Size = UDim2.new(1, -86, 1, 0),
+            Text = picker.Text,
+            TextSize = 13,
+            Color = "TextMuted",
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = listRow,
+        })
+        picker._listKey = Text({
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.fromScale(1, 0),
+            Size = UDim2.new(0, 84, 1, 0),
+            Text = "",
+            TextSize = 12,
+            Color = "TextFaint",
+            TextXAlignment = Enum.TextXAlignment.Right,
+            Parent = listRow,
+        })
+        picker._listRow = listRow
+    end
+
+    local listening = false
+
+    local function paint()
+        chipLabel.Text = listening and "···" or Fable.KeyDisplay(picker.Value)
+        Theme.Bind(chipStroke, { Color = listening and "Accent" or "Border" })
+        Theme.Bind(chipLabel, { TextColor3 = listening and "Accent" or "TextMuted" })
+        for mode, rowLabel in pairs(modeRows) do
+            Theme.Bind(rowLabel, { TextColor3 = mode == picker.Mode and "Accent" or "Text" })
+        end
+    end
+
+    function picker:GetState()
+        if self.Mode == "Always" then return true end
+        if self.Mode == "Hold" then
+            if self.Value == "None" then return false end
+            return isHeld(self.Value)
+        end
+        return self.Toggled
+    end
+
+    function picker:SetValue(data)
+        local key, mode = data, nil
+        if typeof(data) == "table" then key, mode = data[1], data[2] end
+        local name = Fable.KeyName(key)
+        local changed = name ~= self.Value
+        self.Value = name
+        if mode and U.Find(self.Modes, mode) then self.Mode = mode end
+        paint()
+        Library:UpdateKeybindFrame()
+        if changed then
+            Library:SafeCallback(self.ChangedCallback, name)
+            Library:SafeCallback(self.Changed, name)
+        end
+    end
+
+    function picker:OnClick(fn) self.Clicked = fn end
+    function picker:OnChanged(fn) self.Changed = fn end
+    function picker:SetText(value)
+        self.Text = tostring(value)
+        Library:UpdateKeybindFrame()
+    end
+
+    chipHit.MouseButton1Click:Connect(function()
+        if listening or Library.Unloaded then return end
+        listening = true
+        paint()
+        -- Defer so the click that started listening is not taken as the new key.
+        task.defer(function()
+            local connection
+            connection = UserInputService.InputBegan:Connect(function(input)
+                local name = keyFromInput(input)
+                if not name then return end
+                connection:Disconnect()
+                listening = false
+                if input.KeyCode == Enum.KeyCode.Escape then
+                    paint()
+                    return
+                end
+                if input.KeyCode == Enum.KeyCode.Backspace then name = "None" end
+                picker:SetValue({ name, picker.Mode })
+            end)
+            table.insert(Library.Signals, connection)
+        end)
+    end)
+    chipHit.MouseButton2Click:Connect(function()
+        if Fable.Popup.IsOpen(menu) then Fable.Popup.Close() return end
+        Fable.Popup.Place(menu, chip, 120)
+        Fable.Popup.Open(menu, chip)
+        paint()
+    end)
+    Tooltip.Attach(chipHit, function() return "Click to rebind  ·  right-click for mode" end)
+
+    -- Global input: run the bound behaviour.
+    U.Connect(UserInputService.InputBegan, function(input, processed)
+        if Library.Unloaded or listening then return end
+        if not Fable.KeyMatches(input, picker.Value) then return end
+        if processed and UserInputService:GetFocusedTextBox() then return end
+        if picker.Mode == "Toggle" then
+            if picker.SyncToggleState then
+                parent:SetValue(not parent.Value)
+                picker.Toggled = parent.Value
+            else
+                picker.Toggled = not picker.Toggled
+            end
+            Library:SafeCallback(picker.Callback, picker.Toggled)
+        elseif picker.Mode == "Hold" then
+            Library:SafeCallback(picker.Callback, true)
+        end
+        Library:SafeCallback(picker.Clicked, picker.Toggled)
+        Library:UpdateKeybindFrame()
+    end)
+    U.Connect(UserInputService.InputEnded, function(input)
+        if Library.Unloaded or picker.Mode ~= "Hold" then return end
+        if Fable.KeyMatches(input, picker.Value) then
+            Library:SafeCallback(picker.Callback, false)
+            Library:UpdateKeybindFrame()
+        end
+    end)
+
+    paint()
+    table.insert(Fable.KeyPickers, picker)
+    Library:UpdateKeybindFrame()
+    if idx then Library.Options[idx] = picker end
+    return picker
+end
+
+-- ==== 12_colorpicker.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Colour picker: a swatch on the row, a popover with saturation/value field, hue and alpha bars, hex
+-------------------------------------------------------------------------------------------------------
+local PICKER_W = 236
+local FIELD_H = 150
+
+local function hueSequence()
+    local points = {}
+    for index = 0, 6 do
+        local alpha = index / 6
+        table.insert(points, ColorSequenceKeypoint.new(alpha, Color3.fromHSV(alpha == 1 and 0.999 or alpha, 1, 1)))
+    end
+    return ColorSequence.new(points)
+end
+
+local function toHex(color)
+    return string.format("#%02X%02X%02X",
+        math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5))
+end
+
+function Fable.ColorPicker(parent, strip, idx, info)
+    info = info or {}
+    local default = typeof(info.Default) == "Color3" and info.Default or Color3.new(1, 1, 1)
+    local picker = {
+        Type = "ColorPicker",
+        Title = tostring(info.Title or info.Text or parent.Text or "Colour"),
+        Value = default,
+        Transparency = tonumber(info.Transparency) or 0,
+        HasAlpha = info.Transparency ~= nil,
+        Callback = info.Callback,
+        Parent = parent,
+        Idx = idx,
+    }
+    picker.Hue, picker.Sat, picker.Vib = default:ToHSV()
+    if parent.Addons then table.insert(parent.Addons, picker) end
+
+    -- Swatch -------------------------------------------------------------------------------------
+    local swatch = Create("Frame", {
+        Name = "ColorPicker",
+        Size = UDim2.fromOffset(32, 22),
+        BorderSizePixel = 0,
+        LayoutOrder = 2,
+        BackgroundColor3 = default,
+        Parent = strip,
+    })
+    Corner(swatch, 6)
+    local swatchStroke = Stroke(swatch, "BorderStrong")
+    local swatchHit = Hitbox(swatch, 3)
+
+    -- Popover ------------------------------------------------------------------------------------
+    local height = 12 + 18 + 8 + FIELD_H + 10 + 12 + (picker.HasAlpha and 22 or 0) + 10 + 30 + 12
+    local panel = Fable.Panel({ Name = "ColorPicker", Size = UDim2.fromOffset(PICKER_W, height) })
+    Padding(panel, 12, 12, 12, 12)
+
+    Text({
+        Size = UDim2.new(1, 0, 0, 18),
+        Text = picker.Title,
+        TextSize = 13,
+        Weight = "SemiBold",
+        ZIndex = 101,
+        Parent = panel,
+    })
+
+    local field = Create("Frame", {
+        Position = UDim2.fromOffset(0, 26),
+        Size = UDim2.new(1, 0, 0, FIELD_H),
+        BorderSizePixel = 0,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Corner(field, 6)
+    local whiteLayer = Create("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = 102,
+        Parent = field,
+    })
+    Corner(whiteLayer, 6)
+    Create("UIGradient", {
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
+        Parent = whiteLayer,
+    })
+    local blackLayer = Create("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BorderSizePixel = 0,
+        ZIndex = 103,
+        Parent = field,
+    })
+    Corner(blackLayer, 6)
+    Create("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }),
+        Parent = blackLayer,
+    })
+    local fieldCursor = Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundTransparency = 1,
+        ZIndex = 105,
+        Parent = field,
+    })
+    Corner(fieldCursor, 6)
+    Create("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = fieldCursor })
+    local fieldHit = Hitbox(field, 106)
+
+    local function bar(y, name)
+        local frame = Create("Frame", {
+            Name = name,
+            Position = UDim2.fromOffset(0, y),
+            Size = UDim2.new(1, 0, 0, 12),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 101,
+            Parent = panel,
+        })
+        Corner(frame, 6)
+        local cursor = Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+            Size = UDim2.fromOffset(14, 14),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 103,
+            Parent = frame,
+        })
+        Corner(cursor, 7)
+        Create("UIStroke", { Color = Color3.fromRGB(20, 20, 22), Thickness = 1, Transparency = 0.5, Parent = cursor })
+        return frame, cursor, Hitbox(frame, 104)
+    end
+
+    local hueY = 26 + FIELD_H + 10
+    local hueBar, hueCursor, hueHit = bar(hueY, "Hue")
+    Create("UIGradient", { Color = hueSequence(), Parent = hueBar })
+
+    local alphaBar, alphaCursor, alphaHit, alphaGradient
+    if picker.HasAlpha then
+        alphaBar, alphaCursor, alphaHit = bar(hueY + 22, "Alpha")
+        alphaGradient = Create("UIGradient", {
+            Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
+            Parent = alphaBar,
+        })
+    end
+
+    local footerY = hueY + 22 + (picker.HasAlpha and 22 or 0)
+    local preview = Create("Frame", {
+        Position = UDim2.fromOffset(0, footerY),
+        Size = UDim2.fromOffset(30, 30),
+        BorderSizePixel = 0,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Corner(preview, 6)
+    Stroke(preview, "BorderStrong")
+    local hexFrame = Create("Frame", {
+        Position = UDim2.fromOffset(38, footerY),
+        Size = UDim2.new(1, -38, 0, 30),
+        BorderSizePixel = 0,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Theme.Bind(hexFrame, { BackgroundColor3 = "Elevated" })
+    Corner(hexFrame, 6)
+    local hexStroke = Stroke(hexFrame, "Border")
+    local hexBox = Text({
+        Class = "TextBox",
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -20, 1, 0),
+        Text = "",
+        TextSize = 13,
+        Weight = "Mono",
+        ClearTextOnFocus = false,
+        ZIndex = 102,
+        Parent = hexFrame,
+    })
+    hexBox.FontFace = Fable.Fonts.Mono
+
+    local function paint()
+        local color = Color3.fromHSV(picker.Hue, picker.Sat, picker.Vib)
+        picker.Value = color
+        swatch.BackgroundColor3 = color
+        swatch.BackgroundTransparency = picker.Transparency
+        field.BackgroundColor3 = Color3.fromHSV(picker.Hue, 1, 1)
+        fieldCursor.Position = UDim2.fromScale(picker.Sat, 1 - picker.Vib)
+        hueCursor.Position = UDim2.fromScale(picker.Hue, 0.5)
+        hueCursor.BackgroundColor3 = Color3.fromHSV(picker.Hue, 1, 1)
+        preview.BackgroundColor3 = color
+        preview.BackgroundTransparency = picker.Transparency
+        if alphaBar then
+            alphaBar.BackgroundColor3 = color
+            alphaCursor.Position = UDim2.fromScale(picker.Transparency, 0.5)
+        end
+        if not hexBox:IsFocused() then
+            local text = toHex(color)
+            if picker.HasAlpha then text = text .. "  " .. math.floor((1 - picker.Transparency) * 100 + 0.5) .. "%" end
+            hexBox.Text = text
+        end
+    end
+
+    local function changed()
+        paint()
+        Fable.Fire(picker, picker.Value, picker.Transparency)
+    end
+
+    -- Dragging on the field and bars.
+    local dragging = nil
+    local function update(point)
+        if dragging == "field" then
+            local pos, size = field.AbsolutePosition, field.AbsoluteSize
+            picker.Sat = U.Clamp((point.X - pos.X) / size.X, 0, 1)
+            picker.Vib = 1 - U.Clamp((point.Y - pos.Y) / size.Y, 0, 1)
+        elseif dragging == "hue" then
+            local pos, size = hueBar.AbsolutePosition, hueBar.AbsoluteSize
+            picker.Hue = U.Clamp((point.X - pos.X) / size.X, 0, 0.999)
+        elseif dragging == "alpha" then
+            local pos, size = alphaBar.AbsolutePosition, alphaBar.AbsoluteSize
+            picker.Transparency = U.Round(U.Clamp((point.X - pos.X) / size.X, 0, 1), 2)
+        else
+            return
+        end
+        changed()
+    end
+    local function begin(kind)
+        return function(input)
+            if not U.IsPointer(input) then return end
+            dragging = kind
+            update(Vector2.new(input.Position.X, input.Position.Y))
+        end
+    end
+    fieldHit.InputBegan:Connect(begin("field"))
+    hueHit.InputBegan:Connect(begin("hue"))
+    if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
+    U.Connect(UserInputService.InputChanged, function(input)
+        if dragging and U.IsMove(input) then update(Vector2.new(input.Position.X, input.Position.Y)) end
+    end)
+    U.Connect(UserInputService.InputEnded, function(input)
+        if U.IsPointer(input) then dragging = nil end
+    end)
+
+    hexBox.Focused:Connect(function() Theme.Bind(hexStroke, { Color = "Accent" }) end)
+    hexBox.FocusLost:Connect(function()
+        Theme.Bind(hexStroke, { Color = "Border" })
+        local code = string.match(hexBox.Text, "#?(%x%x%x%x%x%x)")
+        if code then
+            local ok, color = pcall(Color3.fromHex, code)
+            if ok and color then
+                picker.Hue, picker.Sat, picker.Vib = color:ToHSV()
+                changed()
+                return
+            end
+        end
+        paint()
+    end)
+
+    swatchHit.MouseButton1Click:Connect(function()
+        if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
+        Fable.Popup.Place(panel, swatch, PICKER_W)
+        Fable.Popup.Open(panel, swatch, function() Theme.Bind(swatchStroke, { Color = "BorderStrong" }) end)
+        Theme.Bind(swatchStroke, { Color = "Accent" })
+    end)
+    Tooltip.Attach(swatchHit, function() return toHex(picker.Value) end)
+
+    -- API ----------------------------------------------------------------------------------------
+    -- SetValue takes an HSV table { h, s, v } (Linoria/Obsidian) or a Color3, plus an optional transparency.
+    function picker:SetValue(value, transparency)
+        if typeof(value) == "Color3" then
+            self.Hue, self.Sat, self.Vib = value:ToHSV()
+        elseif typeof(value) == "table" then
+            self.Hue, self.Sat, self.Vib = value[1] or self.Hue, value[2] or self.Sat, value[3] or self.Vib
+        end
+        if tonumber(transparency) then self.Transparency = tonumber(transparency) end
+        changed()
+    end
+
+    function picker:SetValueRGB(color, transparency)
+        self:SetValue(color, transparency)
+    end
+
+    function picker:OnChanged(fn)
+        self.Changed = fn
+        Library:SafeCallback(fn, self.Value, self.Transparency)
+    end
+
+    paint()
+    if idx then Library.Options[idx] = picker end
+    return picker
+end
+
+-- ==== 13_notify.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Notifications
+-------------------------------------------------------------------------------------------------------
+local NOTIFY_W = 300
+
+local notifyStack = Box({
+    Name = "Stack",
+    AnchorPoint = Vector2.new(1, 1),
+    Position = UDim2.new(1, -18, 1, -18),
+    Size = UDim2.fromOffset(NOTIFY_W, 0),
+    AutomaticSize = Enum.AutomaticSize.Y,
+    Parent = Fable.NotifyLayer,
+})
+local notifyLayout = List(notifyStack, 8)
+notifyLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+Fable.NotifyStack = notifyStack
+
+function Library:SetNotifySide(side)
+    self.NotifySide = side == "Left" and "Left" or "Right"
+    local left = self.NotifySide == "Left"
+    notifyStack.AnchorPoint = Vector2.new(left and 0 or 1, 1)
+    notifyStack.Position = left and UDim2.new(0, 18, 1, -18) or UDim2.new(1, -18, 1, -18)
+    notifyLayout.HorizontalAlignment = left and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Right
+end
+
+-- Library:Notify("text", seconds) or Library:Notify({ Title, Description, Time, SoundId })
+-- Time may also be an Instance: the toast stays until that instance is destroyed.
+function Library:Notify(a, b)
+    if self.Unloaded then return end
+    local info = typeof(a) == "table" and a or { Description = tostring(a), Time = b }
+    local title = info.Title and tostring(info.Title) or nil
+    local description = info.Description and tostring(info.Description) or (info.Text and tostring(info.Text)) or ""
+    local duration = info.Time or 5
+
+    local holder = Box({ Size = UDim2.fromOffset(NOTIFY_W, 0), AutomaticSize = Enum.AutomaticSize.Y, ClipsDescendants = false, Parent = notifyStack })
+    holder.LayoutOrder = -math.floor(os.clock() * 1000)
+    local card = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Position = UDim2.fromOffset(self.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30, 0),
+        BorderSizePixel = 0,
+        Parent = holder,
+    })
+    Theme.Bind(card, { BackgroundColor3 = "Surface" })
+    Corner(card, 9)
+    Stroke(card, "Border")
+    local body = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = card })
+    Padding(body, 12, 14, 14, 14)
+    List(body, 3)
+
+    if title then
+        Text({ Size = UDim2.new(1, 0, 0, 18), Text = title, TextSize = 14, Weight = "SemiBold", LayoutOrder = 1, Parent = body })
+    end
+    if description ~= "" then
+        Text({
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            Text = description,
+            TextSize = 13,
+            TextWrapped = true,
+            Color = title and "TextMuted" or "Text",
+            LayoutOrder = 2,
+            Parent = body,
+        })
+    end
+
+    local progress = Create("Frame", {
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 9, 1, 0),
+        Size = UDim2.new(1, -18, 0, 2),
+        BorderSizePixel = 0,
+        Parent = card,
+    })
+    Theme.Bind(progress, { BackgroundColor3 = "Accent" })
+    progress.Name = "Progress"
+
+    if info.SoundId then
+        pcall(function()
+            local sound = Create("Sound", { SoundId = "rbxassetid://" .. tostring(info.SoundId):gsub("%D", ""), Volume = 2, Parent = ScreenGui })
+            sound:Play()
+            task.delay(4, function() sound:Destroy() end)
+        end)
+    end
+
+    local notification = { Holder = holder, Card = card }
+    local closed = false
+    function notification:Destroy()
+        if closed then return end
+        closed = true
+        local away = Library.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
+        local tween = Tween(card, { Position = UDim2.fromOffset(away, 0) }, "Base")
+        tween.Completed:Connect(function() holder:Destroy() end)
+    end
+    notification.Close = notification.Destroy
+
+    Tween(card, { Position = UDim2.new() }, "Slow")
+    if typeof(duration) == "Instance" then
+        progress.Visible = false
+        duration.Destroying:Connect(function() notification:Destroy() end)
+    else
+        duration = tonumber(duration) or 5
+        Tween(progress, { Size = UDim2.new(0, 0, 0, 2) }, TweenInfo.new(duration, Enum.EasingStyle.Linear))
+        task.delay(duration, function() notification:Destroy() end)
+    end
+    return notification
+end
+
+-- ==== 14_api.lua ====
+-------------------------------------------------------------------------------------------------------
+-- Library API
+-------------------------------------------------------------------------------------------------------
+Library.Themes = Theme.Presets
+Library.ThemeOrder = Theme.Order
+Library.Theme = Theme.Current
+Library.Scheme = Theme.SchemeFromTokens()
+Library.FontFamily = "BuilderSans"
+Library.Registry = Theme.Registry
+
+-- Small preferences file so the chosen theme survives a rejoin. No-ops without executor file functions.
+local PREFS_FOLDER, PREFS_FILE = "FableUI", "FableUI/prefs.json"
+local function hasFiles()
+    return typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+end
+function Fable.LoadPrefs()
+    if not hasFiles() then return {} end
+    local ok, data = pcall(function()
+        if not isfile(PREFS_FILE) then return {} end
+        return HttpService:JSONDecode(readfile(PREFS_FILE))
+    end)
+    return ok and typeof(data) == "table" and data or {}
+end
+function Fable.SavePrefs(changes)
+    if not hasFiles() then return end
+    pcall(function()
+        if typeof(isfolder) == "function" and typeof(makefolder) == "function" and not isfolder(PREFS_FOLDER) then
+            makefolder(PREFS_FOLDER)
+        end
+        local prefs = Fable.LoadPrefs()
+        for key, value in pairs(changes) do prefs[key] = value end
+        writefile(PREFS_FILE, HttpService:JSONEncode(prefs))
+    end)
+end
+
+function Library:Toggle(value)
+    if self.Unloaded or not self.Window then return end
+    if value == nil then value = not self.Toggled end
+    self.Toggled = value == true
+    self.Window:_setVisible(self.Toggled)
+end
+
+function Library:SetTheme(name, remember)
+    local preset = Theme.Presets[name]
+    if not preset or self.Unloaded then return false end
+    Theme.Current = name
+    self.Theme = name
+    Theme.Apply(preset, true)
+    self.Scheme = Theme.SchemeFromTokens()
+    self:UpdateKeybindFrame()
+    if remember ~= false then Fable.SavePrefs({ Theme = name }) end
+    if self.Window and self.Window.OnThemeChanged then self:SafeCallback(self.Window.OnThemeChanged, name) end
+    return true
+end
+
+-- Registers a theme of your own: seven base colours (Background, Surface, Elevated, Border, Text,
+-- Accent, Danger) or an Obsidian scheme table.
+function Library:AddTheme(name, colors)
+    Theme.Presets[name] = Theme.BaseFromScheme(colors)
+    if not U.Find(Theme.Order, name) then table.insert(Theme.Order, name) end
+    return Theme.Presets[name]
+end
+
+function Library:ApplyScheme(scheme)
+    if typeof(scheme) ~= "table" then return false end
+    Theme.Apply(Theme.BaseFromScheme(scheme), true)
+    self.Scheme = Theme.SchemeFromTokens()
+    self:UpdateKeybindFrame()
+    return true
+end
+
+function Library:GetScheme()
+    local copy = {}
+    for _, key in ipairs({ "Background", "Surface", "Elevated", "Border", "Text", "Accent", "Danger", "SliderStart", "SliderEnd" }) do
+        copy[key] = Theme.Tokens[key]
+    end
+    for schemeKey, token in pairs(Theme.SchemeKeys) do copy[schemeKey] = Theme.Tokens[token] end
+    return copy
+end
+
+-- Obsidian scripts edit Library.Scheme and then call this.
+function Library:UpdateColorsUsingRegistry()
+    self:ApplyScheme(self.Scheme)
+end
+
+-- Accent only, keeping the rest of the theme. FishyUI's gradient call lands here too: the first colour
+-- of the sequence becomes the accent.
+function Library:SetAccent(color)
+    if typeof(color) ~= "Color3" then return false end
+    local base = self:GetScheme()
+    base.Accent = color
+    base.AccentColor = color
+    return self:ApplyScheme(base)
+end
+
+function Library:SetAccentGradient(sequence)
+    if typeof(sequence) == "ColorSequence" then
+        return self:SetAccent(sequence.Keypoints[1].Value)
+    elseif typeof(sequence) == "Color3" then
+        return self:SetAccent(sequence)
+    end
+    return false
+end
+
+-- Accepts an Enum.Font, a Font, a family asset path, or a family name such as "Gotham".
+function Library:SetFont(font)
+    local family
+    if typeof(font) == "EnumItem" then
+        family = Font.fromEnum(font).Family
+    elseif typeof(font) == "Font" then
+        family = font.Family
+    elseif typeof(font) == "string" then
+        if font:find("rbxasset", 1, true) then
+            family = font
+        else
+            local ok, enumFont = pcall(function() return Enum.Font[font] end)
+            if ok and enumFont then family = Font.fromEnum(enumFont).Family end
+        end
+    end
+    if not family then return false end
+    U.SetFamily(family)
+    self.FontFamily = typeof(font) == "string" and font or tostring(family)
+    self.Scheme.Font = Fable.Fonts.Regular
+    return true
+end
+
+function Library:SetFontFamily(name)
+    return self:SetFont(name)
+end
+
+function Library:SetDPIScale(percent)
+    percent = tonumber(percent) or 100
+    if percent > 5 then percent = percent / 100 end
+    self.DPIScale = percent
+    if self.Window then
+        self.Window:_rescale()
+    else
+        Fable.WindowScale.Scale, Fable.OverlayScale.Scale, Fable.NotifyScale.Scale = percent, percent, percent
+    end
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Watermark: a small chip in the top-left corner (Linoria parity)
+-------------------------------------------------------------------------------------------------------
+do
+    local chip = Create("Frame", {
+        Name = "Watermark",
+        Position = UDim2.fromOffset(18, 18),
+        Size = UDim2.fromOffset(0, 30),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 30,
+        Parent = Fable.OverlayLayer,
+    })
+    Theme.Bind(chip, { BackgroundColor3 = "Surface" })
+    Corner(chip, 8)
+    Stroke(chip, "Border")
+    Padding(chip, 0, 12, 0, 12)
+    local layout = List(chip, 8, Enum.FillDirection.Horizontal)
+    layout.VerticalAlignment = Enum.VerticalAlignment.Center
+    local dot = Create("Frame", { Size = UDim2.fromOffset(6, 6), BorderSizePixel = 0, LayoutOrder = 1, Parent = chip })
+    Theme.Bind(dot, { BackgroundColor3 = "Accent" })
+    Corner(dot, 3)
+    local label = Text({
+        Size = UDim2.fromOffset(0, 30),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Text = "",
+        TextSize = 13,
+        Weight = "Medium",
+        LayoutOrder = 2,
+        Parent = chip,
+    })
+    U.Draggable(chip, Hitbox(chip, 31))
+    Library.Watermark = chip
+    Library.WatermarkText = label
+end
+
+function Library:SetWatermark(text)
+    self.WatermarkText.Text = tostring(text)
+end
+
+function Library:SetWatermarkVisibility(visible)
+    self.Watermark.Visible = visible == true
+end
+
+-------------------------------------------------------------------------------------------------------
+-- FishyUI parity: these exist so a FishyUI script runs unchanged. FableUI has no sound design,
+-- custom cursors or translations, so they accept the call and do nothing visible.
+-------------------------------------------------------------------------------------------------------
+function Library:SetLanguage() return true end
+function Library:T(key) return key end
+function Library:SetSoundEnabled(value) self.SoundEnabled = value == true return true end
+function Library:SetSoundVolume(value) self.SoundVolume = tonumber(value) or 1 return true end
+function Library:PlaySound() end
+function Library:SetCursor(style) self.CursorStyle = style return true end
+function Library:Log(...) print("[FableUI]", ...) end
+
+function Library:FactoryReset()
+    Fable.SavePrefs({ Theme = "Fable" })
+    self:SetFont("rbxasset://fonts/families/BuilderSans.json")
+    self:SetTheme("Fable")
+    return true
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Unload
+-------------------------------------------------------------------------------------------------------
+function Library:Unload()
+    if self.Unloaded then return end
+    self.Unloaded = true
+    Fable.Popup.Close()
+    for _, connection in ipairs(self.Signals) do
+        pcall(function() connection:Disconnect() end)
+    end
+    for _, callback in ipairs(self.UnloadSignals) do
+        task.spawn(callback)
+    end
+    pcall(function() ScreenGui:Destroy() end)
+    if ENV.FableLibrary == self then ENV.FableLibrary = nil end
+end
+
+-- Restore the remembered theme, if any.
+do
+    local saved = Fable.LoadPrefs().Theme
+    if typeof(saved) == "string" and Theme.Presets[saved] and saved ~= Theme.Current then
+        Theme.Current = saved
+        Library.Theme = saved
+        Theme.Apply(Theme.Presets[saved], false)
+        Library.Scheme = Theme.SchemeFromTokens()
+    end
+end
+
+ENV.FableLibrary = Library
+ENV.Library = ENV.Library or Library
+return Library
+

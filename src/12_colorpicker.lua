@@ -1,0 +1,288 @@
+-------------------------------------------------------------------------------------------------------
+-- Colour picker: a swatch on the row, a popover with saturation/value field, hue and alpha bars, hex
+-------------------------------------------------------------------------------------------------------
+local PICKER_W = 236
+local FIELD_H = 150
+
+local function hueSequence()
+    local points = {}
+    for index = 0, 6 do
+        local alpha = index / 6
+        table.insert(points, ColorSequenceKeypoint.new(alpha, Color3.fromHSV(alpha == 1 and 0.999 or alpha, 1, 1)))
+    end
+    return ColorSequence.new(points)
+end
+
+local function toHex(color)
+    return string.format("#%02X%02X%02X",
+        math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5))
+end
+
+function Fable.ColorPicker(parent, strip, idx, info)
+    info = info or {}
+    local default = typeof(info.Default) == "Color3" and info.Default or Color3.new(1, 1, 1)
+    local picker = {
+        Type = "ColorPicker",
+        Title = tostring(info.Title or info.Text or parent.Text or "Colour"),
+        Value = default,
+        Transparency = tonumber(info.Transparency) or 0,
+        HasAlpha = info.Transparency ~= nil,
+        Callback = info.Callback,
+        Parent = parent,
+        Idx = idx,
+    }
+    picker.Hue, picker.Sat, picker.Vib = default:ToHSV()
+    if parent.Addons then table.insert(parent.Addons, picker) end
+
+    -- Swatch -------------------------------------------------------------------------------------
+    local swatch = Create("Frame", {
+        Name = "ColorPicker",
+        Size = UDim2.fromOffset(32, 22),
+        BorderSizePixel = 0,
+        LayoutOrder = 2,
+        BackgroundColor3 = default,
+        Parent = strip,
+    })
+    Corner(swatch, 6)
+    local swatchStroke = Stroke(swatch, "BorderStrong")
+    local swatchHit = Hitbox(swatch, 3)
+
+    -- Popover ------------------------------------------------------------------------------------
+    local height = 12 + 18 + 8 + FIELD_H + 10 + 12 + (picker.HasAlpha and 22 or 0) + 10 + 30 + 12
+    local panel = Fable.Panel({ Name = "ColorPicker", Size = UDim2.fromOffset(PICKER_W, height) })
+    Padding(panel, 12, 12, 12, 12)
+
+    Text({
+        Size = UDim2.new(1, 0, 0, 18),
+        Text = picker.Title,
+        TextSize = 13,
+        Weight = "SemiBold",
+        ZIndex = 101,
+        Parent = panel,
+    })
+
+    local field = Create("Frame", {
+        Position = UDim2.fromOffset(0, 26),
+        Size = UDim2.new(1, 0, 0, FIELD_H),
+        BorderSizePixel = 0,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Corner(field, 6)
+    local whiteLayer = Create("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = 102,
+        Parent = field,
+    })
+    Corner(whiteLayer, 6)
+    Create("UIGradient", {
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
+        Parent = whiteLayer,
+    })
+    local blackLayer = Create("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BorderSizePixel = 0,
+        ZIndex = 103,
+        Parent = field,
+    })
+    Corner(blackLayer, 6)
+    Create("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }),
+        Parent = blackLayer,
+    })
+    local fieldCursor = Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundTransparency = 1,
+        ZIndex = 105,
+        Parent = field,
+    })
+    Corner(fieldCursor, 6)
+    Create("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = fieldCursor })
+    local fieldHit = Hitbox(field, 106)
+
+    local function bar(y, name)
+        local frame = Create("Frame", {
+            Name = name,
+            Position = UDim2.fromOffset(0, y),
+            Size = UDim2.new(1, 0, 0, 12),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 101,
+            Parent = panel,
+        })
+        Corner(frame, 6)
+        local cursor = Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+            Size = UDim2.fromOffset(14, 14),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 103,
+            Parent = frame,
+        })
+        Corner(cursor, 7)
+        Create("UIStroke", { Color = Color3.fromRGB(20, 20, 22), Thickness = 1, Transparency = 0.5, Parent = cursor })
+        return frame, cursor, Hitbox(frame, 104)
+    end
+
+    local hueY = 26 + FIELD_H + 10
+    local hueBar, hueCursor, hueHit = bar(hueY, "Hue")
+    Create("UIGradient", { Color = hueSequence(), Parent = hueBar })
+
+    local alphaBar, alphaCursor, alphaHit, alphaGradient
+    if picker.HasAlpha then
+        alphaBar, alphaCursor, alphaHit = bar(hueY + 22, "Alpha")
+        alphaGradient = Create("UIGradient", {
+            Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
+            Parent = alphaBar,
+        })
+    end
+
+    local footerY = hueY + 22 + (picker.HasAlpha and 22 or 0)
+    local preview = Create("Frame", {
+        Position = UDim2.fromOffset(0, footerY),
+        Size = UDim2.fromOffset(30, 30),
+        BorderSizePixel = 0,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Corner(preview, 6)
+    Stroke(preview, "BorderStrong")
+    local hexFrame = Create("Frame", {
+        Position = UDim2.fromOffset(38, footerY),
+        Size = UDim2.new(1, -38, 0, 30),
+        BorderSizePixel = 0,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Theme.Bind(hexFrame, { BackgroundColor3 = "Elevated" })
+    Corner(hexFrame, 6)
+    local hexStroke = Stroke(hexFrame, "Border")
+    local hexBox = Text({
+        Class = "TextBox",
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -20, 1, 0),
+        Text = "",
+        TextSize = 13,
+        Weight = "Mono",
+        ClearTextOnFocus = false,
+        ZIndex = 102,
+        Parent = hexFrame,
+    })
+    hexBox.FontFace = Fable.Fonts.Mono
+
+    local function paint()
+        local color = Color3.fromHSV(picker.Hue, picker.Sat, picker.Vib)
+        picker.Value = color
+        swatch.BackgroundColor3 = color
+        swatch.BackgroundTransparency = picker.Transparency
+        field.BackgroundColor3 = Color3.fromHSV(picker.Hue, 1, 1)
+        fieldCursor.Position = UDim2.fromScale(picker.Sat, 1 - picker.Vib)
+        hueCursor.Position = UDim2.fromScale(picker.Hue, 0.5)
+        hueCursor.BackgroundColor3 = Color3.fromHSV(picker.Hue, 1, 1)
+        preview.BackgroundColor3 = color
+        preview.BackgroundTransparency = picker.Transparency
+        if alphaBar then
+            alphaBar.BackgroundColor3 = color
+            alphaCursor.Position = UDim2.fromScale(picker.Transparency, 0.5)
+        end
+        if not hexBox:IsFocused() then
+            local text = toHex(color)
+            if picker.HasAlpha then text = text .. "  " .. math.floor((1 - picker.Transparency) * 100 + 0.5) .. "%" end
+            hexBox.Text = text
+        end
+    end
+
+    local function changed()
+        paint()
+        Fable.Fire(picker, picker.Value, picker.Transparency)
+    end
+
+    -- Dragging on the field and bars.
+    local dragging = nil
+    local function update(point)
+        if dragging == "field" then
+            local pos, size = field.AbsolutePosition, field.AbsoluteSize
+            picker.Sat = U.Clamp((point.X - pos.X) / size.X, 0, 1)
+            picker.Vib = 1 - U.Clamp((point.Y - pos.Y) / size.Y, 0, 1)
+        elseif dragging == "hue" then
+            local pos, size = hueBar.AbsolutePosition, hueBar.AbsoluteSize
+            picker.Hue = U.Clamp((point.X - pos.X) / size.X, 0, 0.999)
+        elseif dragging == "alpha" then
+            local pos, size = alphaBar.AbsolutePosition, alphaBar.AbsoluteSize
+            picker.Transparency = U.Round(U.Clamp((point.X - pos.X) / size.X, 0, 1), 2)
+        else
+            return
+        end
+        changed()
+    end
+    local function begin(kind)
+        return function(input)
+            if not U.IsPointer(input) then return end
+            dragging = kind
+            update(Vector2.new(input.Position.X, input.Position.Y))
+        end
+    end
+    fieldHit.InputBegan:Connect(begin("field"))
+    hueHit.InputBegan:Connect(begin("hue"))
+    if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
+    U.Connect(UserInputService.InputChanged, function(input)
+        if dragging and U.IsMove(input) then update(Vector2.new(input.Position.X, input.Position.Y)) end
+    end)
+    U.Connect(UserInputService.InputEnded, function(input)
+        if U.IsPointer(input) then dragging = nil end
+    end)
+
+    hexBox.Focused:Connect(function() Theme.Bind(hexStroke, { Color = "Accent" }) end)
+    hexBox.FocusLost:Connect(function()
+        Theme.Bind(hexStroke, { Color = "Border" })
+        local code = string.match(hexBox.Text, "#?(%x%x%x%x%x%x)")
+        if code then
+            local ok, color = pcall(Color3.fromHex, code)
+            if ok and color then
+                picker.Hue, picker.Sat, picker.Vib = color:ToHSV()
+                changed()
+                return
+            end
+        end
+        paint()
+    end)
+
+    swatchHit.MouseButton1Click:Connect(function()
+        if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
+        Fable.Popup.Place(panel, swatch, PICKER_W)
+        Fable.Popup.Open(panel, swatch, function() Theme.Bind(swatchStroke, { Color = "BorderStrong" }) end)
+        Theme.Bind(swatchStroke, { Color = "Accent" })
+    end)
+    Tooltip.Attach(swatchHit, function() return toHex(picker.Value) end)
+
+    -- API ----------------------------------------------------------------------------------------
+    -- SetValue takes an HSV table { h, s, v } (Linoria/Obsidian) or a Color3, plus an optional transparency.
+    function picker:SetValue(value, transparency)
+        if typeof(value) == "Color3" then
+            self.Hue, self.Sat, self.Vib = value:ToHSV()
+        elseif typeof(value) == "table" then
+            self.Hue, self.Sat, self.Vib = value[1] or self.Hue, value[2] or self.Sat, value[3] or self.Vib
+        end
+        if tonumber(transparency) then self.Transparency = tonumber(transparency) end
+        changed()
+    end
+
+    function picker:SetValueRGB(color, transparency)
+        self:SetValue(color, transparency)
+    end
+
+    function picker:OnChanged(fn)
+        self.Changed = fn
+        Library:SafeCallback(fn, self.Value, self.Transparency)
+    end
+
+    paint()
+    if idx then Library.Options[idx] = picker end
+    return picker
+end

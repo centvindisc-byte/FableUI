@@ -1,0 +1,389 @@
+-------------------------------------------------------------------------------------------------------
+-- Dropdown (single, multi, searchable, player and team lists)
+-------------------------------------------------------------------------------------------------------
+local ITEM_H, MAX_ITEMS = 30, 8
+
+local function specialValues(kind, excludeLocal)
+    local values = {}
+    if kind == "Player" then
+        for _, player in ipairs(Players:GetPlayers()) do
+            if not (excludeLocal and player == LocalPlayer) then table.insert(values, player.Name) end
+        end
+    elseif kind == "Team" then
+        for _, team in ipairs(Teams:GetTeams()) do table.insert(values, team.Name) end
+    end
+    table.sort(values, function(a, b) return string.lower(a) < string.lower(b) end)
+    return values
+end
+
+function Container:AddDropdown(idx, info)
+    info = info or {}
+    local dropdown = Fable.Element("Dropdown", {
+        Text = info.Text and tostring(info.Text) or nil,
+        Values = {},
+        DisabledValues = {},
+        Multi = info.Multi == true,
+        AllowNull = info.AllowNull == true,
+        Searchable = info.Searchable == true,
+        SpecialType = info.SpecialType,
+        Disabled = info.Disabled == true,
+        Tooltip = info.Tooltip,
+        DisabledTooltip = info.DisabledTooltip,
+        Callback = info.Callback,
+        FormatDisplayValue = info.FormatDisplayValue,
+        MaxVisibleDropdownItems = tonumber(info.MaxVisibleDropdownItems) or MAX_ITEMS,
+        Visible = info.Visible,
+    })
+    if dropdown.SpecialType then
+        dropdown.Values = specialValues(dropdown.SpecialType, info.ExcludeLocalPlayer == true)
+    else
+        for _, value in ipairs(info.Values or {}) do table.insert(dropdown.Values, value) end
+    end
+    for _, value in ipairs(info.DisabledValues or {}) do dropdown.DisabledValues[value] = true end
+    dropdown.Value = dropdown.Multi and {} or nil
+
+    local hasLabel = dropdown.Text ~= nil and dropdown.Text ~= ""
+    local row = Fable.NewRow(self, hasLabel and 56 or 32, dropdown)
+
+    local label
+    if hasLabel then
+        label = Text({ Size = UDim2.new(1, 0, 0, 20), Text = dropdown.Text, TextTruncate = Enum.TextTruncate.AtEnd, Parent = row })
+    end
+    local field = Create("Frame", {
+        Name = "Field",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 32),
+        BorderSizePixel = 0,
+        Parent = row,
+    })
+    Corner(field, 7)
+    local fieldStroke = Stroke(field, "Border")
+    local display = Text({
+        Position = UDim2.fromOffset(11, 0),
+        Size = UDim2.new(1, -36, 1, 0),
+        Text = "",
+        TextSize = 13,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = field,
+    })
+    local chevron = U.Chevron(field, 8, "TextMuted")
+    chevron.AnchorPoint = Vector2.new(1, 0.5)
+    chevron.Position = UDim2.new(1, -10, 0.5, 1)
+    local hit = Hitbox(field, 2)
+    local fill = U.HoverFill(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
+    dropdown.Label, dropdown.Field, dropdown.Display = label, field, display
+
+    -- Popup list --------------------------------------------------------------------------------
+    local panel = Fable.Panel({ Name = "DropdownList", Clip = true })
+    Padding(panel, 4, 4, 4, 4)
+    local searchBox
+    local listTop = 0
+    if dropdown.Searchable then
+        local searchFrame = Create("Frame", {
+            Size = UDim2.new(1, 0, 0, 30),
+            BorderSizePixel = 0,
+            ZIndex = 101,
+            Parent = panel,
+        })
+        Theme.Bind(searchFrame, { BackgroundColor3 = "Elevated" })
+        Corner(searchFrame, 6)
+        searchBox = Text({
+            Class = "TextBox",
+            Position = UDim2.fromOffset(9, 0),
+            Size = UDim2.new(1, -18, 1, 0),
+            Text = "",
+            PlaceholderText = "Search…",
+            ClearTextOnFocus = false,
+            TextSize = 13,
+            ZIndex = 102,
+            Parent = searchFrame,
+        })
+        Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
+        listTop = 34
+    end
+    local list = Create("ScrollingFrame", {
+        Position = UDim2.fromOffset(0, listTop),
+        Size = UDim2.new(1, 0, 1, -listTop),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ZIndex = 101,
+        Parent = panel,
+    })
+    Theme.Bind(list, { ScrollBarImageColor3 = "BorderStrong" })
+    List(list, 1)
+    local empty = Text({
+        Size = UDim2.new(1, 0, 0, ITEM_H),
+        Text = "No results",
+        TextSize = 13,
+        Color = "TextFaint",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Visible = false,
+        ZIndex = 102,
+        LayoutOrder = 100000,
+        Parent = list,
+    })
+
+    local items = {}
+
+    local function isSelected(value)
+        if dropdown.Multi then return dropdown.Value[value] == true end
+        return dropdown.Value == value
+    end
+
+    local function paintItem(item)
+        local selected = isSelected(item.Value)
+        local disabled = dropdown.DisabledValues[item.Value] == true
+        Theme.Bind(item.Label, { TextColor3 = disabled and "TextFaint" or (selected and "Accent" or "Text") })
+        item.Check.Visible = selected
+        item.Frame.BackgroundTransparency = item.Hovered and not disabled and 0 or 1
+    end
+
+    local function displayText()
+        if dropdown.FormatDisplayValue then
+            local ok, result = pcall(dropdown.FormatDisplayValue, dropdown, dropdown.Value)
+            if ok and result ~= nil then return tostring(result), true end
+        end
+        if dropdown.Multi then
+            local chosen = {}
+            for _, value in ipairs(dropdown.Values) do
+                if dropdown.Value[value] then table.insert(chosen, tostring(value)) end
+            end
+            if #chosen == 0 then return "None", false end
+            return table.concat(chosen, ", "), true
+        end
+        if dropdown.Value == nil then return "Select…", false end
+        return tostring(dropdown.Value), true
+    end
+
+    local function paint()
+        local text, chosen = displayText()
+        display.Text = text
+        Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
+        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
+        Theme.Bind(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent" or "Border" })
+        for _, item in ipairs(items) do paintItem(item) end
+    end
+
+    local function select(value)
+        if dropdown.DisabledValues[value] then return end
+        if dropdown.Multi then
+            local nextValue = {}
+            for key, flag in pairs(dropdown.Value) do nextValue[key] = flag end
+            if nextValue[value] then nextValue[value] = nil else nextValue[value] = true end
+            dropdown:SetValue(nextValue)
+        else
+            if dropdown.Value == value then
+                if dropdown.AllowNull then dropdown:SetValue(nil) end
+            else
+                dropdown:SetValue(value)
+            end
+            Fable.Popup.Close()
+        end
+    end
+
+    local function filter()
+        local query = searchBox and string.lower(searchBox.Text) or ""
+        local shown = 0
+        for _, item in ipairs(items) do
+            local visible = query == "" or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
+            item.Frame.Visible = visible
+            if visible then shown = shown + 1 end
+        end
+        empty.Visible = shown == 0
+        return shown
+    end
+
+    local function sizePanel()
+        local shown = math.max(1, math.min(filter(), dropdown.MaxVisibleDropdownItems))
+        local height = shown * (ITEM_H + 1) + 8 + listTop
+        panel.Size = UDim2.fromOffset(field.AbsoluteSize.X / Library.DPIScale, height)
+    end
+
+    local function rebuild()
+        for _, item in ipairs(items) do item.Frame:Destroy() end
+        table.clear(items)
+        for index, value in ipairs(dropdown.Values) do
+            local frame = Create("Frame", {
+                Name = tostring(value),
+                Size = UDim2.new(1, 0, 0, ITEM_H),
+                BorderSizePixel = 0,
+                BackgroundTransparency = 1,
+                LayoutOrder = index,
+                ZIndex = 102,
+                Parent = list,
+            })
+            Theme.Bind(frame, { BackgroundColor3 = "Elevated" })
+            Corner(frame, 5)
+            local itemLabel = Text({
+                Position = UDim2.fromOffset(10, 0),
+                Size = UDim2.new(1, -36, 1, 0),
+                Text = tostring(value),
+                TextSize = 13,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 103,
+                Parent = frame,
+            })
+            local checkHolder = Box({
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -8, 0.5, 0),
+                Size = UDim2.fromOffset(14, 14),
+                ZIndex = 103,
+                Parent = frame,
+            })
+            local check = U.Check(checkHolder, "Accent")
+            for _, bar in ipairs(check:GetChildren()) do bar.ZIndex = 104 end
+            local itemHit = Hitbox(frame, 105)
+            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false }
+            itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
+            itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
+            itemHit.MouseButton1Click:Connect(function() select(value) end)
+            table.insert(items, item)
+        end
+        paint()
+        if Fable.Popup.IsOpen(panel) then sizePanel() end
+    end
+
+    local function open()
+        if dropdown.Disabled then return end
+        if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
+        if searchBox then searchBox.Text = "" end
+        sizePanel()
+        Fable.Popup.Place(panel, field)
+        Fable.Popup.Open(panel, field, function()
+            Tween(chevron, { Rotation = 0 }, "Fast")
+            paint()
+        end)
+        Tween(chevron, { Rotation = 180 }, "Fast")
+        paint()
+        if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
+    end
+    hit.MouseButton1Click:Connect(open)
+    Fable.AttachTooltip(dropdown, hit)
+    if searchBox then
+        searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+            if Fable.Popup.IsOpen(panel) then sizePanel() end
+        end)
+    end
+
+    -- API ----------------------------------------------------------------------------------------
+    function dropdown:SetValue(value)
+        if self.Multi then
+            local set = {}
+            if typeof(value) == "table" then
+                for key, flag in pairs(value) do
+                    -- Accept both { "A", "B" } and { A = true, B = true }.
+                    if typeof(key) == "number" then
+                        if U.Find(self.Values, flag) then set[flag] = true end
+                    elseif flag == true and U.Find(self.Values, key) then
+                        set[key] = true
+                    end
+                end
+            end
+            self.Value = set
+        else
+            if value ~= nil and not U.Find(self.Values, value) then value = nil end
+            if value == nil and not self.AllowNull and #self.Values > 0 and self.Value ~= nil and U.Find(self.Values, self.Value) then
+                -- A single dropdown that may not be empty keeps its value instead of clearing it.
+                paint()
+                return
+            end
+            if self.Value == value then paint() return end
+            self.Value = value
+        end
+        paint()
+        Fable.Fire(self, self.Value)
+    end
+
+    function dropdown:SetValues(values)
+        self.Values = {}
+        for _, value in ipairs(values or {}) do table.insert(self.Values, value) end
+        if self.Multi then
+            for key in pairs(self.Value) do
+                if not U.Find(self.Values, key) then self.Value[key] = nil end
+            end
+        elseif self.Value ~= nil and not U.Find(self.Values, self.Value) then
+            self.Value = nil
+        end
+        rebuild()
+    end
+
+    function dropdown:AddValues(values)
+        if typeof(values) ~= "table" then values = { values } end
+        for _, value in ipairs(values) do
+            if not U.Find(self.Values, value) then table.insert(self.Values, value) end
+        end
+        rebuild()
+    end
+
+    function dropdown:SetDisabledValues(values)
+        self.DisabledValues = {}
+        for _, value in ipairs(values or {}) do self.DisabledValues[value] = true end
+        paint()
+    end
+
+    function dropdown:GetActiveValues()
+        if not self.Multi then return self.Value ~= nil and 1 or 0 end
+        local active = {}
+        for _, value in ipairs(self.Values) do
+            if self.Value[value] then table.insert(active, value) end
+        end
+        return active
+    end
+
+    function dropdown:SetText(value)
+        self.Text = tostring(value)
+        if label then label.Text = self.Text end
+    end
+
+    function dropdown:SetDisabled(disabled)
+        self.Disabled = disabled == true
+        if self.Disabled and Fable.Popup.IsOpen(panel) then Fable.Popup.Close() end
+        fill.Paint()
+        paint()
+    end
+
+    function dropdown:Refresh()
+        if self.SpecialType then self:SetValues(specialValues(self.SpecialType, info.ExcludeLocalPlayer == true)) end
+    end
+
+    rebuild()
+
+    -- Defaults: an index into Values, a value, or (multi) a list or set of values.
+    local default = info.Default
+    if dropdown.Multi then
+        if typeof(default) == "table" then
+            local set = {}
+            for key, flag in pairs(default) do
+                if typeof(key) == "number" then
+                    local value = typeof(flag) == "number" and dropdown.Values[flag] or flag
+                    if value ~= nil then set[value] = true end
+                elseif flag == true then
+                    set[key] = true
+                end
+            end
+            dropdown.Value = set
+        end
+    else
+        if typeof(default) == "number" and dropdown.Values[default] ~= nil and not U.Find(dropdown.Values, default) then
+            dropdown.Value = dropdown.Values[default]
+        elseif default ~= nil and U.Find(dropdown.Values, default) then
+            dropdown.Value = default
+        end
+    end
+    paint()
+    Theme.OnRefresh(function() paint() end)
+
+    if dropdown.SpecialType then
+        U.Connect(Players.PlayerAdded, function() dropdown:Refresh() end)
+        U.Connect(Players.PlayerRemoving, function() task.defer(function() dropdown:Refresh() end) end)
+    end
+
+    if dropdown.Disabled then dropdown:SetDisabled(true) end
+    if idx then Library.Options[idx] = dropdown end
+    dropdown.Idx = idx
+    return dropdown
+end

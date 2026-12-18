@@ -1,0 +1,626 @@
+-------------------------------------------------------------------------------------------------------
+-- Tabs, groupboxes, tabboxes, dependency boxes and the warning box
+-------------------------------------------------------------------------------------------------------
+
+-- Every container (groupbox, tabbox page, dependency box) shares these methods. Element constructors
+-- (AddToggle, AddSlider, ...) are added to it by the element files that follow.
+local Container = {}
+Container.__index = Container
+Fable.Container = Container
+
+function Container:NextOrder()
+    self._order = (self._order or 0) + 1
+    return self._order
+end
+
+function Fable.NewContainer(content, tab, parent)
+    local container = setmetatable({
+        Content = content,
+        Tab = tab,
+        Parent = parent,
+        Elements = {},
+        _order = 0,
+    }, Container)
+    return container
+end
+
+-- Shows or hides an element's row, honouring both its own Visible flag and the current search.
+function Fable.RefreshElement(element)
+    if element.Holder then
+        element.Holder.Visible = element.Visible ~= false and not element.SearchHidden
+    end
+end
+
+-- A full-width row in a container that an element draws into.
+function Fable.NewRow(container, height, element)
+    local holder = Box({
+        Name = element and element.Type or "Row",
+        Size = UDim2.new(1, 0, 0, height or 30),
+        LayoutOrder = container:NextOrder(),
+        Parent = container.Content,
+    })
+    if element then
+        element.Holder = holder
+        element.Container = container
+        element.Visible = element.Visible ~= false
+        table.insert(container.Elements, element)
+        Fable.RefreshElement(element)
+    end
+    return holder
+end
+
+-- Shared element methods, mixed into each element type.
+local ElementBase = {}
+Fable.ElementBase = ElementBase
+
+function ElementBase:SetVisible(visible)
+    self.Visible = visible ~= false
+    Fable.RefreshElement(self)
+    if self.Container and self.Container.Tab then self.Container.Tab:_refreshBoxes() end
+end
+
+function ElementBase:OnChanged(fn)
+    self.Changed = fn
+    if self.Value ~= nil then Library:SafeCallback(fn, self.Value) end
+end
+
+function Fable.Element(kind, fields)
+    local element = fields or {}
+    element.Type = kind
+    for key, fn in pairs(ElementBase) do
+        if element[key] == nil then element[key] = fn end
+    end
+    return element
+end
+
+-- Calls an element's callbacks and changed handlers after its value moved.
+function Fable.Fire(element, ...)
+    Library:SafeCallback(element.Callback, ...)
+    Library:SafeCallback(element.Changed, ...)
+    Library:UpdateDependencyBoxes()
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Tab
+-------------------------------------------------------------------------------------------------------
+local Tab = {}
+Tab.__index = Tab
+
+function Fable.NewTab(window, name, icon, description)
+    if typeof(name) == "table" then
+        icon, description, name = name.Icon, name.Description, name.Name
+    end
+    name = tostring(name or ("Tab " .. (#window.TabOrder + 1)))
+
+    local tab = setmetatable({
+        Name = name,
+        Description = description,
+        Window = window,
+        Groupboxes = {},
+        Tabboxes = {},
+        Boxes = {},
+    }, Tab)
+
+    -- Sidebar button -----------------------------------------------------------------------------
+    local button = Create("Frame", {
+        Name = name,
+        Size = UDim2.new(1, 0, 0, 38),
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        LayoutOrder = #window.TabOrder + 1,
+        Parent = window.TabList,
+    })
+    Theme.Bind(button, { BackgroundColor3 = "Elevated" })
+    Corner(button, 7)
+    local indicator = Create("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(3, 0),
+        BorderSizePixel = 0,
+        Parent = button,
+    })
+    Theme.Bind(indicator, { BackgroundColor3 = "Accent" })
+    Corner(indicator, 2)
+
+    -- Every tab carries an icon: the one given, or one guessed from its name, or its initial as a
+    -- last resort when icons could not be fetched.
+    local resolved = Fable.ResolveIcon(icon) or (icon ~= false and Fable.ResolveIcon(Fable.GuessIcon(name))) or nil
+    local iconLabel
+    local tile = Create("Frame", {
+        Name = "Icon",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 8, 0.5, 0),
+        Size = UDim2.fromOffset(24, 24),
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        Parent = button,
+    })
+    Theme.Bind(tile, { BackgroundColor3 = "AccentSoft" })
+    Corner(tile, 6)
+    if resolved then
+        iconLabel = Create("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(16, 16),
+            BackgroundTransparency = 1,
+            Parent = tile,
+        })
+        Fable.ApplyIcon(iconLabel, resolved)
+        Theme.Bind(iconLabel, { ImageColor3 = "TextMuted" })
+    else
+        iconLabel = Text({
+            Size = UDim2.fromScale(1, 1),
+            Text = string.upper(string.sub(name, 1, 1)),
+            TextSize = 13,
+            Weight = "SemiBold",
+            Color = "TextMuted",
+            TextXAlignment = Enum.TextXAlignment.Center,
+            Parent = tile,
+        })
+    end
+    local label = Text({
+        Position = UDim2.fromOffset(42, 0),
+        Size = UDim2.new(1, -50, 1, 0),
+        Text = name,
+        TextSize = 14,
+        Weight = "Medium",
+        Color = "TextMuted",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = button,
+    })
+    local hit = Hitbox(button, 2)
+    local hovered = false
+
+    local function paint(animate)
+        local active = window.ActiveTab == tab
+        local info = animate and U.Ease.Base or TweenInfo.new(0)
+        Theme.Bind(label, { TextColor3 = active and "Text" or (hovered and "Text" or "TextMuted") })
+        if iconLabel:IsA("ImageLabel") then
+            Theme.Bind(iconLabel, { ImageColor3 = active and "Accent" or (hovered and "Text" or "TextMuted") })
+        else
+            Theme.Bind(iconLabel, { TextColor3 = active and "Accent" or (hovered and "Text" or "TextMuted") })
+        end
+        Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
+        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.55 or 1) }, info)
+        Tween(indicator, { Size = UDim2.fromOffset(3, active and 16 or 0) }, info)
+    end
+    tab._paint = paint
+    hit.MouseEnter:Connect(function() hovered = true paint(true) end)
+    hit.MouseLeave:Connect(function() hovered = false paint(true) end)
+    hit.MouseButton1Click:Connect(function() tab:Show() end)
+
+    -- Page -----------------------------------------------------------------------------------------
+    local page = Create("ScrollingFrame", {
+        Name = name,
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Visible = false,
+        Parent = window.Pages,
+    })
+    Theme.Bind(page, { ScrollBarImageColor3 = "BorderStrong" })
+    Padding(page, 16, 16, 16, 16)
+    List(page, 12)
+
+    local warning = Create("Frame", {
+        Name = "Warning",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BorderSizePixel = 0,
+        Visible = false,
+        LayoutOrder = 0,
+        Parent = page,
+    })
+    Theme.Bind(warning, { BackgroundColor3 = "DangerSoft" })
+    Corner(warning, 8)
+    local warningStroke = Stroke(warning, "Danger", 1, 0.55)
+    Padding(warning, 12, 14, 12, 14)
+    List(warning, 4)
+    local warningTitle = Text({
+        Size = UDim2.new(1, 0, 0, 16),
+        Text = "Warning",
+        TextSize = 13,
+        Weight = "SemiBold",
+        Color = "Danger",
+        LayoutOrder = 1,
+        Parent = warning,
+    })
+    local warningText = Text({
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Text = "",
+        TextSize = 13,
+        TextWrapped = true,
+        Color = "TextMuted",
+        LayoutOrder = 2,
+        Parent = warning,
+    })
+
+    local columns = Box({
+        Name = "Columns",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 1,
+        Parent = page,
+    })
+    local function column(side)
+        local frame = Box({
+            Name = side,
+            Position = side == "Left" and UDim2.new() or UDim2.new(0.5, 6, 0, 0),
+            Size = UDim2.new(0.5, -6, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            Parent = columns,
+        })
+        List(frame, 12)
+        return frame
+    end
+    tab.Left, tab.Right = column("Left"), column("Right")
+
+    tab.Button, tab.Page, tab.Columns = button, page, columns
+    tab._warning = { Frame = warning, Title = warningTitle, Text = warningText, Stroke = warningStroke }
+
+    window.Tabs[name] = tab
+    table.insert(window.TabOrder, tab)
+    if not window.ActiveTab then tab:Show() else paint(false) end
+    return tab
+end
+
+function Tab:Show()
+    local window = self.Window
+    local previous = window.ActiveTab
+    if previous == self then return end
+    Fable.Popup.Close()
+    window.ActiveTab = self
+    for _, tab in ipairs(window.TabOrder) do
+        tab.Page.Visible = tab == self
+        tab._paint(true)
+    end
+    window:_showHeader(self)
+    -- A short rise on the incoming page; nothing else moves.
+    self.Columns.Position = UDim2.fromOffset(0, 8)
+    Tween(self.Columns, { Position = UDim2.new() }, "Base")
+    if window.SearchBox and window.SearchBox.Text ~= "" then
+        self:ApplySearch(window.SearchBox.Text)
+    end
+end
+
+function Tab:UpdateWarningBox(info)
+    info = info or {}
+    local w = self._warning
+    if info.Title ~= nil then w.Title.Text = tostring(info.Title) end
+    if info.Text ~= nil then w.Text.Text = tostring(info.Text) end
+    local normal = info.IsNormal == true
+    Theme.Bind(w.Frame, { BackgroundColor3 = normal and "Elevated" or "DangerSoft" })
+    Theme.Bind(w.Stroke, { Color = normal and "Border" or "Danger" })
+    Theme.Bind(w.Title, { TextColor3 = normal and "Text" or "Danger" })
+    w.Stroke.Transparency = normal and 0 or 0.55
+    if info.Visible ~= nil then w.Frame.Visible = info.Visible == true end
+end
+
+function Tab:SelectSection(name)
+    for _, box in ipairs(self.Boxes) do
+        if box.Name == name and box.Frame then
+            local offset = box.Frame.AbsolutePosition.Y - self.Page.AbsolutePosition.Y
+            self.Page.CanvasPosition = Vector2.new(0, math.max(0, self.Page.CanvasPosition.Y + offset - 16))
+            return true
+        end
+    end
+    return false
+end
+
+local function elementMatches(element, query)
+    local text = element.Text
+    if typeof(text) ~= "string" then return false end
+    return string.find(string.lower(text), query, 1, true) ~= nil
+end
+
+-- Walks a container, marking elements hidden by the search. Returns whether anything matched.
+local function searchContainer(container, query)
+    local any = false
+    for _, element in ipairs(container.Elements) do
+        local match
+        if element.Type == "DependencyBox" then
+            match = searchContainer(element, query)
+        else
+            match = query == "" or elementMatches(element, query)
+        end
+        element.SearchHidden = not match
+        Fable.RefreshElement(element)
+        if match and element.Visible ~= false then any = true end
+    end
+    return any
+end
+
+function Tab:ApplySearch(text)
+    local query = string.lower(tostring(text or ""))
+    query = query:gsub("^%s+", ""):gsub("%s+$", "")
+    self._query = query
+    for _, box in ipairs(self.Boxes) do
+        if box.IsTabbox then
+            local any = false
+            for _, page in ipairs(box.Tabs) do
+                if searchContainer(page, query) then any = true end
+            end
+            box.Frame.Visible = query == "" or any
+        else
+            local nameMatch = query ~= "" and string.find(string.lower(box.Name or ""), query, 1, true) ~= nil
+            local any = searchContainer(box, nameMatch and "" or query)
+            box.Frame.Visible = query == "" or any or nameMatch
+        end
+    end
+end
+
+function Tab:_refreshBoxes()
+    if self._query and self._query ~= "" then self:ApplySearch(self._query) end
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Groupbox
+-------------------------------------------------------------------------------------------------------
+local function boxFrame(tab, side, name)
+    local frame = Create("Frame", {
+        Name = name or "Groupbox",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BorderSizePixel = 0,
+        LayoutOrder = #tab.Boxes + 1,
+        Parent = side == "Right" and tab.Right or tab.Left,
+    })
+    Theme.Bind(frame, { BackgroundColor3 = "Surface" })
+    Corner(frame, 9)
+    Stroke(frame, "Border")
+    return frame
+end
+
+local function contentFrame(parent, top)
+    local content = Box({
+        Name = "Content",
+        Position = UDim2.fromOffset(0, top),
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Parent = parent,
+    })
+    Padding(content, 0, 14, 12, 14)
+    List(content, 4)
+    return content
+end
+
+function Tab:AddGroupbox(side, name, icon)
+    local frame = boxFrame(self, side, name)
+    local inner = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = frame })
+    List(inner, 0)
+
+    local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, 40), LayoutOrder = 1, Parent = inner })
+    Padding(header, 0, 14, 0, 14)
+    local image = Fable.ResolveIcon(icon)
+    if image then
+        local iconLabel = Create("ImageLabel", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(15, 15),
+            BackgroundTransparency = 1,
+            Parent = header,
+        })
+        Fable.ApplyIcon(iconLabel, image)
+        Theme.Bind(iconLabel, { ImageColor3 = "Accent" })
+    end
+    local title = Text({
+        Position = UDim2.fromOffset(image and 23 or 0, 0),
+        Size = UDim2.new(1, image and -23 or 0, 1, 0),
+        Text = tostring(name or "Groupbox"),
+        TextSize = 14,
+        Weight = "SemiBold",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = header,
+    })
+
+    local content = contentFrame(inner, 0)
+    content.LayoutOrder = 2
+
+    local box = Fable.NewContainer(content, self)
+    box.Name = tostring(name or "Groupbox")
+    box.Frame = frame
+    box.Title = title
+    box.Side = side
+    function box:SetTitle(text)
+        self.Name = tostring(text)
+        title.Text = self.Name
+    end
+    function box:SetVisible(visible) frame.Visible = visible ~= false end
+    table.insert(self.Boxes, box)
+    self.Groupboxes[box.Name] = box
+    return box
+end
+
+function Tab:AddLeftGroupbox(name, icon) return self:AddGroupbox("Left", name, icon) end
+function Tab:AddRightGroupbox(name, icon) return self:AddGroupbox("Right", name, icon) end
+
+-------------------------------------------------------------------------------------------------------
+-- Tabbox: a groupbox whose header is a segmented control switching between pages
+-------------------------------------------------------------------------------------------------------
+function Tab:AddTabbox(side, name)
+    local frame = boxFrame(self, side, name)
+    List(frame, 0)
+    local top = Box({ Name = "Top", Size = UDim2.new(1, 0, 0, 52), LayoutOrder = 1, Parent = frame })
+    local segment = Create("Frame", {
+        Name = "Segments",
+        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.new(1, -24, 0, 30),
+        BorderSizePixel = 0,
+        Parent = top,
+    })
+    Theme.Bind(segment, { BackgroundColor3 = "Background" })
+    Corner(segment, 7)
+    Stroke(segment, "Border")
+    local pill = Create("Frame", {
+        Name = "Pill",
+        Position = UDim2.fromOffset(3, 3),
+        Size = UDim2.new(0, 0, 1, -6),
+        BorderSizePixel = 0,
+        Parent = segment,
+    })
+    Theme.Bind(pill, { BackgroundColor3 = "Elevated" })
+    Corner(pill, 5)
+    Stroke(pill, "BorderStrong")
+    local buttons = Box({ Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = segment })
+    local buttonLayout = List(buttons, 0, Enum.FillDirection.Horizontal)
+    buttonLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+    local body = Box({
+        Name = "Body",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 2,
+        Parent = frame,
+    })
+
+    local tabbox = {
+        Name = tostring(name or "Tabbox"),
+        Frame = frame,
+        Tabs = {},
+        IsTabbox = true,
+        Active = nil,
+        Owner = self,
+    }
+
+    local function layoutPill(animate)
+        local count = #tabbox.Tabs
+        if count == 0 then return end
+        local active = tabbox.Active
+        local index = U.Find(tabbox.Tabs, active) or 1
+        local width = 1 / count
+        for _, page in ipairs(tabbox.Tabs) do
+            page.Button.Size = UDim2.new(width, 0, 1, 0)
+            Theme.Bind(page.Label, { TextColor3 = page == active and "Text" or "TextMuted" })
+        end
+        local goal = {
+            Position = UDim2.new(width * (index - 1), 3, 0, 3),
+            Size = UDim2.new(width, -6, 1, -6),
+        }
+        if animate then Tween(pill, goal, "Base") else pill.Position, pill.Size = goal.Position, goal.Size end
+    end
+
+    function tabbox:AddTab(tabName)
+        local content = contentFrame(body, 0)
+        content.Visible = false
+        local page = Fable.NewContainer(content, tabbox.Owner)
+        page.Name = tostring(tabName)
+        local button = Create("TextButton", {
+            Name = page.Name,
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Text = "",
+            AutoButtonColor = false,
+            LayoutOrder = #self.Tabs + 1,
+            ZIndex = 3,
+            Parent = buttons,
+        })
+        page.Label = Text({
+            Size = UDim2.fromScale(1, 1),
+            Text = page.Name,
+            TextSize = 13,
+            Weight = "Medium",
+            Color = "TextMuted",
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 3,
+            Parent = button,
+        })
+        page.Button = button
+        function page:Show() tabbox:Select(page) end
+        button.MouseButton1Click:Connect(function() tabbox:Select(page) end)
+        table.insert(self.Tabs, page)
+        if not self.Active then self.Active = page content.Visible = true end
+        layoutPill(false)
+        return page
+    end
+
+    function tabbox:Select(page)
+        if self.Active == page then return end
+        if self.Active then self.Active.Content.Visible = false end
+        self.Active = page
+        page.Content.Visible = true
+        layoutPill(true)
+    end
+
+    function tabbox:SetVisible(visible) frame.Visible = visible ~= false end
+
+    table.insert(self.Boxes, tabbox)
+    self.Tabboxes[tabbox.Name] = tabbox
+    return tabbox
+end
+
+function Tab:AddLeftTabbox(name) return self:AddTabbox("Left", name) end
+function Tab:AddRightTabbox(name) return self:AddTabbox("Right", name) end
+
+-------------------------------------------------------------------------------------------------------
+-- Dependency box: a nested container shown only while its conditions hold
+-------------------------------------------------------------------------------------------------------
+function Container:AddDependencyBox()
+    local frame = Box({
+        Name = "DependencyBox",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = self:NextOrder(),
+        Parent = self.Content,
+    })
+    List(frame, 4)
+
+    local box = Fable.NewContainer(frame, self.Tab, self)
+    box.Type = "DependencyBox"
+    box.Holder = frame
+    box.Visible = true
+    box.Dependencies = {}
+    box.Container = self
+    table.insert(self.Elements, box)
+
+    function box:SetupDependencies(dependencies)
+        for _, dependency in ipairs(dependencies) do
+            assert(typeof(dependency) == "table", "SetupDependencies: each dependency must be { element, value }")
+            assert(dependency[1] ~= nil, "SetupDependencies: dependency element is nil")
+        end
+        self.Dependencies = dependencies
+        self:Update()
+    end
+
+    function box:Update()
+        local visible = true
+        for _, dependency in ipairs(self.Dependencies) do
+            local element, wanted = dependency[1], dependency[2]
+            local value = element.Value
+            if element.Type == "Dropdown" and element.Multi and typeof(value) == "table" then
+                if value[wanted] ~= true then visible = false break end
+            elseif value ~= wanted then
+                visible = false
+                break
+            end
+        end
+        -- A parent dependency box that is hidden hides everything nested in it.
+        local parent = self.Parent
+        if parent and parent.Type == "DependencyBox" and parent.Visible == false then visible = false end
+        self.Visible = visible
+        Fable.RefreshElement(self)
+    end
+
+    function box:SetVisible(visible)
+        self.Visible = visible ~= false
+        Fable.RefreshElement(self)
+    end
+
+    table.insert(Library.DependencyBoxes, box)
+    return box
+end
+
+function Container:AddDependencyGroupbox()
+    return self:AddDependencyBox()
+end
+
+function Library:UpdateDependencyBoxes()
+    for _, box in ipairs(self.DependencyBoxes) do
+        box:Update()
+    end
+end

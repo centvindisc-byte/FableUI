@@ -1,0 +1,236 @@
+-------------------------------------------------------------------------------------------------------
+-- Library API
+-------------------------------------------------------------------------------------------------------
+Library.Themes = Theme.Presets
+Library.ThemeOrder = Theme.Order
+Library.Theme = Theme.Current
+Library.Scheme = Theme.SchemeFromTokens()
+Library.FontFamily = "BuilderSans"
+Library.Registry = Theme.Registry
+
+-- Small preferences file so the chosen theme survives a rejoin. No-ops without executor file functions.
+local PREFS_FOLDER, PREFS_FILE = "FableUI", "FableUI/prefs.json"
+local function hasFiles()
+    return typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+end
+function Fable.LoadPrefs()
+    if not hasFiles() then return {} end
+    local ok, data = pcall(function()
+        if not isfile(PREFS_FILE) then return {} end
+        return HttpService:JSONDecode(readfile(PREFS_FILE))
+    end)
+    return ok and typeof(data) == "table" and data or {}
+end
+function Fable.SavePrefs(changes)
+    if not hasFiles() then return end
+    pcall(function()
+        if typeof(isfolder) == "function" and typeof(makefolder) == "function" and not isfolder(PREFS_FOLDER) then
+            makefolder(PREFS_FOLDER)
+        end
+        local prefs = Fable.LoadPrefs()
+        for key, value in pairs(changes) do prefs[key] = value end
+        writefile(PREFS_FILE, HttpService:JSONEncode(prefs))
+    end)
+end
+
+function Library:Toggle(value)
+    if self.Unloaded or not self.Window then return end
+    if value == nil then value = not self.Toggled end
+    self.Toggled = value == true
+    self.Window:_setVisible(self.Toggled)
+end
+
+function Library:SetTheme(name, remember)
+    local preset = Theme.Presets[name]
+    if not preset or self.Unloaded then return false end
+    Theme.Current = name
+    self.Theme = name
+    Theme.Apply(preset, true)
+    self.Scheme = Theme.SchemeFromTokens()
+    self:UpdateKeybindFrame()
+    if remember ~= false then Fable.SavePrefs({ Theme = name }) end
+    if self.Window and self.Window.OnThemeChanged then self:SafeCallback(self.Window.OnThemeChanged, name) end
+    return true
+end
+
+-- Registers a theme of your own: seven base colours (Background, Surface, Elevated, Border, Text,
+-- Accent, Danger) or an Obsidian scheme table.
+function Library:AddTheme(name, colors)
+    Theme.Presets[name] = Theme.BaseFromScheme(colors)
+    if not U.Find(Theme.Order, name) then table.insert(Theme.Order, name) end
+    return Theme.Presets[name]
+end
+
+function Library:ApplyScheme(scheme)
+    if typeof(scheme) ~= "table" then return false end
+    Theme.Apply(Theme.BaseFromScheme(scheme), true)
+    self.Scheme = Theme.SchemeFromTokens()
+    self:UpdateKeybindFrame()
+    return true
+end
+
+function Library:GetScheme()
+    local copy = {}
+    for _, key in ipairs({ "Background", "Surface", "Elevated", "Border", "Text", "Accent", "Danger", "SliderStart", "SliderEnd" }) do
+        copy[key] = Theme.Tokens[key]
+    end
+    for schemeKey, token in pairs(Theme.SchemeKeys) do copy[schemeKey] = Theme.Tokens[token] end
+    return copy
+end
+
+-- Obsidian scripts edit Library.Scheme and then call this.
+function Library:UpdateColorsUsingRegistry()
+    self:ApplyScheme(self.Scheme)
+end
+
+-- Accent only, keeping the rest of the theme. FishyUI's gradient call lands here too: the first colour
+-- of the sequence becomes the accent.
+function Library:SetAccent(color)
+    if typeof(color) ~= "Color3" then return false end
+    local base = self:GetScheme()
+    base.Accent = color
+    base.AccentColor = color
+    return self:ApplyScheme(base)
+end
+
+function Library:SetAccentGradient(sequence)
+    if typeof(sequence) == "ColorSequence" then
+        return self:SetAccent(sequence.Keypoints[1].Value)
+    elseif typeof(sequence) == "Color3" then
+        return self:SetAccent(sequence)
+    end
+    return false
+end
+
+-- Accepts an Enum.Font, a Font, a family asset path, or a family name such as "Gotham".
+function Library:SetFont(font)
+    local family
+    if typeof(font) == "EnumItem" then
+        family = Font.fromEnum(font).Family
+    elseif typeof(font) == "Font" then
+        family = font.Family
+    elseif typeof(font) == "string" then
+        if font:find("rbxasset", 1, true) then
+            family = font
+        else
+            local ok, enumFont = pcall(function() return Enum.Font[font] end)
+            if ok and enumFont then family = Font.fromEnum(enumFont).Family end
+        end
+    end
+    if not family then return false end
+    U.SetFamily(family)
+    self.FontFamily = typeof(font) == "string" and font or tostring(family)
+    self.Scheme.Font = Fable.Fonts.Regular
+    return true
+end
+
+function Library:SetFontFamily(name)
+    return self:SetFont(name)
+end
+
+function Library:SetDPIScale(percent)
+    percent = tonumber(percent) or 100
+    if percent > 5 then percent = percent / 100 end
+    self.DPIScale = percent
+    if self.Window then
+        self.Window:_rescale()
+    else
+        Fable.WindowScale.Scale, Fable.OverlayScale.Scale, Fable.NotifyScale.Scale = percent, percent, percent
+    end
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Watermark: a small chip in the top-left corner (Linoria parity)
+-------------------------------------------------------------------------------------------------------
+do
+    local chip = Create("Frame", {
+        Name = "Watermark",
+        Position = UDim2.fromOffset(18, 18),
+        Size = UDim2.fromOffset(0, 30),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 30,
+        Parent = Fable.OverlayLayer,
+    })
+    Theme.Bind(chip, { BackgroundColor3 = "Surface" })
+    Corner(chip, 8)
+    Stroke(chip, "Border")
+    Padding(chip, 0, 12, 0, 12)
+    local layout = List(chip, 8, Enum.FillDirection.Horizontal)
+    layout.VerticalAlignment = Enum.VerticalAlignment.Center
+    local dot = Create("Frame", { Size = UDim2.fromOffset(6, 6), BorderSizePixel = 0, LayoutOrder = 1, Parent = chip })
+    Theme.Bind(dot, { BackgroundColor3 = "Accent" })
+    Corner(dot, 3)
+    local label = Text({
+        Size = UDim2.fromOffset(0, 30),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Text = "",
+        TextSize = 13,
+        Weight = "Medium",
+        LayoutOrder = 2,
+        Parent = chip,
+    })
+    U.Draggable(chip, Hitbox(chip, 31))
+    Library.Watermark = chip
+    Library.WatermarkText = label
+end
+
+function Library:SetWatermark(text)
+    self.WatermarkText.Text = tostring(text)
+end
+
+function Library:SetWatermarkVisibility(visible)
+    self.Watermark.Visible = visible == true
+end
+
+-------------------------------------------------------------------------------------------------------
+-- FishyUI parity: these exist so a FishyUI script runs unchanged. FableUI has no sound design,
+-- custom cursors or translations, so they accept the call and do nothing visible.
+-------------------------------------------------------------------------------------------------------
+function Library:SetLanguage() return true end
+function Library:T(key) return key end
+function Library:SetSoundEnabled(value) self.SoundEnabled = value == true return true end
+function Library:SetSoundVolume(value) self.SoundVolume = tonumber(value) or 1 return true end
+function Library:PlaySound() end
+function Library:SetCursor(style) self.CursorStyle = style return true end
+function Library:Log(...) print("[FableUI]", ...) end
+
+function Library:FactoryReset()
+    Fable.SavePrefs({ Theme = "Fable" })
+    self:SetFont("rbxasset://fonts/families/BuilderSans.json")
+    self:SetTheme("Fable")
+    return true
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Unload
+-------------------------------------------------------------------------------------------------------
+function Library:Unload()
+    if self.Unloaded then return end
+    self.Unloaded = true
+    Fable.Popup.Close()
+    for _, connection in ipairs(self.Signals) do
+        pcall(function() connection:Disconnect() end)
+    end
+    for _, callback in ipairs(self.UnloadSignals) do
+        task.spawn(callback)
+    end
+    pcall(function() ScreenGui:Destroy() end)
+    if ENV.FableLibrary == self then ENV.FableLibrary = nil end
+end
+
+-- Restore the remembered theme, if any.
+do
+    local saved = Fable.LoadPrefs().Theme
+    if typeof(saved) == "string" and Theme.Presets[saved] and saved ~= Theme.Current then
+        Theme.Current = saved
+        Library.Theme = saved
+        Theme.Apply(Theme.Presets[saved], false)
+        Library.Scheme = Theme.SchemeFromTokens()
+    end
+end
+
+ENV.FableLibrary = Library
+ENV.Library = ENV.Library or Library
+return Library
