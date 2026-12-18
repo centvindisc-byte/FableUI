@@ -753,6 +753,15 @@ function Container:AddDependencyBox()
         self.Visible = visible
         Fable.RefreshElement(self)
         self:_motion(was, visible)
+        -- Nested boxes depend on this one, so they re-evaluate whenever it flips (a script may set up
+        -- the inner box first, while this one still read as shown).
+        if was ~= visible then self:_updateNested() end
+    end
+
+    function box:_updateNested()
+        for _, element in ipairs(self.Elements) do
+            if element.Type == "DependencyBox" and element.Update then element:Update() end
+        end
     end
 
     -- Opening a dependency box unfolds it: the height grows from 0 to its contents (clipped meanwhile),
@@ -789,6 +798,7 @@ function Container:AddDependencyBox()
         self.Visible = visible ~= false
         Fable.RefreshElement(self)
         self:_motion(was, self.Visible)
+        if was ~= self.Visible then self:_updateNested() end
     end
 
     table.insert(Library.DependencyBoxes, box)
