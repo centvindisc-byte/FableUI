@@ -139,6 +139,10 @@ function Container:AddInput(idx, info)
         return text
     end
 
+    -- The default goes through the same cleaner as typed text (Numeric, MaxLength).
+    input.Value = clean(input.Value)
+    box.Text = input.Value
+
     local function commit(text)
         text = clean(text)
         local reset = false

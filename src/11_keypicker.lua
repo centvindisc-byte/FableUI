@@ -691,6 +691,8 @@ function Fable.KeyPicker(parent, strip, idx, info)
         if processed and UserInputService:GetFocusedTextBox() then return end
         if picker.Mode == "Toggle" then
             if picker.SyncToggleState then
+                -- A disabled toggle stays put, whether it is clicked or its key is pressed.
+                if parent.Disabled then return end
                 parent:SetValue(not parent.Value)
                 picker.Toggled = parent.Value
             else

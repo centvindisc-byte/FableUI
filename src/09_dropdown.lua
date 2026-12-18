@@ -19,6 +19,30 @@ function Fable.MeasureText(text, size)
     return #text * size * 0.55
 end
 
+-- Closes the open popup once its anchor is no longer on screen: a dependency box, SetVisible or a
+-- collapsed parent hid the control it belongs to, so the list must not float on by itself.
+function Fable.CloseIfAnchorHidden()
+    local current = Fable.Popup.Current
+    local anchor = current and current.Anchor
+    if anchor and (anchor.Parent == nil or not Fable.Shown(anchor)) then Fable.Popup.Close() end
+end
+do
+    local updateBoxes = Library.UpdateDependencyBoxes
+    function Library:UpdateDependencyBoxes(...)
+        updateBoxes(self, ...)
+        Fable.CloseIfAnchorHidden()
+    end
+    -- Anything else that hides an anchor (a groupbox hidden from a script) is caught within 0.2 s.
+    local nextCheck = 0
+    U.Connect(RunService.Heartbeat, function()
+        if Library.Unloaded or not Fable.Popup.Current then return end
+        local now = os.clock()
+        if now < nextCheck then return end
+        nextCheck = now + 0.2
+        Fable.CloseIfAnchorHidden()
+    end)
+end
+
 -- Keeps an open popup attached to its anchor: when the anchor moves (page scroll, window drag, DPI
 -- change) the popup is placed again; when the anchor leaves the screen the popup closes.
 function Fable.FollowAnchor(panel, anchor, place)
@@ -568,6 +592,11 @@ function Container:AddDropdown(idx, info)
         table.sort(extra, function(a, b) return tostring(a) < tostring(b) end)
         for _, value in ipairs(extra) do table.insert(active, value) end
         return active
+    end
+
+    function dropdown:SetVisible(visible)
+        Fable.ElementBase.SetVisible(self, visible)
+        if self.Visible == false and Fable.Popup.IsOpen(panel) then Fable.Popup.Close() end
     end
 
     function dropdown:SetText(value)
