@@ -8,6 +8,11 @@ runs examples/demo.lua end to end and then the interaction tests in tests/suite.
     python3 tests/run.py --mode immediate
     python3 tests/run.py -k slider       # only tests whose name contains "slider"
     python3 tests/run.py --no-build -v   # skip the build, print swallowed errors and lints in full
+    python3 tests/run.py --strict-edge   # also fail when an edge-case test (tests/edge.lua) fails
+
+After the main suite, the edge-case suite in tests/edge.lua runs in a fresh mock (one per signal mode).
+Its failures document known library bugs: they are reported as warnings and do not change the exit
+status unless --strict-edge is given. --no-edge skips it, --edge-only runs only it.
 
 The suite runs twice by default: once with Roblox's Immediate signal behaviour and once with Deferred
 (events and property-change signals queued until the next resumption point), since games differ.
@@ -159,15 +164,15 @@ def lua_list(table):
     return out
 
 
-def run_mode(mode, selected, verbose, smap):
+def run_mode(mode, selected, verbose, smap, suite="suite.lua"):
     runtime = lua51.LuaRuntime(unpack_returned_tuples=True, encoding="utf-8")
     loader = runtime.eval("function(src, name) local fn, err = loadstring(src, name) if not fn then error(err, 0) end return fn end")
     with open(os.path.join(TESTS, "mock_roblox.lua"), encoding="utf-8") as handle:
         factory = loader(handle.read(), "=mock_roblox.lua")()
     M = factory(make_host(runtime))
     M.deferredEvents = mode == "deferred"
-    with open(os.path.join(TESTS, "suite.lua"), encoding="utf-8") as handle:
-        suite_fn = loader(handle.read(), "=suite.lua")
+    with open(os.path.join(TESTS, suite), encoding="utf-8") as handle:
+        suite_fn = loader(handle.read(), "=" + suite)
     runtime.globals().setfenv(suite_fn, M.testEnv)
     tests = lua_list(suite_fn()(M))
 
@@ -219,7 +224,14 @@ def main():
     parser.add_argument("-k", dest="selected", action="append", help="only run tests whose name contains this")
     parser.add_argument("--no-build", action="store_true", help="use the existing Library.lua")
     parser.add_argument("-v", "--verbose", action="store_true", help="print warnings, swallowed errors and lints in full")
+    parser.add_argument("--strict-edge", action="store_true", help="edge-case failures (tests/edge.lua) fail the run")
+    parser.add_argument("--no-edge", action="store_true", help="skip tests/edge.lua")
+    parser.add_argument("--edge-only", action="store_true", help="run only tests/edge.lua")
     args = parser.parse_args()
+    has_edge = os.path.isfile(os.path.join(TESTS, "edge.lua"))
+    suites = [] if args.edge_only else ["suite.lua"]
+    if has_edge and not args.no_edge:
+        suites.append("edge.lua")
 
     os.chdir(ROOT)
     if not args.no_build:
@@ -230,10 +242,11 @@ def main():
     modes = ["immediate", "deferred"] if args.mode == "both" else [args.mode]
     summary = []
     lint_report = {}
-    for mode in modes:
-        print(f"\n== {mode} signal behaviour ==")
-        results, swallowed, lints, M = run_mode(mode, args.selected, args.verbose, smap)
-        summary.append((mode, results))
+    for suite, mode in [(name, m) for name in suites for m in modes]:
+        label = mode if suite == "suite.lua" else f"edge/{mode}"
+        print(f"\n== {label} signal behaviour ==" if suite == "suite.lua" else f"\n== edge cases ({suite}), {mode} signal behaviour ==")
+        results, swallowed, lints, M = run_mode(mode, args.selected, args.verbose, smap, suite)
+        summary.append((label, results))
         for entry in lints:
             key = (entry.kind, smap.rewrite(entry.msg), smap.rewrite(entry.trace))
             lint_report[key] = lint_report.get(key, 0) + int(entry.count)
@@ -259,14 +272,24 @@ def main():
 
     print("\n== summary ==")
     failed = 0
+    edge_failed = 0
     for mode, results in summary:
+        edge = mode.startswith("edge/")
         passed = sum(1 for r in results if r[1])
-        failed += len(results) - passed
-        print(f"  {mode:9s}: {passed}/{len(results)} passed")
+        if edge:
+            edge_failed += len(results) - passed
+        else:
+            failed += len(results) - passed
+        print(f"  {mode:14s}: {passed}/{len(results)} passed" + ("  (edge cases)" if edge else ""))
         for name, ok, problems, _ in results:
             if not ok:
                 first = problems[0].split("\n")[0]
-                print(f"     FAIL {name}: {first[:300]}")
+                print(f"     {'WARN' if edge and not args.strict_edge else 'FAIL'} {name}: {first[:300]}")
+    if edge_failed:
+        if args.strict_edge:
+            failed += edge_failed
+        else:
+            print(f"  edge cases: {edge_failed} failing (known library bugs; warnings only, use --strict-edge to fail)")
     print("  RESULT: " + ("PASS" if failed == 0 else f"FAIL ({failed} failing)"))
     return 0 if failed == 0 else 1
 

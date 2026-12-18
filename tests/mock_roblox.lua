@@ -18,6 +18,12 @@ local M = {
     optionalReads = {},
     httpLog = {},
     deferredEvents = false, -- true = Roblox "Deferred" SignalBehavior
+    -- Opt-in fidelity switches (off by default so the main suite keeps its behaviour; tests/edge.lua
+    -- turns them on): os.clock follows virtual time, UIScale scales geometry (AbsoluteSize/Position,
+    -- hit tests), and a focused TextBox loses focus when it is destroyed or another GUI is pressed.
+    virtualClock = false,
+    scaleGeometry = false,
+    strictFocus = false,
 }
 
 local MOCK_SOURCE = "=mock_roblox.lua"
@@ -1009,6 +1015,7 @@ end
 local function destroy(obj)
     local d = DATA[obj]
     if d.destroyed then return end
+    if M.strictFocus and M._onDestroy then M._onDestroy(obj) end
     fireEvent(obj, "Destroying")
     local kids = {}
     for i, c in ipairs(d.children) do kids[i] = c end
@@ -1151,14 +1158,15 @@ local function absRect(obj)
     local d = DATA[obj]
     local cls = d.cls
     if classIsA(cls, "LayerCollector") then
-        return 0, 0, DATA[M.viewport].X, DATA[M.viewport].Y
+        return 0, 0, DATA[M.viewport].X, DATA[M.viewport].Y, 1
     end
     local parent = d.parent
-    local px, py, pw, ph = 0, 0, 0, 0
+    local px, py, pw, ph, ps = 0, 0, 0, 0, 1
     if parent then
         local pcls = DATA[parent].cls
         if classIsA(pcls, "GuiBase2d") then
-            px, py, pw, ph = absRect(parent)
+            px, py, pw, ph, ps = absRect(parent)
+            ps = ps or 1
             if pcls.Name == "ScrollingFrame" then
                 local canvas = getProp(parent, "CanvasPosition")
                 px, py = px - DATA[canvas].X, py - DATA[canvas].Y
@@ -1167,9 +1175,10 @@ local function absRect(obj)
             px, py, pw, ph = 0, 0, DATA[M.viewport].X, DATA[M.viewport].Y
         end
     end
-    if not classIsA(cls, "GuiObject") then return px, py, pw, ph end
+    if not classIsA(cls, "GuiObject") then return px, py, pw, ph, ps end
+    if not M.scaleGeometry then ps = 1 end
     local xs, xo, ys, yo = udimParts(getProp(obj, "Size"))
-    local w, h = pw * xs + xo, ph * ys + yo
+    local w, h = pw * xs + xo * ps, ph * ys + yo * ps
     for _, child in ipairs(d.children) do
         if DATA[child].cls.Name == "UISizeConstraint" then
             local minS, maxS = getProp(child, "MinSize"), getProp(child, "MaxSize")
@@ -1179,9 +1188,23 @@ local function absRect(obj)
     end
     local axs, axo, ays, ayo = udimParts(getProp(obj, "Position"))
     local anchor = DATA[getProp(obj, "AnchorPoint")]
-    local x = px + pw * axs + axo - anchor.X * w
-    local y = py + ph * ays + ayo - anchor.Y * h
-    return x, y, w, h
+    local x = px + pw * axs + axo * ps - anchor.X * w
+    local y = py + ph * ays + ayo * ps - anchor.Y * h
+    if M.scaleGeometry then
+        -- A UIScale child scales the object about its anchor point, and everything inside it.
+        for _, child in ipairs(d.children) do
+            if DATA[child].cls.Name == "UIScale" and not DATA[child].destroyed then
+                local s = getProp(child, "Scale")
+                if s ~= 1 then
+                    local ax, ay = x + anchor.X * w, y + anchor.Y * h
+                    w, h = w * s, h * s
+                    x, y = ax - anchor.X * w, ay - anchor.Y * h
+                    ps = ps * s
+                end
+            end
+        end
+    end
+    return x, y, w, h, ps
 end
 M.absRect = absRect
 
@@ -1303,6 +1326,10 @@ defClass("TextBox", "GuiObject", {
     },
 })
 function M.focusedBox() return focusedBox end
+-- strictFocus: Roblox drops focus from a TextBox that is destroyed.
+M._onDestroy = function(obj) if focusedBox == obj then releaseFocus(obj, false) end end
+-- strictFocus: pressing any other GUI (or empty space) releases the focused TextBox, as in Roblox.
+M._pressReleasesFocus = function(target) if focusedBox and focusedBox ~= target then releaseFocus(focusedBox, false) end end
 
 defClass("LayerCollector", "GuiBase2d", {
     creatable = false,
@@ -1879,7 +1906,8 @@ xmath.noise = function() return 0 end
 xmath.lerp = function(a, b, t) return a + (b - a) * t end
 xmath.pow, xmath.ldexp, xmath.frexp, xmath.mod = math.pow, math.ldexp, math.frexp, nil
 
-local xos = { clock = os.clock, time = os.time, date = os.date, difftime = os.difftime }
+local xos = { clock = function() if M.virtualClock then return 1000 + S.now end return os.clock() end,
+    time = os.time, date = os.date, difftime = os.difftime }
 
 local sandboxTraceback = function(msg, level)
     if rawtype(msg) == "thread" then return debug.traceback(msg, level) end
@@ -2158,6 +2186,7 @@ end
 function M.press(gui, button, x, y)
     button = button or 1
     assertShown(gui, "press")
+    if M.strictFocus then M._pressReleasesFocus(gui) end
     if not x then x, y = center(gui) end
     M.mouse = v2(x, y)
     local kind = "MouseButton" .. button
@@ -2197,6 +2226,7 @@ function M.rightClick(gui) M.click(gui, 2) end
 
 -- A click on empty screen space (closes popups).
 function M.clickAt(x, y)
+    if M.strictFocus then M._pressReleasesFocus(nil) end
     M.mouse = v2(x, y)
     buttonsDown.MouseButton1 = true
     fireEvent(UIS, "InputBegan", inputObject("MouseButton1", "Begin", nil, x, y), false)

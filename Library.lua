@@ -2818,6 +2818,8 @@ function Fable.NewTab(window, name, icon, description)
     })
     Theme.Bind(button, { BackgroundColor3 = "Elevated" })
     Corner(button, 7)
+    -- The active row is a small raised card: Elevated fill with the same hairline as the groupboxes.
+    local rowStroke = Stroke(button, "Border", 1, 1)
 
     -- Every tab carries an icon: the one given, or one guessed from its name, or its initial as a
     -- last resort when icons could not be fetched.
@@ -2888,6 +2890,7 @@ function Fable.NewTab(window, name, icon, description)
         Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
         Tween(tileStroke, { Transparency = active and 0.6 or 1 }, info)
         Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.5 or 1) }, animate and motion.Hover or info)
+        Tween(rowStroke, { Transparency = active and 0 or 1 }, info)
         -- The label leans 2 px right on hover, then settles back.
         Tween(label, { Position = UDim2.fromOffset((hovered and not active) and 44 or 42, 0) }, animate and motion.State or info)
         Tween(sink, { Scale = pressed and 0.97 or 1 }, animate and motion.Press or info)
@@ -2931,7 +2934,7 @@ function Fable.NewTab(window, name, icon, description)
     Padding(warning, 12, 14, 12, 14)
     List(warning, 4)
     local warningTitle = Text({
-        Size = UDim2.new(1, 0, 0, 16),
+        Size = UDim2.new(1, 0, 0, 18),
         Text = "Notice",
         TextSize = 13,
         Weight = "SemiBold",
