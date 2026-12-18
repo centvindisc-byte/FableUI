@@ -4,12 +4,13 @@
 
 -- A right-aligned strip at the end of a row that holds key pickers and colour pickers. The row's label
 -- is narrowed as accessories are added so the two never overlap.
-function Fable.Accessories(element, row, label, reserve)
+-- top = true pins the strip to the first line instead of the row's centre (for wrapped labels).
+function Fable.Accessories(element, row, label, reserve, top)
     reserve = reserve or 0
     local strip = Box({
         Name = "Accessories",
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -reserve, 0.5, 0),
+        AnchorPoint = Vector2.new(1, top and 0 or 0.5),
+        Position = top and UDim2.new(1, -reserve, 0, -2) or UDim2.new(1, -reserve, 0.5, 0),
         Size = UDim2.new(0, 0, 0, 24),
         AutomaticSize = Enum.AutomaticSize.X,
         Parent = row,
@@ -90,7 +91,8 @@ function Container:AddLabel(a, b)
         Parent = row,
     })
     label.TextLabel = text
-    if not wrap then Fable.Accessories(label, row, text) end
+    -- Wrapped labels take key and colour pickers too; the strip sits level with the first line.
+    Fable.Accessories(label, row, text, 0, wrap)
 
     function label:SetText(value)
         self.Text = tostring(value == nil and "" or value)
