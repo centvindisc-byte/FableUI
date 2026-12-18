@@ -1303,7 +1303,7 @@ end
 
 -- Regression: the config name typed and then followed straight by a click on Create (no Enter, the box
 -- still focused) used to be lost, so Create said "Name the config first" or saved under the old name.
-test("config UI: name typed without Enter, Create, Saved over, Load, Overwrite, Delete keeps a selection", function()
+test("config UI: name typed without Enter, Create, overwrite on a duplicate name, Load, Overwrite, Delete", function()
     local L, W, SM = configWindow()
     local O = L.Options
     local section = O.SaveManager_ConfigName.Container.Frame
@@ -1325,7 +1325,7 @@ test("config UI: name typed without Enter, Create, Saved over, Load, Overwrite, 
     eq(list.Value, "second", "second selected")
     M.click(buttonIn(section, "Create"))
     M.advance(0.1)
-    check(lastToast(L):find("Saved over second", 1, true), "creating an existing name says it saved over it")
+    check(lastToast(L):find("Overwrote second", 1, true), "creating an existing name says it overwrote it")
     list:SetValue("main cfg")
     M.click(buttonIn(section, "Load"))
     eq(L.Toggles.CfgT.Value, true, "toggle loaded")
@@ -1338,12 +1338,12 @@ test("config UI: name typed without Enter, Create, Saved over, Load, Overwrite, 
     M.click(buttonIn(section, "Set as autoload"))
     local autoload = M.find(section, function(c, cls) return cls == "TextLabel" and tostring(c.Text):find("^Autoload:") end)[1]
     eq(autoload.Text, "Autoload: main cfg", "autoload label")
-    -- Delete (a double click) the autoload config: the label follows, and the list keeps a selection.
+    -- Delete (a double click) the autoload config: the label follows and nothing stays selected.
     local del = buttonIn(section, "Delete")
     M.click(del) M.click(del)
     eq(M.FS.files["CfgHub/configs/settings/main cfg.json"], nil, "config deleted")
     eq(table.concat(list.Values, ","), "second", "list after delete")
-    eq(list.Value, "second", "selection moves to a config that exists")
+    eq(list.Value, nil, "no stale selection after delete")
     eq(autoload.Text, "Autoload: none", "autoload label cleared with its config")
     finish(L)
 end)
