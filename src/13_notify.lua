@@ -30,7 +30,14 @@ function Library:Notify(a, b)
     local info = typeof(a) == "table" and a or { Description = tostring(a), Time = b }
     local title = info.Title and tostring(info.Title) or nil
     local description = info.Description and tostring(info.Description) or (info.Text and tostring(info.Text)) or ""
-    local duration = info.Time or 5
+    local duration = info.Time
+    if duration == nil then duration = b end
+    if duration == nil then duration = info.Duration or 5 end
+    local logged = title or description
+    if logged ~= "" then
+        table.insert(self.ActivityLog, 1, { time = os.date("%H:%M:%S"), title = logged })
+        while #self.ActivityLog > 20 do table.remove(self.ActivityLog) end
+    end
 
     local holder = Box({ Size = UDim2.fromOffset(NOTIFY_W, 0), AutomaticSize = Enum.AutomaticSize.Y, ClipsDescendants = false, Parent = notifyStack })
     holder.LayoutOrder = -math.floor(os.clock() * 1000)

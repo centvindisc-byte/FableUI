@@ -240,8 +240,16 @@ local function buildButton(row, info, element)
     return element
 end
 
+-- AddButton accepts ({ Text, Func, ... }), ("Text", func) and (idx, { Text, Func, ... }).
 local function buttonInfo(a, b)
     if typeof(a) == "table" then return a end
+    if typeof(b) == "table" then
+        local info = {}
+        for key, value in pairs(b) do info[key] = value end
+        if info.Idx == nil then info.Idx = a end
+        if info.Text == nil then info.Text = a end
+        return info
+    end
     return { Text = a, Func = b }
 end
 
@@ -298,6 +306,8 @@ function Container:AddButton(a, b)
         sub.Slot = subSlot
         sub._relayout = relayout
         buildButton(subSlot, subInfo, sub)
+        -- A sub-button chains too, so Button:AddButton(...):AddButton(...) fills one row.
+        function sub:AddButton(e, f) return button:AddButton(e, f) end
         table.insert(button.Subs, sub)
         relayout()
         if subInfo.Idx then Library.Buttons[subInfo.Idx] = sub end

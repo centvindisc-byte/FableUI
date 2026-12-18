@@ -27,6 +27,10 @@ local function hitOf(frame)
     check(hit, "no hitbox (TextButton) under %s", M.fullName(frame))
     return hit
 end
+local function U_find(list, value)
+    for index, item in ipairs(list) do if item == value then return index end end
+    return nil
+end
 local function sortedKeys(t)
     local keys = {}
     for k in pairs(t) do table.insert(keys, k) end
@@ -219,7 +223,7 @@ test("toggle every toggle", function()
         eq(fired[1], not before, "Toggles." .. idx .. " changed handler value")
         if toggle.Style == "Switch" then
             local knob = toggle.Control:FindFirstChild("Knob")
-            eq(knob.Position.X.Offset, toggle.Value and 17 or 3, "knob position for " .. idx)
+            eq(knob.Position.X.Offset, toggle.Value and (toggle.Control.Size.X.Offset - knob.Size.X.Offset - 3) or 3, "knob position for " .. idx)
         end
         M.click(hit)
         M.leave(hit)
@@ -755,9 +759,97 @@ test("SetAccent repaints everything bound to the accent", function()
     local bad = registryMismatches()
     check(#bad == 0, "registry out of sync after SetAccent: %s", table.concat(bad, "; "))
     check(L:SetAccentGradient(ColorSequence.new(Color3.fromRGB(200, 50, 50), Color3.new(1, 1, 1))), "SetAccentGradient")
-    check(colorNear(S.F.Theme.Tokens.Accent, Color3.fromRGB(200, 50, 50)), "accent from gradient")
+    local red, white = Color3.fromRGB(200, 50, 50), Color3.new(1, 1, 1)
+    check(colorNear(S.F.Theme.Tokens.Accent, red:Lerp(white, 0.5)), "accent is a blend of the gradient")
+    check(colorNear(S.F.Theme.Tokens.SliderStart, red), "SliderStart from first keypoint")
+    check(colorNear(S.F.Theme.Tokens.SliderEnd, white), "SliderEnd from last keypoint")
+    check(typeof(L.AccentGradient) == "ColorSequence", "Library.AccentGradient stored")
+    check(L:SetAccentGradient(Color3.new(0, 0, 1), Color3.new(0, 1, 0)), "two Color3 gradient")
+    check(colorNear(S.F.Theme.Tokens.SliderEnd, Color3.new(0, 1, 0)), "two Color3 SliderEnd")
+    check(L:SetAccent(green), "SetAccent after gradient")
+    eq(L.AccentGradient, nil, "SetAccent clears the gradient")
+    check(not colorNear(S.F.Theme.Tokens.SliderEnd, Color3.new(0, 1, 0)), "slider gradient follows the new accent")
+    L:SetTheme("Fable")
+    check(L:SetAccentGradient(nil), "reset gradient")
+    check(colorNear(S.F.Theme.Tokens.SliderStart, L.Themes.Fable.SliderStart), "nil resets to the preset gradient")
+    check(L:SetTheme("Amethyst"), "FishyUI theme alias")
+    eq(L.Theme, "Fable", "Amethyst maps to Fable")
+    check(L:SetTheme("Glacier") and L.Theme == "Graphite", "Glacier maps to Graphite")
     L:SetTheme("Fable")
     M.advance(0.5)
+end)
+
+test("FishyUI parity: palette, buttons, dropdown values, OnChanged, notify", function()
+    local L = lib()
+    local W = L.Window
+    local tab = W:AddTab({ Name = "Parity", Icon = "component" })
+    local box = tab:AddLeftGroupbox("Parity")
+    -- Library fields
+    check(L.LocalPlayer ~= nil, "Library.LocalPlayer")
+    check(typeof(L.CornerRadius) == "number" and L.Language == "en" and L.Cursor ~= nil, "parity fields")
+    check(typeof(L.CursorStyles) == "table" and typeof(L.ActivityLog) == "table", "CursorStyles / ActivityLog")
+    -- Palette
+    local palette = box:AddPalette("XPalette", { Text = "Accent" })
+    eq(L.Options.XPalette, palette, "palette registered")
+    eq(palette.Type, "Palette", "palette type")
+    check(typeof(palette.SetVisible) == "function" and typeof(palette.Open) == "function", "palette methods")
+    local blue = Color3.fromRGB(40, 120, 255)
+    palette:SetValue(blue)
+    check(colorNear(S.F.Theme.Tokens.Accent, blue, 3 / 255), "palette sets the accent")
+    L:SetTheme("Jade")
+    check(colorNear(palette.Picker.Value, L.Themes.Jade.Accent, 3 / 255), "palette follows the theme")
+    L:SetTheme("Fable")
+    -- Buttons: idx form and a chain of three
+    local hits = {}
+    local b1 = box:AddButton("XBtn", { Text = "One", Func = function() table.insert(hits, 1) end })
+    eq(L.Buttons.XBtn, b1, "AddButton(idx, info) registers")
+    eq(b1.Text, "One", "AddButton(idx, info) text")
+    local b3 = b1:AddButton("XBtn2", { Text = "Two" }):AddButton({ Text = "Three" })
+    eq(#b1.Subs, 2, "chain of three buttons")
+    eq(b3.Text, "Three", "third button")
+    -- OnChanged stores only
+    local fired = 0
+    local t = box:AddToggle("XParityToggle", { Text = "t", Default = true })
+    local d = box:AddDropdown("XParityDrop", { Values = { a = "Alpha", b = "Beta" }, Placeholder = "Pick one" })
+    d:OnChanged(function() fired = fired + 1 end)
+    eq(fired, 0, "OnChanged does not fire on registration")
+    eq(d.Display.Text, "Pick one", "placeholder")
+    d:SetValue("b")
+    eq(d.Display.Text, "Beta", "dictionary display text")
+    d:SetValue("b")
+    eq(fired, 2, "SetValue fires even when unchanged")
+    d:SetValue("later")
+    eq(d.Value, "later", "keeps a value not in the list yet")
+    local m = box:AddDropdown("XParityMulti", { Values = { "x" }, Multi = true, Default = { "x", "pending" } })
+    check(m.Value.pending, "multi default keeps a value not in the list yet")
+    local cp
+    t:AddColorPicker("XParityColor", { Default = Color3.new(1, 0, 0) })
+    cp = L.Options.XParityColor
+    local cpFired = 0
+    cp:OnChanged(function() cpFired = cpFired + 1 end)
+    eq(cpFired, 0, "colour picker OnChanged stores only")
+    -- Player list shows display names
+    local pd = box:AddDropdown("XPlayers", { SpecialType = "Player" })
+    local me = game:GetService("Players").LocalPlayer
+    check(U_find(pd.Values, me.Name), "local player listed")
+    local excl = box:AddDropdown("XPlayersEx", { SpecialType = "Player", ExcludeLocalPlayer = true })
+    check(not U_find(excl.Values, me.Name), "ExcludeLocalPlayer")
+    -- Warning box
+    tab:UpdateWarningBox({ Text = "hello" })
+    check(tab._warning.Frame.Visible, "warning shows unless Visible == false")
+    eq(tab._warning.Title.Text, "Notice", "default warning title")
+    tab:UpdateWarningBox({ Visible = false })
+    check(not tab._warning.Frame.Visible, "warning hides")
+    -- SetupDependencies skips nil
+    local dep = box:AddDependencyBox()
+    dep:SetupDependencies({ { nil, true }, { t, true } })
+    eq(#dep.Dependencies, 1, "nil dependency skipped")
+    -- Notify(table, seconds)
+    local note = L:Notify({ Title = "Timed" }, 1)
+    check(note, "Notify(table, seconds)")
+    eq(L.ActivityLog[1].title, "Timed", "notify feeds the activity log")
+    M.advance(1.6)
+    check(note.Holder.Parent == nil, "Notify honours the seconds argument")
 end)
 
 test("API smoke test on an extra tab", function()

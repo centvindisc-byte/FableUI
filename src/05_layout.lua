@@ -59,9 +59,9 @@ function ElementBase:SetVisible(visible)
     if self.Container and self.Container.Tab then self.Container.Tab:_refreshBoxes() end
 end
 
+-- Stores the handler; it runs on the next change (Obsidian behaviour), not straight away.
 function ElementBase:OnChanged(fn)
     self.Changed = fn
-    if self.Value ~= nil then Library:SafeCallback(fn, self.Value) end
 end
 
 function Fable.Element(kind, fields)
@@ -291,14 +291,14 @@ end
 function Tab:UpdateWarningBox(info)
     info = info or {}
     local w = self._warning
-    if info.Title ~= nil then w.Title.Text = tostring(info.Title) end
+    w.Title.Text = info.Title ~= nil and tostring(info.Title) or "Notice"
     if info.Text ~= nil then w.Text.Text = tostring(info.Text) end
     local normal = info.IsNormal == true
     Theme.Bind(w.Frame, { BackgroundColor3 = normal and "Elevated" or "DangerSoft" })
     Theme.Bind(w.Stroke, { Color = normal and "Border" or "Danger" })
     Theme.Bind(w.Title, { TextColor3 = normal and "Text" or "Danger" })
     w.Stroke.Transparency = normal and 0 or 0.55
-    if info.Visible ~= nil then w.Frame.Visible = info.Visible == true end
+    w.Frame.Visible = info.Visible ~= false
 end
 
 function Tab:SelectSection(name)
@@ -579,11 +579,16 @@ function Container:AddDependencyBox()
     table.insert(self.Elements, box)
 
     function box:SetupDependencies(dependencies)
-        for _, dependency in ipairs(dependencies) do
-            assert(typeof(dependency) == "table", "SetupDependencies: each dependency must be { element, value }")
-            assert(dependency[1] ~= nil, "SetupDependencies: dependency element is nil")
+        -- A missing element (a typo'd Toggles.X) is skipped with a warning instead of breaking the script.
+        local kept = {}
+        for index, dependency in ipairs(typeof(dependencies) == "table" and dependencies or {}) do
+            if typeof(dependency) ~= "table" or typeof(dependency[1]) ~= "table" then
+                warn("[FableUI] SetupDependencies: dependency " .. index .. " has no element, skipped")
+            else
+                table.insert(kept, dependency)
+            end
         end
-        self.Dependencies = dependencies
+        self.Dependencies = kept
         self:Update()
     end
 

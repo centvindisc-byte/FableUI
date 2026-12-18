@@ -40,11 +40,22 @@ function Library:Toggle(value)
     self.Window:_setVisible(self.Toggled)
 end
 
+-- FishyUI theme names, mapped onto the nearest Fable preset so a FishyUI script's theme call still lands.
+Fable.ThemeAliases = {
+    Amethyst = "Fable", Neon = "Fable",
+    Glacier = "Graphite", Smoke = "Graphite",
+    Aurora = "Jade",
+    Onyx = "Midnight",
+    Frost = "Paper",
+}
+
 function Library:SetTheme(name, remember)
+    if not Theme.Presets[name] and Fable.ThemeAliases[name] then name = Fable.ThemeAliases[name] end
     local preset = Theme.Presets[name]
     if not preset or self.Unloaded then return false end
     Theme.Current = name
     self.Theme = name
+    self.AccentGradient = nil
     Theme.Apply(preset, true)
     self.Scheme = Theme.SchemeFromTokens()
     self:UpdateKeybindFrame()
@@ -83,23 +94,50 @@ function Library:UpdateColorsUsingRegistry()
     self:ApplyScheme(self.Scheme)
 end
 
--- Accent only, keeping the rest of the theme. FishyUI's gradient call lands here too: the first colour
--- of the sequence becomes the accent.
-function Library:SetAccent(color)
-    if typeof(color) ~= "Color3" then return false end
-    local base = self:GetScheme()
-    base.Accent = color
-    base.AccentColor = color
-    return self:ApplyScheme(base)
+-- Applies the current theme with a new accent and slider ends. nil ends derive from the accent.
+local function applyAccent(accent, sliderStart, sliderEnd)
+    local base = Theme.BaseFromScheme(Library:GetScheme())
+    base.Accent = accent
+    base.SliderStart, base.SliderEnd = sliderStart, sliderEnd
+    Theme.Apply(base, true)
+    Library.Scheme = Theme.SchemeFromTokens()
+    Library:UpdateKeybindFrame()
+    return true
 end
 
-function Library:SetAccentGradient(sequence)
-    if typeof(sequence) == "ColorSequence" then
-        return self:SetAccent(sequence.Keypoints[1].Value)
-    elseif typeof(sequence) == "Color3" then
-        return self:SetAccent(sequence)
+-- Accent only, keeping the rest of the theme. The slider gradient follows the new accent.
+function Library:SetAccent(color)
+    if typeof(color) ~= "Color3" or self.Unloaded then return false end
+    self.AccentGradient = nil
+    return applyAccent(color, nil, nil)
+end
+
+-- FishyUI's gradient call. A ColorSequence (or two Color3s) sets the slider gradient's two ends and an
+-- accent blended between them; one Color3 is the same as SetAccent; nil goes back to the theme's own.
+function Library:SetAccentGradient(a, b)
+    if self.Unloaded then return false end
+    local first, last
+    if typeof(a) == "ColorSequence" then
+        local points = a.Keypoints
+        first, last = points[1].Value, points[#points].Value
+    elseif typeof(a) == "Color3" and typeof(b) == "Color3" then
+        first, last = a, b
+    elseif typeof(a) == "Color3" then
+        return self:SetAccent(a)
+    elseif a == nil then
+        local preset = Theme.Presets[Theme.Current] or Theme.Presets.Fable
+        local accent = Theme.Tokens.Accent
+        self.AccentGradient = nil
+        if preset.Accent == accent then
+            return applyAccent(accent, preset.SliderStart, preset.SliderEnd)
+        end
+        return applyAccent(accent, nil, nil)
+    else
+        return false
     end
-    return false
+    applyAccent(first:Lerp(last, 0.5), first, last)
+    self.AccentGradient = ColorSequence.new(first, last)
+    return true
 end
 
 -- Accepts an Enum.Font, a Font, a family asset path, or a family name such as "Gotham".
@@ -188,16 +226,31 @@ end
 -- FishyUI parity: these exist so a FishyUI script runs unchanged. FableUI has no sound design,
 -- custom cursors or translations, so they accept the call and do nothing visible.
 -------------------------------------------------------------------------------------------------------
-function Library:SetLanguage() return true end
+function Library:SetLanguage(code)
+    if typeof(code) == "string" then self.Language = code end
+    return true
+end
 function Library:T(key) return key end
 function Library:SetSoundEnabled(value) self.SoundEnabled = value == true return true end
 function Library:SetSoundVolume(value) self.SoundVolume = tonumber(value) or 1 return true end
 function Library:PlaySound() end
-function Library:SetCursor(style) self.CursorStyle = style return true end
-function Library:Log(...) print("[FableUI]", ...) end
+function Library:SetCursor(style)
+    if typeof(style) == "string" then self.Cursor = style self.CursorStyle = style end
+    return true
+end
+
+-- A short newest-first history (FishyUI's Activity log). Notifications feed it too.
+function Library:Log(...)
+    local parts = {}
+    for index = 1, select("#", ...) do parts[index] = tostring((select(index, ...))) end
+    local title = table.concat(parts, " ")
+    table.insert(self.ActivityLog, 1, { time = os.date("%H:%M:%S"), title = title })
+    while #self.ActivityLog > 20 do table.remove(self.ActivityLog) end
+end
 
 function Library:FactoryReset()
     Fable.SavePrefs({ Theme = "Fable" })
+    self.Language, self.Cursor = "en", "Default"
     self:SetFont("rbxasset://fonts/families/BuilderSans.json")
     self:SetTheme("Fable")
     return true

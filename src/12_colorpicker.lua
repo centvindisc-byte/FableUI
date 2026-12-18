@@ -253,12 +253,13 @@ function Fable.ColorPicker(parent, strip, idx, info)
         paint()
     end)
 
-    swatchHit.MouseButton1Click:Connect(function()
+    local function open()
         if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
         Fable.Popup.Place(panel, swatch, PICKER_W)
         Fable.Popup.Open(panel, swatch, function() Theme.Bind(swatchStroke, { Color = "BorderStrong" }) end)
         Theme.Bind(swatchStroke, { Color = "Accent" })
-    end)
+    end
+    swatchHit.MouseButton1Click:Connect(open)
     Tooltip.Attach(swatchHit, function() return toHex(picker.Value) end)
 
     -- API ----------------------------------------------------------------------------------------
@@ -277,12 +278,102 @@ function Fable.ColorPicker(parent, strip, idx, info)
         self:SetValue(color, transparency)
     end
 
+    -- Stores the handler; it runs on the next change (Obsidian behaviour), not straight away.
     function picker:OnChanged(fn)
         self.Changed = fn
-        Library:SafeCallback(fn, self.Value, self.Transparency)
+    end
+
+    function picker:Open()
+        if not Fable.Popup.IsOpen(panel) then open() end
+    end
+
+    -- Moves the picker to a colour without firing its callbacks (used to follow the theme's accent).
+    function picker:_sync(color)
+        if typeof(color) ~= "Color3" then return end
+        self.Hue, self.Sat, self.Vib = color:ToHSV()
+        paint()
+    end
+
+    function picker:SetVisible(visible)
+        self.Visible = visible ~= false
+        swatch.Visible = self.Visible
     end
 
     paint()
     if idx then Library.Options[idx] = picker end
     return picker
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Palette: a labelled row whose colour picker edits the accent itself (FishyUI's AddPalette)
+-------------------------------------------------------------------------------------------------------
+function Container:AddPalette(idx, info)
+    if typeof(idx) == "table" then idx, info = idx.Idx, idx end
+    info = info or {}
+    local palette = Fable.Element("Palette", {
+        Text = tostring(info.Text or "Accent"),
+        Tooltip = info.Tooltip,
+        Callback = info.Callback,
+        Value = Theme.Tokens.Accent,
+        Visible = info.Visible,
+        Idx = idx,
+    })
+    local row = Fable.NewRow(self, 30, palette)
+    local label = Text({
+        Size = UDim2.new(1, -44, 1, 0),
+        Text = palette.Text,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = row,
+    })
+    palette.TextLabel = label
+    local strip = Box({
+        Name = "Accessories",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.new(0, 0, 0, 22),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Parent = row,
+    })
+    local layout = List(strip, 6, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right)
+    layout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+    local syncing = false
+    local picker = Fable.ColorPicker(palette, strip, nil, {
+        Title = info.Title or palette.Text,
+        Default = Theme.Tokens.Accent,
+        Callback = function(color)
+            if syncing then return end
+            palette.Value = color
+            Library:SetAccent(color)
+            Library:SafeCallback(palette.Callback, color)
+            Library:SafeCallback(palette.Changed, color)
+        end,
+    })
+    palette.Picker = picker
+    if info.Tooltip then Fable.AttachTooltip(palette, label) end
+
+    -- Follows the accent when a theme or another call changes it.
+    Theme.OnRefresh(function()
+        local accent = Theme.Tokens.Accent
+        palette.Value = accent
+        local current = picker.Value
+        if math.abs(current.R - accent.R) + math.abs(current.G - accent.G) + math.abs(current.B - accent.B) > 3 / 255 then
+            syncing = true
+            picker:_sync(accent)
+            syncing = false
+        end
+    end)
+
+    function palette:SetValue(color)
+        if typeof(color) ~= "Color3" then return end
+        picker:SetValue(color)
+    end
+    function palette:Open() picker:Open() end
+    function palette:SetText(value)
+        self.Text = tostring(value)
+        label.Text = self.Text
+    end
+
+    if idx then Library.Options[idx] = palette end
+    return palette
 end

@@ -52,6 +52,15 @@ local Library = {
     ForceCheckbox = false,
     IsMobile = false,
 
+    -- FishyUI parity fields.
+    LocalPlayer = LocalPlayer,
+    CornerRadius = 12,
+    Language = "en",
+    Cursor = "Default",
+    CursorStyles = { "Default" },
+    AccentGradient = nil, -- a ColorSequence once SetAccentGradient sets one; nil follows the theme
+    ActivityLog = {}, -- newest-first { time, title }
+
     Signals = {},
     UnloadSignals = {},
     DependencyBoxes = {},

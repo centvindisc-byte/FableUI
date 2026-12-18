@@ -53,6 +53,15 @@ local Library = {
     ForceCheckbox = false,
     IsMobile = false,
 
+    -- FishyUI parity fields.
+    LocalPlayer = LocalPlayer,
+    CornerRadius = 12,
+    Language = "en",
+    Cursor = "Default",
+    CursorStyles = { "Default" },
+    AccentGradient = nil, -- a ColorSequence once SetAccentGradient sets one; nil follows the theme
+    ActivityLog = {}, -- newest-first { time, title }
+
     Signals = {},
     UnloadSignals = {},
     DependencyBoxes = {},
@@ -905,6 +914,62 @@ local HEADER_HEIGHT = 64
 local MARK = 26
 local MIN_SIZE = Vector2.new(640, 400)
 
+-- The Fable wordmark (a trimmed 640x139 PNG). Fetched once into the executor's workspace and loaded
+-- with getcustomasset; Fable.LogoAsset caches the resulting content id for every later use.
+local LOGO_URL = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/assets/fable-logo.png"
+local LOGO_PATH = "FableUI/assets/fable-logo.png"
+local LOGO_HEIGHT = 24
+local LOGO_WIDTH = math.floor(LOGO_HEIGHT * 640 / 139 + 0.5)
+
+local function customAsset()
+    if typeof(getcustomasset) == "function" then return getcustomasset end
+    if typeof(getsynasset) == "function" then return getsynasset end
+    return nil
+end
+
+function Fable.LogoId(image)
+    if typeof(image) == "number" then return "rbxassetid://" .. tostring(image) end
+    image = tostring(image)
+    if tonumber(image) then return "rbxassetid://" .. image end
+    return image
+end
+
+function Fable.LogoCached()
+    if not customAsset() or typeof(isfile) ~= "function" then return false end
+    local ok, exists = pcall(isfile, LOGO_PATH)
+    return ok and exists == true
+end
+
+-- Returns the logo's content id, or nil when this executor can't load custom images. Yields on the
+-- first run while the PNG downloads.
+function Fable.FetchLogo()
+    if Fable.LogoAsset then return Fable.LogoAsset end
+    local toAsset = customAsset()
+    if not toAsset or typeof(writefile) ~= "function" then return nil end
+    local ok, asset = pcall(function()
+        local cached = false
+        if typeof(isfile) == "function" then cached = isfile(LOGO_PATH) end
+        if not cached then
+            local data = game:HttpGet(LOGO_URL)
+            if typeof(data) ~= "string" or #data < 64 or string.sub(data, 2, 4) ~= "PNG" then
+                error("logo download did not return a PNG")
+            end
+            if typeof(makefolder) == "function" then
+                for _, folder in ipairs({ "FableUI", "FableUI/assets" }) do
+                    if typeof(isfolder) ~= "function" or not isfolder(folder) then pcall(makefolder, folder) end
+                end
+            end
+            writefile(LOGO_PATH, data)
+        end
+        return toAsset(LOGO_PATH)
+    end)
+    if ok and typeof(asset) == "string" and asset ~= "" then
+        Fable.LogoAsset = asset
+        return asset
+    end
+    return nil
+end
+
 function Library:CreateWindow(info)
     info = info or {}
     if self.Window then return self.Window end
@@ -984,56 +1049,51 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(divider, { BackgroundColor3 = "Border" })
 
-    -- Brand: a small mark carrying the slider's gradient (the one place it appears outside a slider),
-    -- the title, and a subtitle.
+    -- Brand: the Fable wordmark alone, vertically centred in the 64 px row and lined up with the tab
+    -- icon tiles below it. Until the image is ready (or if it can't load) the window title stands in,
+    -- so the corner is never blank.
     local brand = Box({ Name = "Brand", Size = UDim2.new(1, 0, 0, HEADER_HEIGHT), Parent = sidebar })
     Padding(brand, 0, 16, 0, 16)
-    local mark = Create("Frame", {
+    local logoImage = Create("ImageLabel", {
+        Name = "Logo",
         AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.fromOffset(MARK, MARK),
+        Position = UDim2.new(0, 2, 0.5, 0),
+        Size = UDim2.fromOffset(LOGO_WIDTH, LOGO_HEIGHT),
+        BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        BackgroundColor3 = Color3.new(1, 1, 1),
+        Image = "",
+        ScaleType = Enum.ScaleType.Fit,
+        Visible = false,
         Parent = brand,
     })
-    Corner(mark, 7)
-    -- Light from the top-left corner down to the deep end at the bottom-right.
-    local markGradient = Create("UIGradient", { Rotation = 45, Parent = mark })
-    local function paintMark()
-        markGradient.Color = ColorSequence.new(Theme.Get("SliderEnd"), Theme.Get("SliderStart"))
-    end
-    paintMark()
-    Theme.OnRefresh(paintMark)
-    local markLetter = Text({
-        Size = UDim2.fromScale(1, 1),
-        Text = string.upper(string.sub(Window.Title, 1, 1)),
-        TextSize = 14,
-        Weight = "Bold",
-        Color = "OnAccent",
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Parent = mark,
-    })
     local titleLabel = Text({
-        Position = UDim2.new(0, MARK + 10, 0.5, -17),
-        Size = UDim2.new(1, -(MARK + 10), 0, 18),
+        Position = UDim2.new(0, 2, 0.5, -10),
+        Size = UDim2.new(1, -2, 0, 20),
         Text = Window.Title,
-        TextSize = 14,
+        TextSize = 16,
         Weight = "SemiBold",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = brand,
     })
-    local brandLabel = Text({
-        Position = UDim2.new(0, MARK + 10, 0.5, 2),
-        Size = UDim2.new(1, -(MARK + 10), 0, 15),
-        Text = info.Brand or "Fishy Studios",
-        TextSize = 12,
-        Color = "TextFaint",
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Parent = brand,
-    })
-    if info.Brand == "" then
-        brandLabel.Visible = false
-        titleLabel.Position = UDim2.new(0, MARK + 10, 0.5, -9)
+    Window._LogoTargets = {}
+    local function showLogo(image)
+        Window.Logo = image
+        local has = typeof(image) == "string" and image ~= ""
+        logoImage.Image = has and image or ""
+        logoImage.Visible = has
+        titleLabel.Visible = not has
+        for _, fn in ipairs(Window._LogoTargets) do fn(has and image or nil) end
+    end
+    Window._ShowLogo = showLogo
+    if info.Logo ~= nil and info.Logo ~= "" then
+        showLogo(info.Logo ~= false and Fable.LogoId(info.Logo) or nil)
+    elseif Fable.LogoAsset or Fable.LogoCached() then
+        showLogo(Fable.FetchLogo())
+    else
+        task.spawn(function()
+            local asset = Fable.FetchLogo()
+            if asset and not Window._LogoOverridden and not Library.Unloaded then showLogo(asset) end
+        end)
     end
 
     local tabList = Create("ScrollingFrame", {
@@ -1050,7 +1110,8 @@ function Library:CreateWindow(info)
     Padding(tabList, 4, 10, 8, 10)
     List(tabList, 2)
 
-    -- Profile: the local player's headshot and name, with the footer under it.
+    -- Footer: the game being played, its icon on the left, the game's name, and the script's footer
+    -- text as a faint second line when there is one.
     local profile = Box({
         Name = "Profile",
         AnchorPoint = Vector2.new(0, 1),
@@ -1062,17 +1123,23 @@ function Library:CreateWindow(info)
     Theme.Bind(profileRule, { BackgroundColor3 = "Border" })
     Padding(profile, 0, 16, 0, 16)
     local avatar = Create("ImageLabel", {
+        Name = "GameIcon",
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.new(0, 0, 0.5, 0),
         Size = UDim2.fromOffset(MARK, MARK),
         BorderSizePixel = 0,
         Image = "",
+        ScaleType = Enum.ScaleType.Crop,
         Parent = profile,
     })
     Theme.Bind(avatar, { BackgroundColor3 = "Elevated" })
-    Corner(avatar, MARK / 2)
+    Corner(avatar, 7)
     Stroke(avatar, "Border")
-    if LocalPlayer then
+    local universe = 0
+    pcall(function() universe = game.GameId end)
+    if typeof(universe) == "number" and universe > 0 then
+        avatar.Image = "rbxthumb://type=GameIcon&id=" .. tostring(universe) .. "&w=150&h=150"
+    elseif LocalPlayer then
         task.spawn(function()
             local ok, image = pcall(function()
                 return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
@@ -1080,10 +1147,16 @@ function Library:CreateWindow(info)
             if ok and image then avatar.Image = image end
         end)
     end
+    local fallbackName = "Roblox"
+    pcall(function()
+        if typeof(game.Name) == "string" and game.Name ~= "" then fallbackName = game.Name end
+    end)
+    Window.GameName = fallbackName
     local playerName = Text({
+        Name = "GameName",
         Position = UDim2.new(0, MARK + 10, 0.5, -17),
         Size = UDim2.new(1, -(MARK + 10), 0, 17),
-        Text = LocalPlayer and LocalPlayer.DisplayName or "Player",
+        Text = fallbackName,
         TextSize = 13,
         Weight = "Medium",
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -1092,18 +1165,33 @@ function Library:CreateWindow(info)
     local footerLabel = Text({
         Position = UDim2.new(0, MARK + 10, 0.5, 1),
         Size = UDim2.new(1, -(MARK + 10), 0, 15),
-        Text = Window.Footer ~= "" and Window.Footer or ("@" .. (LocalPlayer and LocalPlayer.Name or "player")),
+        Text = Window.Footer,
         TextSize = 12,
         Color = "TextFaint",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = profile,
     })
-    if info.ShowProfile == false then
-        avatar.Visible = false
-        playerName.Visible = false
-        footerLabel.Position = UDim2.new(0, 0, 0.5, -8)
-        footerLabel.Size = UDim2.new(1, 0, 0, 16)
+    local showIcon = info.ShowProfile ~= false
+    local function layoutFooter()
+        local left = showIcon and (MARK + 10) or 0
+        local twoLines = Window.Footer ~= ""
+        footerLabel.Visible = twoLines
+        playerName.Position = UDim2.new(0, left, 0.5, twoLines and -17 or -9)
+        playerName.Size = UDim2.new(1, -left, 0, 17)
+        footerLabel.Position = UDim2.new(0, left, 0.5, 1)
+        footerLabel.Size = UDim2.new(1, -left, 0, 15)
     end
+    avatar.Visible = showIcon
+    layoutFooter()
+    task.spawn(function()
+        local ok, product = pcall(function()
+            return cloneref(game:GetService("MarketplaceService")):GetProductInfo(game.PlaceId)
+        end)
+        if ok and typeof(product) == "table" and typeof(product.Name) == "string" and product.Name ~= "" then
+            Window.GameName = product.Name
+            playerName.Text = product.Name
+        end
+    end)
 
     -- Content pane ----------------------------------------------------------------------------------
     local content = Box({
@@ -1308,7 +1396,7 @@ function Library:CreateWindow(info)
     Window.Root, Window.Sidebar, Window.TabList, Window.Pages = root, sidebar, tabList, pages
     Window.SearchBox = searchBox
     Window._Labels = {
-        Title = titleLabel, Brand = brandLabel, Footer = footerLabel, Mark = markLetter,
+        Title = titleLabel, Footer = footerLabel, GameName = playerName, Logo = logoImage,
         TabTitle = tabTitle, TabDescription = tabDescription,
     }
     Window._Corner = rootCorner
@@ -1318,12 +1406,18 @@ function Library:CreateWindow(info)
     function Window:SetTitle(text)
         self.Title = tostring(text)
         titleLabel.Text = self.Title
-        markLetter.Text = string.upper(string.sub(self.Title, 1, 1))
     end
 
     function Window:SetFooter(text)
-        self.Footer = tostring(text)
+        self.Footer = text and tostring(text) or ""
         footerLabel.Text = self.Footer
+        layoutFooter()
+    end
+
+    -- Swaps the brand image: an rbxassetid, a number, a getcustomasset path, or false for the title text.
+    function Window:SetLogo(image)
+        self._LogoOverridden = true
+        showLogo(image and Fable.LogoId(image) or nil)
     end
 
     function Window:SetCornerRadius(value)
@@ -1525,9 +1619,9 @@ function ElementBase:SetVisible(visible)
     if self.Container and self.Container.Tab then self.Container.Tab:_refreshBoxes() end
 end
 
+-- Stores the handler; it runs on the next change (Obsidian behaviour), not straight away.
 function ElementBase:OnChanged(fn)
     self.Changed = fn
-    if self.Value ~= nil then Library:SafeCallback(fn, self.Value) end
 end
 
 function Fable.Element(kind, fields)
@@ -1757,14 +1851,14 @@ end
 function Tab:UpdateWarningBox(info)
     info = info or {}
     local w = self._warning
-    if info.Title ~= nil then w.Title.Text = tostring(info.Title) end
+    w.Title.Text = info.Title ~= nil and tostring(info.Title) or "Notice"
     if info.Text ~= nil then w.Text.Text = tostring(info.Text) end
     local normal = info.IsNormal == true
     Theme.Bind(w.Frame, { BackgroundColor3 = normal and "Elevated" or "DangerSoft" })
     Theme.Bind(w.Stroke, { Color = normal and "Border" or "Danger" })
     Theme.Bind(w.Title, { TextColor3 = normal and "Text" or "Danger" })
     w.Stroke.Transparency = normal and 0 or 0.55
-    if info.Visible ~= nil then w.Frame.Visible = info.Visible == true end
+    w.Frame.Visible = info.Visible ~= false
 end
 
 function Tab:SelectSection(name)
@@ -2045,11 +2139,16 @@ function Container:AddDependencyBox()
     table.insert(self.Elements, box)
 
     function box:SetupDependencies(dependencies)
-        for _, dependency in ipairs(dependencies) do
-            assert(typeof(dependency) == "table", "SetupDependencies: each dependency must be { element, value }")
-            assert(dependency[1] ~= nil, "SetupDependencies: dependency element is nil")
+        -- A missing element (a typo'd Toggles.X) is skipped with a warning instead of breaking the script.
+        local kept = {}
+        for index, dependency in ipairs(typeof(dependencies) == "table" and dependencies or {}) do
+            if typeof(dependency) ~= "table" or typeof(dependency[1]) ~= "table" then
+                warn("[FableUI] SetupDependencies: dependency " .. index .. " has no element, skipped")
+            else
+                table.insert(kept, dependency)
+            end
         end
-        self.Dependencies = dependencies
+        self.Dependencies = kept
         self:Update()
     end
 
@@ -2334,8 +2433,16 @@ local function buildButton(row, info, element)
     return element
 end
 
+-- AddButton accepts ({ Text, Func, ... }), ("Text", func) and (idx, { Text, Func, ... }).
 local function buttonInfo(a, b)
     if typeof(a) == "table" then return a end
+    if typeof(b) == "table" then
+        local info = {}
+        for key, value in pairs(b) do info[key] = value end
+        if info.Idx == nil then info.Idx = a end
+        if info.Text == nil then info.Text = a end
+        return info
+    end
     return { Text = a, Func = b }
 end
 
@@ -2392,6 +2499,8 @@ function Container:AddButton(a, b)
         sub.Slot = subSlot
         sub._relayout = relayout
         buildButton(subSlot, subInfo, sub)
+        -- A sub-button chains too, so Button:AddButton(...):AddButton(...) fills one row.
+        function sub:AddButton(e, f) return button:AddButton(e, f) end
         table.insert(button.Subs, sub)
         relayout()
         if subInfo.Idx then Library.Buttons[subInfo.Idx] = sub end
@@ -2406,7 +2515,13 @@ end
 -------------------------------------------------------------------------------------------------------
 -- Toggle and Checkbox
 -------------------------------------------------------------------------------------------------------
-local SWITCH_W, SWITCH_H, KNOB = 34, 20, 14
+-- Switch: a squircle track (not a full pill) that matches the thick slider. Off it is an Elevated well
+-- with a hairline border and a muted knob; on it fills with the SliderStart -> SliderEnd gradient and a
+-- near-white rounded-square knob slides across. All offsets are whole pixels.
+local SWITCH_W, SWITCH_H, SWITCH_R = 42, 24, 8
+local KNOB, KNOB_R, KNOB_PAD, KNOB_PRESS = 18, 6, 3, 4
+local BOX, BOX_R = 18, 5
+local TOGGLE_EASE = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 local function toggleCommon(container, idx, info, style)
     info = info or {}
@@ -2426,28 +2541,26 @@ local function toggleCommon(container, idx, info, style)
     local hit = Hitbox(row, 1)
 
     local checkbox = style == "Checkbox"
-    local control, knob, check
-    local label
+    local control, knob, check, label
+    local radius = checkbox and BOX_R or SWITCH_R
 
     if checkbox then
         control = Create("Frame", {
             Name = "Box",
             AnchorPoint = Vector2.new(0, 0.5),
             Position = UDim2.new(0, 0, 0.5, 0),
-            Size = UDim2.fromOffset(18, 18),
+            Size = UDim2.fromOffset(BOX, BOX),
             BorderSizePixel = 0,
             Parent = row,
         })
-        Corner(control, 5)
-        check = U.Check(control)
         label = Text({
-            Position = UDim2.fromOffset(28, 0),
-            Size = UDim2.new(1, -28, 1, 0),
+            Position = UDim2.fromOffset(BOX + 10, 0),
+            Size = UDim2.new(1, -(BOX + 10), 1, 0),
             Text = toggle.Text,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Parent = row,
         })
-        toggle._labelInset = 28
+        toggle._labelInset = BOX + 10
         Fable.Accessories(toggle, row, label, 0)
     else
         control = Create("Frame", {
@@ -2458,57 +2571,123 @@ local function toggleCommon(container, idx, info, style)
             BorderSizePixel = 0,
             Parent = row,
         })
-        Corner(control, SWITCH_H / 2)
-        knob = Create("Frame", {
-            Name = "Knob",
-            AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, 3, 0.5, 0),
-            Size = UDim2.fromOffset(KNOB, KNOB),
-            BorderSizePixel = 0,
-            Parent = control,
-        })
-        Corner(knob, KNOB / 2)
         label = Text({
-            Size = UDim2.new(1, -(SWITCH_W + 10), 1, 0),
+            Size = UDim2.new(1, -(SWITCH_W + 12), 1, 0),
             Text = toggle.Text,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Parent = row,
         })
-        Fable.Accessories(toggle, row, label, SWITCH_W + 10)
+        Fable.Accessories(toggle, row, label, SWITCH_W + 12)
     end
-    local stroke = Stroke(control, "BorderStrong")
+    Corner(control, radius)
+    local stroke = Stroke(control, "Border")
+
+    -- Gradient fill for the on state: a white frame tinted by a UIGradient, faded in and out.
+    local fill = Create("Frame", {
+        Name = "Fill",
+        Size = UDim2.fromScale(1, 1),
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 1,
+        ZIndex = 1,
+        Parent = control,
+    })
+    Corner(fill, radius)
+    local gradient = Create("UIGradient", { Rotation = 0, Parent = fill })
+
+    if checkbox then
+        -- Crisp 2 px check mark on whole-pixel centres, drawn above the gradient.
+        check = Box({
+            Name = "Check",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(12, 12),
+            ZIndex = 2,
+            Parent = control,
+        })
+        for _, seg in ipairs({ { 3, 7, 6, 45 }, { 8, 6, 10, -45 } }) do
+            local part = Create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(seg[1], seg[2]),
+                Size = UDim2.fromOffset(seg[3], 2),
+                Rotation = seg[4],
+                BorderSizePixel = 0,
+                ZIndex = 2,
+                Parent = check,
+            })
+            Corner(part, 1)
+            Theme.Bind(part, { BackgroundColor3 = "OnAccent" })
+        end
+    else
+        knob = Create("Frame", {
+            Name = "Knob",
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, KNOB_PAD, 0.5, 0),
+            Size = UDim2.fromOffset(KNOB, KNOB),
+            BorderSizePixel = 0,
+            ZIndex = 2,
+            Parent = control,
+        })
+        Corner(knob, KNOB_R)
+        -- A faint dark hairline keeps the knob crisp against the light end of the gradient.
+        Stroke(knob, "Shadow", 1, 0.82)
+    end
     toggle.Label, toggle.Control = label, control
 
-    local hovered = false
+    local hovered, pressed = false, false
     local function paint(animate)
         local on = toggle.Value
-        local info = animate and U.Ease.Base or TweenInfo.new(0)
-        local labelToken = toggle.Disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
+        local disabled = toggle.Disabled
+        local tw = animate and TOGGLE_EASE or TweenInfo.new(0)
+        local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
         Theme.Bind(label, { TextColor3 = labelToken })
-        if on then
-            Theme.Unbind(control, "BackgroundColor3")
-            Tween(control, { BackgroundColor3 = Theme.Get(toggle.Risky and "Danger" or "Accent") }, info)
-            Theme.Bind(stroke, { Color = toggle.Risky and "Danger" or "Accent" })
+
+        -- Track / box base.
+        local hot = hovered and not disabled
+        Theme.Unbind(control, "BackgroundColor3")
+        Tween(control, {
+            BackgroundColor3 = Theme.Get(hot and not on and "Hover" or "Elevated"),
+            BackgroundTransparency = disabled and 0.45 or 0,
+        }, tw)
+
+        -- Gradient fill.
+        local a, b
+        if toggle.Risky then
+            local danger = Theme.Get("Danger")
+            a, b = danger:Lerp(Color3.new(0, 0, 0), 0.18), danger:Lerp(Color3.new(1, 1, 1), 0.22)
         else
-            Theme.Unbind(control, "BackgroundColor3")
-            Tween(control, { BackgroundColor3 = Theme.Get(hovered and not toggle.Disabled and "Hover" or "Elevated") }, info)
-            Theme.Bind(stroke, { Color = "BorderStrong" })
+            a, b = Theme.Get("SliderStart"), Theme.Get("SliderEnd")
         end
-        control.BackgroundTransparency = toggle.Disabled and 0.4 or 0
+        gradient.Color = ColorSequence.new(a, b)
+        Tween(fill, { BackgroundTransparency = on and (disabled and 0.55 or 0) or 1 }, tw)
+
+        -- Hairline border: brightens a touch on hover.
+        if on then
+            Theme.Bind(stroke, { Color = toggle.Risky and "Danger" or "SliderStart" })
+            Tween(stroke, { Transparency = disabled and 0.7 or (hot and 0.15 or 0.45) }, tw)
+        else
+            Theme.Bind(stroke, { Color = hot and "BorderStrong" or "Border" })
+            Tween(stroke, { Transparency = disabled and 0.5 or 0 }, tw)
+        end
+
         if knob then
             Theme.Unbind(knob, "BackgroundColor3")
-            local x = on and (SWITCH_W - KNOB - 3) or 3
+            local w = KNOB + ((pressed and not disabled) and KNOB_PRESS or 0)
+            local x = on and (SWITCH_W - KNOB_PAD - w) or KNOB_PAD
             Tween(knob, {
                 Position = UDim2.new(0, x, 0.5, 0),
-                BackgroundColor3 = Theme.Get(on and "Knob" or "KnobOff"),
-            }, animate and U.Ease.Spring or info)
+                Size = UDim2.fromOffset(w, KNOB),
+                BackgroundColor3 = Theme.Get((on and not disabled) and "Knob" or "KnobOff"),
+                BackgroundTransparency = disabled and 0.35 or 0,
+            }, tw)
         end
         if check then
+            local wasVisible = check.Visible
             check.Visible = on
-            if on and animate then
+            if on and animate and not wasVisible then
                 local scale = check:FindFirstChildOfClass("UIScale") or Create("UIScale", { Parent = check })
                 scale.Scale = 0.6
-                Tween(scale, { Scale = 1 }, "Spring")
+                Tween(scale, { Scale = 1 }, TOGGLE_EASE)
             end
         end
     end
@@ -2516,8 +2695,23 @@ local function toggleCommon(container, idx, info, style)
     Theme.OnRefresh(function() paint(false) end)
 
     hit.MouseEnter:Connect(function() hovered = true paint(true) end)
-    hit.MouseLeave:Connect(function() hovered = false paint(true) end)
+    hit.MouseLeave:Connect(function()
+        hovered = false
+        pressed = false
+        paint(true)
+    end)
+    hit.MouseButton1Down:Connect(function()
+        if toggle.Disabled or Library.Unloaded then return end
+        pressed = true
+        paint(true)
+    end)
+    hit.MouseButton1Up:Connect(function()
+        if not pressed then return end
+        pressed = false
+        paint(true)
+    end)
     hit.MouseButton1Click:Connect(function()
+        pressed = false
         if toggle.Disabled or Library.Unloaded then return end
         toggle:SetValue(not toggle.Value)
     end)
@@ -2548,6 +2742,7 @@ local function toggleCommon(container, idx, info, style)
 
     function toggle:SetDisabled(disabled)
         self.Disabled = disabled == true
+        if self.Disabled then pressed = false end
         paint(true)
     end
 
@@ -2575,16 +2770,21 @@ end
 -------------------------------------------------------------------------------------------------------
 -- Slider
 --
--- Label and value on one line, the track underneath. The filled part of the track is a violet
--- gradient with fine diagonal hatching over it. Both the gradient and the hatching are laid out at the
--- width of the whole track and revealed by the fill, so neither stretches as the value moves: the
--- colour under any point of the track is always the same. The fill is a CanvasGroup so its rounded
--- ends clip the hatching cleanly. The value is editable: click it and type.
+-- A thick squircle track: label on the left and the value on the right above it, the bar underneath.
+-- The filled part is a violet gradient with fine diagonal hatching and a faint top sheen. Gradient and
+-- hatching are laid out at the width of the whole track and revealed by the fill, so neither stretches
+-- as the value moves. The handle is a slim vertical grip riding just inside the fill's edge. The fill is
+-- a CanvasGroup so its rounded ends clip the hatching cleanly. The value is editable: click it and type.
+-- Geometry is computed in whole pixels of the track's own (unscaled) width.
 -------------------------------------------------------------------------------------------------------
-local TRACK_H, THUMB = 8, 14
-local RING_HOVER, RING_DRAG = 24, 26
-local STRIPE_PITCH, STRIPE_W, STRIPE_ANGLE = 7, 2, 45
-local SLIDE = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local SLIDER_H, SLIDER_H_COMPACT = 28, 26
+local SLIDER_RADIUS = 9
+local FILL_MIN = 14          -- the fill never shrinks below this, so the grip always has a seat
+local GRIP_W, GRIP_W_DRAG, GRIP_INSET = 4, 6, 7
+local STRIPE_PITCH, STRIPE_W, STRIPE_ANGLE = 8, 2, 45
+local SHEEN_REST, SHEEN_HOVER, SHEEN_DRAG = 0.9, 0.84, 0.8
+local SLIDE = TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local INSTANT = TweenInfo.new(0)
 
 -- A rounded fill that clips its children to its corners. Falls back to a clipping frame where
 -- CanvasGroup is unavailable; the hatching then squares off at the very ends, nothing worse.
@@ -2597,10 +2797,10 @@ local function clippingFill(parent)
     group.Name = "Fill"
     group.BackgroundTransparency = 1
     group.BorderSizePixel = 0
-    group.Size = UDim2.fromScale(0, 1)
+    group.Size = UDim2.new(0, FILL_MIN, 1, 0)
     group.ZIndex = 1
     group.Parent = parent
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = group })
+    Create("UICorner", { CornerRadius = UDim.new(0, SLIDER_RADIUS), Parent = group })
     return group
 end
 
@@ -2627,10 +2827,13 @@ function Container:AddSlider(idx, info)
     slider.Value = U.Clamp(U.Round(default, slider.Rounding), slider.Min, slider.Max)
 
     local compact = slider.Compact
-    local row = Fable.NewRow(self, compact and 26 or 44, slider)
+    local trackH = compact and SLIDER_H_COMPACT or SLIDER_H
+    local gripH = trackH - 10
+    -- Full: an 18 px caption line, a 6 px gap, then the 28 px bar. Compact: the bar alone, value beside it.
+    local row = Fable.NewRow(self, compact and 30 or (18 + 6 + trackH), slider)
 
     local label = Text({
-        Size = UDim2.new(1, -96, 0, 20),
+        Size = UDim2.new(1, -96, 0, 18),
         Text = slider.Text,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Visible = not compact,
@@ -2641,7 +2844,7 @@ function Container:AddSlider(idx, info)
     local valueBox = Text({
         Class = "TextBox",
         AnchorPoint = Vector2.new(1, 0),
-        Position = compact and UDim2.new(1, 6, 0.5, -11) or UDim2.new(1, 6, 0, -1),
+        Position = compact and UDim2.new(1, 6, 0.5, -11) or UDim2.new(1, 6, 0, -2),
         Size = UDim2.fromOffset(compact and 60 or 92, 22),
         Text = "",
         TextSize = 13,
@@ -2652,26 +2855,26 @@ function Container:AddSlider(idx, info)
         Parent = row,
     })
     Theme.Bind(valueBox, { BackgroundColor3 = "Elevated" })
-    Corner(valueBox, 5)
+    Corner(valueBox, 6)
     Padding(valueBox, 0, 6, 0, 6)
+    local valueStroke = Stroke(valueBox, "BorderStrong")
+    valueStroke.Enabled = false
 
     local trackHolder = Box({
         Name = "Track",
         AnchorPoint = Vector2.new(0, compact and 0.5 or 1),
         Position = compact and UDim2.fromScale(0, 0.5) or UDim2.fromScale(0, 1),
-        Size = compact and UDim2.new(1, -68, 0, 20) or UDim2.new(1, 0, 0, 20),
+        Size = compact and UDim2.new(1, -68, 0, trackH) or UDim2.new(1, 0, 0, trackH),
         Parent = row,
     })
     local track = Create("Frame", {
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.new(1, 0, 0, TRACK_H),
+        Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
         Parent = trackHolder,
     })
     Theme.Bind(track, { BackgroundColor3 = "SliderTrack" })
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = track })
-    Stroke(track, "Border")
+    Corner(track, SLIDER_RADIUS)
+    local trackStroke = Stroke(track, "Border")
 
     local fill = clippingFill(track)
     -- Gradient and hatching are both as wide as the track (sized in layout()), anchored at its left.
@@ -2685,55 +2888,65 @@ function Container:AddSlider(idx, info)
     local gradient = Create("UIGradient", { Parent = base })
     local pattern = Box({ Name = "Pattern", Size = UDim2.new(0, 0, 1, 0), ZIndex = 2, Parent = fill })
     local stripes = {}
-
-    -- Focus ring behind the thumb: hidden at rest, a soft lilac halo on hover, a little wider on drag.
-    local ring = Create("Frame", {
-        Name = "Ring",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0, 0.5),
-        Size = UDim2.fromOffset(THUMB, THUMB),
+    -- A faint light from above: white fading out by mid-height. Hover and drag lift it a touch.
+    local sheen = Create("Frame", {
+        Name = "Sheen",
+        Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
-        BackgroundTransparency = 1,
-        ZIndex = 2,
-        Parent = track,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = SHEEN_REST,
+        ZIndex = 3,
+        Parent = fill,
     })
-    Theme.Bind(ring, { BackgroundColor3 = "SliderEnd" })
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = ring })
+    Create("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(0.55, 1),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = sheen,
+    })
 
-    -- The thumb: a solid knob with a 2 px cut-out ring in the surface colour, so it stays crisp against
-    -- the light end of the gradient and against the empty track alike.
+    -- The grip: a slim vertical squircle seated just inside the fill's edge, with a hairline shadow
+    -- so it stays crisp against the light end of the gradient.
     local thumb = Create("Frame", {
         Name = "Thumb",
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0, 0.5),
-        Size = UDim2.fromOffset(THUMB, THUMB),
+        Position = UDim2.new(0, FILL_MIN - GRIP_INSET, 0.5, 0),
+        Size = UDim2.fromOffset(GRIP_W, gripH),
         BorderSizePixel = 0,
         ZIndex = 3,
         Parent = track,
     })
     Theme.Bind(thumb, { BackgroundColor3 = "Knob" })
-    Create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = thumb })
+    Corner(thumb, 2)
     local thumbStroke = Create("UIStroke", {
-        Thickness = 2,
+        Thickness = 1,
+        Transparency = 0.72,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         Parent = thumb,
     })
-    Theme.Bind(thumbStroke, { Color = "Surface" })
+    Theme.Bind(thumbStroke, { Color = "Shadow" })
 
-    -- Lays the gradient and hatching out at the track's width in local (unscaled) units. The scale is
-    -- read off the track's own height so UIScale on the window (DPI, the open animation) is accounted for.
+    -- Track width in local (unscaled) pixels, read off the track's own height so UIScale on the window
+    -- (DPI, the open animation) is accounted for. Zero until the track has been laid out.
+    local localWidth = 0
+    local place
+
     local function layout()
         local abs = track.AbsoluteSize
         if abs.X <= 0 or abs.Y <= 0 then return end
-        local width = math.floor(abs.X * TRACK_H / abs.Y + 0.5)
+        local width = math.floor(abs.X * trackH / abs.Y + 0.5)
+        localWidth = width
         base.Size = UDim2.new(0, width, 1, 0)
         pattern.Size = UDim2.new(0, width, 1, 0)
-        local needed = math.ceil((width + TRACK_H * 2) / STRIPE_PITCH) + 1
+        local needed = math.ceil((width + trackH * 2) / STRIPE_PITCH) + 1
         for index = #stripes + 1, needed do
             local stripe = Create("Frame", {
                 AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0, (index - 1) * STRIPE_PITCH - TRACK_H, 0.5, 0),
-                Size = UDim2.fromOffset(STRIPE_W, TRACK_H * 2),
+                Position = UDim2.new(0, (index - 1) * STRIPE_PITCH - trackH, 0.5, 0),
+                Size = UDim2.fromOffset(STRIPE_W, trackH * 2),
                 Rotation = STRIPE_ANGLE,
                 BorderSizePixel = 0,
                 ZIndex = 2,
@@ -2743,6 +2956,7 @@ function Container:AddSlider(idx, info)
             stripes[index] = stripe
         end
         for index, stripe in ipairs(stripes) do stripe.Visible = index <= needed end
+        if place then place(false) end
     end
     track:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
     task.defer(layout)
@@ -2750,7 +2964,7 @@ function Container:AddSlider(idx, info)
     slider.Label, slider.Track, slider.ValueBox = label, track, valueBox
     slider.Fill, slider.Thumb = fill, thumb
 
-    local hovered, dragging = false, false
+    local hovered, dragging, instant = false, false, false
 
     local function displayValue()
         if slider.FormatDisplayValue then
@@ -2769,24 +2983,28 @@ function Container:AddSlider(idx, info)
         local disabled = slider.Disabled
         local focused = valueBox:IsFocused()
         valueBox.BackgroundTransparency = focused and 0 or 1
+        valueStroke.Enabled = focused
         local valueToken = disabled and "TextFaint" or ((focused or dragging or hovered) and "Text" or "TextMuted")
         Theme.Bind(valueBox, { TextColor3 = valueToken })
         Theme.Bind(label, { TextColor3 = disabled and "TextFaint" or "Text" })
     end
 
-    -- Interaction state: the ring around the thumb, then the text.
+    -- Interaction state: track brightens and its hairline firms up on hover, the sheen lifts, the grip
+    -- widens a little while held.
     local function paintState(animate)
         local disabled = slider.Disabled
         local active = not disabled and (dragging or hovered)
-        local ringSize = (dragging and not disabled) and RING_DRAG or (active and RING_HOVER or THUMB)
-        local goal = {
-            Size = UDim2.fromOffset(ringSize, ringSize),
-            BackgroundTransparency = disabled and 1 or (dragging and 0.78 or (hovered and 0.86 or 1)),
-        }
+        Theme.Bind(track, { BackgroundColor3 = active and "Hover" or "SliderTrack" })
+        Theme.Bind(trackStroke, { Color = active and "BorderStrong" or "Border" })
+        local sheenGoal = { BackgroundTransparency = disabled and 1
+            or (dragging and SHEEN_DRAG or (hovered and SHEEN_HOVER or SHEEN_REST)) }
+        local gripGoal = { Size = UDim2.fromOffset((dragging and not disabled) and GRIP_W_DRAG or GRIP_W, gripH) }
         if animate then
-            Tween(ring, goal, "Fast")
+            Tween(sheen, sheenGoal, "Fast")
+            Tween(thumb, gripGoal, "Fast")
         else
-            ring.Size, ring.BackgroundTransparency = goal.Size, goal.BackgroundTransparency
+            sheen.BackgroundTransparency = sheenGoal.BackgroundTransparency
+            thumb.Size = gripGoal.Size
         end
         paintText()
     end
@@ -2796,22 +3014,37 @@ function Container:AddSlider(idx, info)
         local a = Theme.Get(disabled and "TextFaint" or "SliderStart")
         local b = Theme.Get(disabled and "TextFaint" or "SliderEnd")
         gradient.Color = ColorSequence.new(a, b)
-        base.BackgroundTransparency = disabled and 0.55 or 0
+        base.BackgroundTransparency = disabled and 0.6 or 0
         pattern.Visible = not disabled
         Theme.Bind(thumb, { BackgroundColor3 = disabled and "KnobOff" or "Knob" })
     end
 
-    local function paint(animate)
+    -- Places the fill and the grip. The fill runs from FILL_MIN to the full width; the grip's centre
+    -- sits GRIP_INSET in from the fill's end, so it travels from GRIP_INSET to width - GRIP_INSET.
+    place = function(animate)
         local range = slider.Max - slider.Min
         local alpha = range == 0 and 0 or (slider.Value - slider.Min) / range
-        -- The thumb travels from its own radius to the far end minus it, so it never overhangs the row;
-        -- the fill ends under the thumb's centre.
-        local r = THUMB / 2
-        local x = UDim.new(alpha, r - 2 * r * alpha)
-        local infoTween = animate and SLIDE or TweenInfo.new(0)
-        Tween(fill, { Size = UDim2.new(x, UDim.new(1, 0)) }, infoTween)
-        Tween(thumb, { Position = UDim2.new(x, UDim.new(0.5, 0)) }, infoTween)
-        Tween(ring, { Position = UDim2.new(x, UDim.new(0.5, 0)) }, infoTween)
+        local fillSize, gripPos
+        if localWidth > 0 then
+            local w = math.floor(FILL_MIN + alpha * (localWidth - FILL_MIN) + 0.5)
+            fillSize = UDim2.new(0, w, 1, 0)
+            gripPos = UDim2.new(0, w - GRIP_INSET, 0.5, 0)
+        else
+            local offset = math.floor(FILL_MIN * (1 - alpha) + 0.5)
+            fillSize = UDim2.new(alpha, offset, 1, 0)
+            gripPos = UDim2.new(alpha, offset - GRIP_INSET, 0.5, 0)
+        end
+        local tweenInfo = (animate and not instant) and SLIDE or INSTANT
+        Tween(fill, { Size = fillSize }, tweenInfo)
+        Tween(thumb, { Position = gripPos }, tweenInfo)
+        if tweenInfo == INSTANT then
+            fill.Size = fillSize
+            thumb.Position = gripPos
+        end
+    end
+
+    local function paint(animate)
+        place(animate)
         if not valueBox:IsFocused() then valueBox.Text = displayValue() end
         paintFill()
         paintText()
@@ -2852,10 +3085,7 @@ function Container:AddSlider(idx, info)
         self.Disabled = disabled == true
         valueBox.TextEditable = not self.Disabled
         if self.Disabled and valueBox:IsFocused() then valueBox:ReleaseFocus() end
-        if self.Disabled and dragging then
-            dragging = false
-            thumb.Size = UDim2.fromOffset(THUMB, THUMB)
-        end
+        if self.Disabled then dragging = false end
         paint(false)
         paintState(false)
     end
@@ -2863,22 +3093,23 @@ function Container:AddSlider(idx, info)
     -- Dragging ------------------------------------------------------------------------------------
     local hit = Hitbox(trackHolder, 4)
 
+    -- Maps the pointer to the grip's centre.
     local function fromPoint(x)
         local width = track.AbsoluteSize.X
         if width <= 0 then return end
-        local unit = track.AbsoluteSize.Y / TRACK_H
+        local unit = track.AbsoluteSize.Y / trackH
         if unit <= 0 then unit = Library.DPIScale end
-        local inset = (THUMB / 2) * unit
-        local span = width - inset * 2
+        local span = width - FILL_MIN * unit
         local alpha = 0
-        if span > 0 then alpha = U.Clamp((x - track.AbsolutePosition.X - inset) / span, 0, 1) end
+        if span > 0 then
+            alpha = U.Clamp((x - track.AbsolutePosition.X - GRIP_INSET * unit) / span, 0, 1)
+        end
         slider:SetValue(slider.Min + (slider.Max - slider.Min) * alpha)
     end
 
     hit.InputBegan:Connect(function(input)
         if slider.Disabled or not U.IsPointer(input) then return end
         dragging = true
-        Tween(thumb, { Size = UDim2.fromOffset(THUMB + 2, THUMB + 2) }, "Fast")
         paintState(true)
         fromPoint(input.Position.X)
     end)
@@ -2891,12 +3122,16 @@ function Container:AddSlider(idx, info)
         paintState(true)
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then fromPoint(input.Position.X) end
+        if dragging and U.IsMove(input) then
+            -- While held, the fill and value track the pointer with no easing.
+            instant = true
+            fromPoint(input.Position.X)
+            instant = false
+        end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if dragging and U.IsPointer(input) then
             dragging = false
-            Tween(thumb, { Size = UDim2.fromOffset(THUMB, THUMB) }, "Fast")
             paintState(true)
         end
     end)
@@ -2916,8 +3151,12 @@ function Container:AddSlider(idx, info)
         paintText()
     end)
 
-    Theme.OnRefresh(function() paint(false) end)
+    Theme.OnRefresh(function()
+        paint(false)
+        paintState(false)
+    end)
     paint(false)
+    paintState(false)
     if slider.Disabled then slider:SetDisabled(true) end
 
     if idx then Library.Options[idx] = slider end
@@ -2931,17 +3170,42 @@ end
 -------------------------------------------------------------------------------------------------------
 local ITEM_H, MAX_ITEMS = 30, 8
 
+-- Player and team lists. Players show as "DisplayName (@Name)"; the value stays the user name.
 local function specialValues(kind, excludeLocal)
-    local values = {}
+    local values, names = {}, {}
     if kind == "Player" then
         for _, player in ipairs(Players:GetPlayers()) do
-            if not (excludeLocal and player == LocalPlayer) then table.insert(values, player.Name) end
+            if not (excludeLocal and player == LocalPlayer) then
+                table.insert(values, player.Name)
+                local display = player.DisplayName
+                if typeof(display) == "string" and display ~= "" and display ~= player.Name then
+                    names[player.Name] = display .. " (@" .. player.Name .. ")"
+                else
+                    names[player.Name] = "@" .. player.Name
+                end
+            end
         end
     elseif kind == "Team" then
         for _, team in ipairs(Teams:GetTeams()) do table.insert(values, team.Name) end
     end
-    table.sort(values, function(a, b) return string.lower(a) < string.lower(b) end)
-    return values
+    table.sort(values, function(a, b) return string.lower(names[a] or a) < string.lower(names[b] or b) end)
+    return values, names
+end
+
+-- Values may be a list or a dictionary of value -> display text (sorted by its display text).
+local function normalizeValues(source)
+    local values, names = {}, {}
+    if typeof(source) ~= "table" then return values, names end
+    if #source > 0 or next(source) == nil then
+        for _, value in ipairs(source) do table.insert(values, value) end
+        return values, names
+    end
+    for key, display in pairs(source) do
+        table.insert(values, key)
+        names[key] = tostring(display)
+    end
+    table.sort(values, function(a, b) return string.lower(names[a]) < string.lower(names[b]) end)
+    return values, names
 end
 
 function Container:AddDropdown(idx, info)
@@ -2949,7 +3213,10 @@ function Container:AddDropdown(idx, info)
     local dropdown = Fable.Element("Dropdown", {
         Text = info.Text and tostring(info.Text) or nil,
         Values = {},
+        DisplayNames = {},
         DisabledValues = {},
+        Placeholder = info.Placeholder ~= nil and tostring(info.Placeholder) or "Select…",
+        ExcludeLocalPlayer = info.ExcludeLocalPlayer == true,
         Multi = info.Multi == true,
         AllowNull = info.AllowNull == true,
         Searchable = info.Searchable == true,
@@ -2963,9 +3230,9 @@ function Container:AddDropdown(idx, info)
         Visible = info.Visible,
     })
     if dropdown.SpecialType then
-        dropdown.Values = specialValues(dropdown.SpecialType, info.ExcludeLocalPlayer == true)
+        dropdown.Values, dropdown.DisplayNames = specialValues(dropdown.SpecialType, dropdown.ExcludeLocalPlayer)
     else
-        for _, value in ipairs(info.Values or {}) do table.insert(dropdown.Values, value) end
+        dropdown.Values, dropdown.DisplayNames = normalizeValues(info.Values)
     end
     for _, value in ipairs(info.DisabledValues or {}) do dropdown.DisabledValues[value] = true end
     dropdown.Value = dropdown.Multi and {} or nil
@@ -3057,6 +3324,10 @@ function Container:AddDropdown(idx, info)
 
     local items = {}
 
+    local function nameOf(value)
+        return dropdown.DisplayNames[value] or tostring(value)
+    end
+
     local function isSelected(value)
         if dropdown.Multi then return dropdown.Value[value] == true end
         return dropdown.Value == value
@@ -3077,14 +3348,12 @@ function Container:AddDropdown(idx, info)
         end
         if dropdown.Multi then
             local chosen = {}
-            for _, value in ipairs(dropdown.Values) do
-                if dropdown.Value[value] then table.insert(chosen, tostring(value)) end
-            end
-            if #chosen == 0 then return "None", false end
+            for _, value in ipairs(dropdown:GetActiveValues()) do table.insert(chosen, nameOf(value)) end
+            if #chosen == 0 then return dropdown.Placeholder, false end
             return table.concat(chosen, ", "), true
         end
-        if dropdown.Value == nil then return "Select…", false end
-        return tostring(dropdown.Value), true
+        if dropdown.Value == nil then return dropdown.Placeholder, false end
+        return nameOf(dropdown.Value), true
     end
 
     local function paint()
@@ -3117,7 +3386,8 @@ function Container:AddDropdown(idx, info)
         local query = searchBox and string.lower(searchBox.Text) or ""
         local shown = 0
         for _, item in ipairs(items) do
-            local visible = query == "" or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
+            local visible = query == "" or string.find(string.lower(nameOf(item.Value)), query, 1, true) ~= nil
+                or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
             item.Frame.Visible = visible
             if visible then shown = shown + 1 end
         end
@@ -3149,7 +3419,7 @@ function Container:AddDropdown(idx, info)
             local itemLabel = Text({
                 Position = UDim2.fromOffset(10, 0),
                 Size = UDim2.new(1, -36, 1, 0),
-                Text = tostring(value),
+                Text = nameOf(value),
                 TextSize = 13,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 ZIndex = 103,
@@ -3202,33 +3472,32 @@ function Container:AddDropdown(idx, info)
         if self.Multi then
             local set = {}
             if typeof(value) == "table" then
+                -- Accept both { "A", "B" } and { A = true, B = true }. Values not in the list yet are kept,
+                -- since a config often loads before a script fills the list.
                 for key, flag in pairs(value) do
-                    -- Accept both { "A", "B" } and { A = true, B = true }.
                     if typeof(key) == "number" then
-                        if U.Find(self.Values, flag) then set[flag] = true end
-                    elseif flag == true and U.Find(self.Values, key) then
+                        set[flag] = true
+                    elseif flag == true then
                         set[key] = true
                     end
                 end
             end
             self.Value = set
         else
-            if value ~= nil and not U.Find(self.Values, value) then value = nil end
             if value == nil and not self.AllowNull and #self.Values > 0 and self.Value ~= nil and U.Find(self.Values, self.Value) then
                 -- A single dropdown that may not be empty keeps its value instead of clearing it.
                 paint()
                 return
             end
-            if self.Value == value then paint() return end
             self.Value = value
         end
         paint()
+        -- Fires even when the value is unchanged, as Obsidian and FishyUI do.
         Fable.Fire(self, self.Value)
     end
 
     function dropdown:SetValues(values)
-        self.Values = {}
-        for _, value in ipairs(values or {}) do table.insert(self.Values, value) end
+        self.Values, self.DisplayNames = normalizeValues(values)
         if self.Multi then
             for key in pairs(self.Value) do
                 if not U.Find(self.Values, key) then self.Value[key] = nil end
@@ -3241,8 +3510,10 @@ function Container:AddDropdown(idx, info)
 
     function dropdown:AddValues(values)
         if typeof(values) ~= "table" then values = { values } end
-        for _, value in ipairs(values) do
+        local list, names = normalizeValues(values)
+        for _, value in ipairs(list) do
             if not U.Find(self.Values, value) then table.insert(self.Values, value) end
+            if names[value] then self.DisplayNames[value] = names[value] end
         end
         rebuild()
     end
@@ -3259,6 +3530,13 @@ function Container:AddDropdown(idx, info)
         for _, value in ipairs(self.Values) do
             if self.Value[value] then table.insert(active, value) end
         end
+        -- Chosen values the list doesn't hold yet come last.
+        local extra = {}
+        for value, flag in pairs(self.Value) do
+            if flag == true and not U.Find(self.Values, value) then table.insert(extra, value) end
+        end
+        table.sort(extra, function(a, b) return tostring(a) < tostring(b) end)
+        for _, value in ipairs(extra) do table.insert(active, value) end
         return active
     end
 
@@ -3275,7 +3553,11 @@ function Container:AddDropdown(idx, info)
     end
 
     function dropdown:Refresh()
-        if self.SpecialType then self:SetValues(specialValues(self.SpecialType, info.ExcludeLocalPlayer == true)) end
+        if not self.SpecialType then return end
+        local values, names = specialValues(self.SpecialType, self.ExcludeLocalPlayer)
+        self:SetValues(values)
+        self.DisplayNames = names
+        rebuild()
     end
 
     rebuild()
@@ -3298,7 +3580,8 @@ function Container:AddDropdown(idx, info)
     else
         if typeof(default) == "number" and dropdown.Values[default] ~= nil and not U.Find(dropdown.Values, default) then
             dropdown.Value = dropdown.Values[default]
-        elseif default ~= nil and U.Find(dropdown.Values, default) then
+        elseif default ~= nil then
+            -- Kept even when the list doesn't hold it yet.
             dropdown.Value = default
         end
     end
@@ -4072,12 +4355,13 @@ function Fable.ColorPicker(parent, strip, idx, info)
         paint()
     end)
 
-    swatchHit.MouseButton1Click:Connect(function()
+    local function open()
         if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
         Fable.Popup.Place(panel, swatch, PICKER_W)
         Fable.Popup.Open(panel, swatch, function() Theme.Bind(swatchStroke, { Color = "BorderStrong" }) end)
         Theme.Bind(swatchStroke, { Color = "Accent" })
-    end)
+    end
+    swatchHit.MouseButton1Click:Connect(open)
     Tooltip.Attach(swatchHit, function() return toHex(picker.Value) end)
 
     -- API ----------------------------------------------------------------------------------------
@@ -4096,14 +4380,104 @@ function Fable.ColorPicker(parent, strip, idx, info)
         self:SetValue(color, transparency)
     end
 
+    -- Stores the handler; it runs on the next change (Obsidian behaviour), not straight away.
     function picker:OnChanged(fn)
         self.Changed = fn
-        Library:SafeCallback(fn, self.Value, self.Transparency)
+    end
+
+    function picker:Open()
+        if not Fable.Popup.IsOpen(panel) then open() end
+    end
+
+    -- Moves the picker to a colour without firing its callbacks (used to follow the theme's accent).
+    function picker:_sync(color)
+        if typeof(color) ~= "Color3" then return end
+        self.Hue, self.Sat, self.Vib = color:ToHSV()
+        paint()
+    end
+
+    function picker:SetVisible(visible)
+        self.Visible = visible ~= false
+        swatch.Visible = self.Visible
     end
 
     paint()
     if idx then Library.Options[idx] = picker end
     return picker
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Palette: a labelled row whose colour picker edits the accent itself (FishyUI's AddPalette)
+-------------------------------------------------------------------------------------------------------
+function Container:AddPalette(idx, info)
+    if typeof(idx) == "table" then idx, info = idx.Idx, idx end
+    info = info or {}
+    local palette = Fable.Element("Palette", {
+        Text = tostring(info.Text or "Accent"),
+        Tooltip = info.Tooltip,
+        Callback = info.Callback,
+        Value = Theme.Tokens.Accent,
+        Visible = info.Visible,
+        Idx = idx,
+    })
+    local row = Fable.NewRow(self, 30, palette)
+    local label = Text({
+        Size = UDim2.new(1, -44, 1, 0),
+        Text = palette.Text,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = row,
+    })
+    palette.TextLabel = label
+    local strip = Box({
+        Name = "Accessories",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.new(0, 0, 0, 22),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Parent = row,
+    })
+    local layout = List(strip, 6, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right)
+    layout.VerticalAlignment = Enum.VerticalAlignment.Center
+
+    local syncing = false
+    local picker = Fable.ColorPicker(palette, strip, nil, {
+        Title = info.Title or palette.Text,
+        Default = Theme.Tokens.Accent,
+        Callback = function(color)
+            if syncing then return end
+            palette.Value = color
+            Library:SetAccent(color)
+            Library:SafeCallback(palette.Callback, color)
+            Library:SafeCallback(palette.Changed, color)
+        end,
+    })
+    palette.Picker = picker
+    if info.Tooltip then Fable.AttachTooltip(palette, label) end
+
+    -- Follows the accent when a theme or another call changes it.
+    Theme.OnRefresh(function()
+        local accent = Theme.Tokens.Accent
+        palette.Value = accent
+        local current = picker.Value
+        if math.abs(current.R - accent.R) + math.abs(current.G - accent.G) + math.abs(current.B - accent.B) > 3 / 255 then
+            syncing = true
+            picker:_sync(accent)
+            syncing = false
+        end
+    end)
+
+    function palette:SetValue(color)
+        if typeof(color) ~= "Color3" then return end
+        picker:SetValue(color)
+    end
+    function palette:Open() picker:Open() end
+    function palette:SetText(value)
+        self.Text = tostring(value)
+        label.Text = self.Text
+    end
+
+    if idx then Library.Options[idx] = palette end
+    return palette
 end
 
 -- ==== 13_notify.lua ====
@@ -4139,7 +4513,14 @@ function Library:Notify(a, b)
     local info = typeof(a) == "table" and a or { Description = tostring(a), Time = b }
     local title = info.Title and tostring(info.Title) or nil
     local description = info.Description and tostring(info.Description) or (info.Text and tostring(info.Text)) or ""
-    local duration = info.Time or 5
+    local duration = info.Time
+    if duration == nil then duration = b end
+    if duration == nil then duration = info.Duration or 5 end
+    local logged = title or description
+    if logged ~= "" then
+        table.insert(self.ActivityLog, 1, { time = os.date("%H:%M:%S"), title = logged })
+        while #self.ActivityLog > 20 do table.remove(self.ActivityLog) end
+    end
 
     local holder = Box({ Size = UDim2.fromOffset(NOTIFY_W, 0), AutomaticSize = Enum.AutomaticSize.Y, ClipsDescendants = false, Parent = notifyStack })
     holder.LayoutOrder = -math.floor(os.clock() * 1000)
@@ -4257,11 +4638,22 @@ function Library:Toggle(value)
     self.Window:_setVisible(self.Toggled)
 end
 
+-- FishyUI theme names, mapped onto the nearest Fable preset so a FishyUI script's theme call still lands.
+Fable.ThemeAliases = {
+    Amethyst = "Fable", Neon = "Fable",
+    Glacier = "Graphite", Smoke = "Graphite",
+    Aurora = "Jade",
+    Onyx = "Midnight",
+    Frost = "Paper",
+}
+
 function Library:SetTheme(name, remember)
+    if not Theme.Presets[name] and Fable.ThemeAliases[name] then name = Fable.ThemeAliases[name] end
     local preset = Theme.Presets[name]
     if not preset or self.Unloaded then return false end
     Theme.Current = name
     self.Theme = name
+    self.AccentGradient = nil
     Theme.Apply(preset, true)
     self.Scheme = Theme.SchemeFromTokens()
     self:UpdateKeybindFrame()
@@ -4300,23 +4692,50 @@ function Library:UpdateColorsUsingRegistry()
     self:ApplyScheme(self.Scheme)
 end
 
--- Accent only, keeping the rest of the theme. FishyUI's gradient call lands here too: the first colour
--- of the sequence becomes the accent.
-function Library:SetAccent(color)
-    if typeof(color) ~= "Color3" then return false end
-    local base = self:GetScheme()
-    base.Accent = color
-    base.AccentColor = color
-    return self:ApplyScheme(base)
+-- Applies the current theme with a new accent and slider ends. nil ends derive from the accent.
+local function applyAccent(accent, sliderStart, sliderEnd)
+    local base = Theme.BaseFromScheme(Library:GetScheme())
+    base.Accent = accent
+    base.SliderStart, base.SliderEnd = sliderStart, sliderEnd
+    Theme.Apply(base, true)
+    Library.Scheme = Theme.SchemeFromTokens()
+    Library:UpdateKeybindFrame()
+    return true
 end
 
-function Library:SetAccentGradient(sequence)
-    if typeof(sequence) == "ColorSequence" then
-        return self:SetAccent(sequence.Keypoints[1].Value)
-    elseif typeof(sequence) == "Color3" then
-        return self:SetAccent(sequence)
+-- Accent only, keeping the rest of the theme. The slider gradient follows the new accent.
+function Library:SetAccent(color)
+    if typeof(color) ~= "Color3" or self.Unloaded then return false end
+    self.AccentGradient = nil
+    return applyAccent(color, nil, nil)
+end
+
+-- FishyUI's gradient call. A ColorSequence (or two Color3s) sets the slider gradient's two ends and an
+-- accent blended between them; one Color3 is the same as SetAccent; nil goes back to the theme's own.
+function Library:SetAccentGradient(a, b)
+    if self.Unloaded then return false end
+    local first, last
+    if typeof(a) == "ColorSequence" then
+        local points = a.Keypoints
+        first, last = points[1].Value, points[#points].Value
+    elseif typeof(a) == "Color3" and typeof(b) == "Color3" then
+        first, last = a, b
+    elseif typeof(a) == "Color3" then
+        return self:SetAccent(a)
+    elseif a == nil then
+        local preset = Theme.Presets[Theme.Current] or Theme.Presets.Fable
+        local accent = Theme.Tokens.Accent
+        self.AccentGradient = nil
+        if preset.Accent == accent then
+            return applyAccent(accent, preset.SliderStart, preset.SliderEnd)
+        end
+        return applyAccent(accent, nil, nil)
+    else
+        return false
     end
-    return false
+    applyAccent(first:Lerp(last, 0.5), first, last)
+    self.AccentGradient = ColorSequence.new(first, last)
+    return true
 end
 
 -- Accepts an Enum.Font, a Font, a family asset path, or a family name such as "Gotham".
@@ -4405,16 +4824,31 @@ end
 -- FishyUI parity: these exist so a FishyUI script runs unchanged. FableUI has no sound design,
 -- custom cursors or translations, so they accept the call and do nothing visible.
 -------------------------------------------------------------------------------------------------------
-function Library:SetLanguage() return true end
+function Library:SetLanguage(code)
+    if typeof(code) == "string" then self.Language = code end
+    return true
+end
 function Library:T(key) return key end
 function Library:SetSoundEnabled(value) self.SoundEnabled = value == true return true end
 function Library:SetSoundVolume(value) self.SoundVolume = tonumber(value) or 1 return true end
 function Library:PlaySound() end
-function Library:SetCursor(style) self.CursorStyle = style return true end
-function Library:Log(...) print("[FableUI]", ...) end
+function Library:SetCursor(style)
+    if typeof(style) == "string" then self.Cursor = style self.CursorStyle = style end
+    return true
+end
+
+-- A short newest-first history (FishyUI's Activity log). Notifications feed it too.
+function Library:Log(...)
+    local parts = {}
+    for index = 1, select("#", ...) do parts[index] = tostring((select(index, ...))) end
+    local title = table.concat(parts, " ")
+    table.insert(self.ActivityLog, 1, { time = os.date("%H:%M:%S"), title = title })
+    while #self.ActivityLog > 20 do table.remove(self.ActivityLog) end
+end
 
 function Library:FactoryReset()
     Fable.SavePrefs({ Theme = "Fable" })
+    self.Language, self.Cursor = "en", "Default"
     self:SetFont("rbxasset://fonts/families/BuilderSans.json")
     self:SetTheme("Fable")
     return true

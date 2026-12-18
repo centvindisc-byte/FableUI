@@ -3,17 +3,42 @@
 -------------------------------------------------------------------------------------------------------
 local ITEM_H, MAX_ITEMS = 30, 8
 
+-- Player and team lists. Players show as "DisplayName (@Name)"; the value stays the user name.
 local function specialValues(kind, excludeLocal)
-    local values = {}
+    local values, names = {}, {}
     if kind == "Player" then
         for _, player in ipairs(Players:GetPlayers()) do
-            if not (excludeLocal and player == LocalPlayer) then table.insert(values, player.Name) end
+            if not (excludeLocal and player == LocalPlayer) then
+                table.insert(values, player.Name)
+                local display = player.DisplayName
+                if typeof(display) == "string" and display ~= "" and display ~= player.Name then
+                    names[player.Name] = display .. " (@" .. player.Name .. ")"
+                else
+                    names[player.Name] = "@" .. player.Name
+                end
+            end
         end
     elseif kind == "Team" then
         for _, team in ipairs(Teams:GetTeams()) do table.insert(values, team.Name) end
     end
-    table.sort(values, function(a, b) return string.lower(a) < string.lower(b) end)
-    return values
+    table.sort(values, function(a, b) return string.lower(names[a] or a) < string.lower(names[b] or b) end)
+    return values, names
+end
+
+-- Values may be a list or a dictionary of value -> display text (sorted by its display text).
+local function normalizeValues(source)
+    local values, names = {}, {}
+    if typeof(source) ~= "table" then return values, names end
+    if #source > 0 or next(source) == nil then
+        for _, value in ipairs(source) do table.insert(values, value) end
+        return values, names
+    end
+    for key, display in pairs(source) do
+        table.insert(values, key)
+        names[key] = tostring(display)
+    end
+    table.sort(values, function(a, b) return string.lower(names[a]) < string.lower(names[b]) end)
+    return values, names
 end
 
 function Container:AddDropdown(idx, info)
@@ -21,7 +46,10 @@ function Container:AddDropdown(idx, info)
     local dropdown = Fable.Element("Dropdown", {
         Text = info.Text and tostring(info.Text) or nil,
         Values = {},
+        DisplayNames = {},
         DisabledValues = {},
+        Placeholder = info.Placeholder ~= nil and tostring(info.Placeholder) or "Select…",
+        ExcludeLocalPlayer = info.ExcludeLocalPlayer == true,
         Multi = info.Multi == true,
         AllowNull = info.AllowNull == true,
         Searchable = info.Searchable == true,
@@ -35,9 +63,9 @@ function Container:AddDropdown(idx, info)
         Visible = info.Visible,
     })
     if dropdown.SpecialType then
-        dropdown.Values = specialValues(dropdown.SpecialType, info.ExcludeLocalPlayer == true)
+        dropdown.Values, dropdown.DisplayNames = specialValues(dropdown.SpecialType, dropdown.ExcludeLocalPlayer)
     else
-        for _, value in ipairs(info.Values or {}) do table.insert(dropdown.Values, value) end
+        dropdown.Values, dropdown.DisplayNames = normalizeValues(info.Values)
     end
     for _, value in ipairs(info.DisabledValues or {}) do dropdown.DisabledValues[value] = true end
     dropdown.Value = dropdown.Multi and {} or nil
@@ -129,6 +157,10 @@ function Container:AddDropdown(idx, info)
 
     local items = {}
 
+    local function nameOf(value)
+        return dropdown.DisplayNames[value] or tostring(value)
+    end
+
     local function isSelected(value)
         if dropdown.Multi then return dropdown.Value[value] == true end
         return dropdown.Value == value
@@ -149,14 +181,12 @@ function Container:AddDropdown(idx, info)
         end
         if dropdown.Multi then
             local chosen = {}
-            for _, value in ipairs(dropdown.Values) do
-                if dropdown.Value[value] then table.insert(chosen, tostring(value)) end
-            end
-            if #chosen == 0 then return "None", false end
+            for _, value in ipairs(dropdown:GetActiveValues()) do table.insert(chosen, nameOf(value)) end
+            if #chosen == 0 then return dropdown.Placeholder, false end
             return table.concat(chosen, ", "), true
         end
-        if dropdown.Value == nil then return "Select…", false end
-        return tostring(dropdown.Value), true
+        if dropdown.Value == nil then return dropdown.Placeholder, false end
+        return nameOf(dropdown.Value), true
     end
 
     local function paint()
@@ -189,7 +219,8 @@ function Container:AddDropdown(idx, info)
         local query = searchBox and string.lower(searchBox.Text) or ""
         local shown = 0
         for _, item in ipairs(items) do
-            local visible = query == "" or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
+            local visible = query == "" or string.find(string.lower(nameOf(item.Value)), query, 1, true) ~= nil
+                or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
             item.Frame.Visible = visible
             if visible then shown = shown + 1 end
         end
@@ -221,7 +252,7 @@ function Container:AddDropdown(idx, info)
             local itemLabel = Text({
                 Position = UDim2.fromOffset(10, 0),
                 Size = UDim2.new(1, -36, 1, 0),
-                Text = tostring(value),
+                Text = nameOf(value),
                 TextSize = 13,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 ZIndex = 103,
@@ -274,33 +305,32 @@ function Container:AddDropdown(idx, info)
         if self.Multi then
             local set = {}
             if typeof(value) == "table" then
+                -- Accept both { "A", "B" } and { A = true, B = true }. Values not in the list yet are kept,
+                -- since a config often loads before a script fills the list.
                 for key, flag in pairs(value) do
-                    -- Accept both { "A", "B" } and { A = true, B = true }.
                     if typeof(key) == "number" then
-                        if U.Find(self.Values, flag) then set[flag] = true end
-                    elseif flag == true and U.Find(self.Values, key) then
+                        set[flag] = true
+                    elseif flag == true then
                         set[key] = true
                     end
                 end
             end
             self.Value = set
         else
-            if value ~= nil and not U.Find(self.Values, value) then value = nil end
             if value == nil and not self.AllowNull and #self.Values > 0 and self.Value ~= nil and U.Find(self.Values, self.Value) then
                 -- A single dropdown that may not be empty keeps its value instead of clearing it.
                 paint()
                 return
             end
-            if self.Value == value then paint() return end
             self.Value = value
         end
         paint()
+        -- Fires even when the value is unchanged, as Obsidian and FishyUI do.
         Fable.Fire(self, self.Value)
     end
 
     function dropdown:SetValues(values)
-        self.Values = {}
-        for _, value in ipairs(values or {}) do table.insert(self.Values, value) end
+        self.Values, self.DisplayNames = normalizeValues(values)
         if self.Multi then
             for key in pairs(self.Value) do
                 if not U.Find(self.Values, key) then self.Value[key] = nil end
@@ -313,8 +343,10 @@ function Container:AddDropdown(idx, info)
 
     function dropdown:AddValues(values)
         if typeof(values) ~= "table" then values = { values } end
-        for _, value in ipairs(values) do
+        local list, names = normalizeValues(values)
+        for _, value in ipairs(list) do
             if not U.Find(self.Values, value) then table.insert(self.Values, value) end
+            if names[value] then self.DisplayNames[value] = names[value] end
         end
         rebuild()
     end
@@ -331,6 +363,13 @@ function Container:AddDropdown(idx, info)
         for _, value in ipairs(self.Values) do
             if self.Value[value] then table.insert(active, value) end
         end
+        -- Chosen values the list doesn't hold yet come last.
+        local extra = {}
+        for value, flag in pairs(self.Value) do
+            if flag == true and not U.Find(self.Values, value) then table.insert(extra, value) end
+        end
+        table.sort(extra, function(a, b) return tostring(a) < tostring(b) end)
+        for _, value in ipairs(extra) do table.insert(active, value) end
         return active
     end
 
@@ -347,7 +386,11 @@ function Container:AddDropdown(idx, info)
     end
 
     function dropdown:Refresh()
-        if self.SpecialType then self:SetValues(specialValues(self.SpecialType, info.ExcludeLocalPlayer == true)) end
+        if not self.SpecialType then return end
+        local values, names = specialValues(self.SpecialType, self.ExcludeLocalPlayer)
+        self:SetValues(values)
+        self.DisplayNames = names
+        rebuild()
     end
 
     rebuild()
@@ -370,7 +413,8 @@ function Container:AddDropdown(idx, info)
     else
         if typeof(default) == "number" and dropdown.Values[default] ~= nil and not U.Find(dropdown.Values, default) then
             dropdown.Value = dropdown.Values[default]
-        elseif default ~= nil and U.Find(dropdown.Values, default) then
+        elseif default ~= nil then
+            -- Kept even when the list doesn't hold it yet.
             dropdown.Value = default
         end
     end
