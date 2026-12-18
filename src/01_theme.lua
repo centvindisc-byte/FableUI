@@ -11,11 +11,12 @@ Fable.Theme = Theme
 local function hex(code) return Color3.fromHex(code) end
 
 Theme.Presets = {
-    -- The house theme: near-black surfaces, quiet hairlines and a violet accent.
+    -- The house theme: near-black surfaces a few steps apart, hairlines that read without shouting,
+    -- an off-white that is easy on the eyes, and one violet accent. The slider runs deep violet to lilac.
     Fable = {
-        Background = hex("#050506"), Surface = hex("#0A0A0C"), Elevated = hex("#121216"),
-        Border = hex("#1C1C22"), Text = hex("#F2F2F4"), Accent = hex("#8B5CF6"), Danger = hex("#F25560"),
-        SliderStart = hex("#6D28D9"), SliderEnd = hex("#C084FC"),
+        Background = hex("#070708"), Surface = hex("#0D0D10"), Elevated = hex("#15151A"),
+        Border = hex("#212128"), Text = hex("#EDEDF0"), Accent = hex("#8B5CF6"), Danger = hex("#F0545E"),
+        SliderStart = hex("#6D28D9"), SliderEnd = hex("#C4A1FF"),
     },
     Ember = {
         Background = hex("#0B0B0D"), Surface = hex("#121215"), Elevated = hex("#19191D"),
@@ -63,13 +64,16 @@ function Theme.Derive(base)
 
     local light = luminance(t.Surface) > 0.5
     t.IsLight = light
-    t.TextMuted = t.Text:Lerp(t.Surface, 0.38)
-    t.TextFaint = t.Text:Lerp(t.Surface, 0.62)
+    -- Three text steps. Faint stays near 4:1 on the surface so 12 px captions remain readable.
+    t.TextMuted = t.Text:Lerp(t.Surface, 0.36)
+    t.TextFaint = t.Text:Lerp(t.Surface, 0.56)
     t.BorderStrong = t.Border:Lerp(t.Text, light and 0.14 or 0.1)
     t.Hover = t.Elevated:Lerp(t.Text, light and 0.04 or 0.045)
     t.Pressed = t.Elevated:Lerp(t.Text, light and 0.08 or 0.08)
     t.AccentSoft = t.Accent:Lerp(t.Surface, light and 0.86 or 0.84)
     t.AccentHover = t.Accent:Lerp(Color3.new(1, 1, 1), 0.12)
+    -- Accent used as text or an icon on a dark surface: lifted a little so it clears 4.5:1.
+    t.AccentText = light and t.Accent:Lerp(Color3.new(0, 0, 0), 0.12) or t.Accent:Lerp(Color3.new(1, 1, 1), 0.22)
     t.OnAccent = luminance(t.Accent) > 0.6 and Color3.fromRGB(20, 20, 22) or Color3.new(1, 1, 1)
     t.DangerSoft = t.Danger:Lerp(t.Surface, 0.82)
     t.Knob = light and Color3.new(1, 1, 1) or Color3.fromRGB(245, 245, 247)
@@ -77,7 +81,10 @@ function Theme.Derive(base)
     -- Slider fills run as a gradient; themes may set the two ends, otherwise they come from the accent.
     t.SliderStart = base.SliderStart or t.Accent:Lerp(Color3.new(0, 0, 0), 0.22)
     t.SliderEnd = base.SliderEnd or t.Accent:Lerp(Color3.new(1, 1, 1), 0.3)
-    t.Pattern = light and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
+    -- The slider texture: fine white hatching over the saturated fill, on light and dark themes alike.
+    t.Pattern = Color3.new(1, 1, 1)
+    t.PatternTransparency = light and 0.78 or 0.84
+    t.SliderTrack = light and t.Elevated:Lerp(t.Text, 0.06) or t.Elevated
     t.Glow = t.SliderEnd
     t.Shadow = Color3.new(0, 0, 0)
     t.ShadowTransparency = light and 0.86 or 0.55

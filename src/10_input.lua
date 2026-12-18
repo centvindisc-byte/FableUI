@@ -86,7 +86,11 @@ function Container:AddInput(idx, info)
             box.Text = cleaned
             return
         end
-        if editing and not input.Finished then commit(box.Text) end
+        if editing and not input.Finished then
+            -- An emptied box resets on FocusLost, not mid-edit, so the user can retype.
+            if box.Text == "" and not input.AllowEmpty then return end
+            commit(box.Text)
+        end
     end)
     box.Focused:Connect(function()
         if input.Disabled then box:ReleaseFocus() return end

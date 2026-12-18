@@ -26,9 +26,13 @@ local function safeIsFolder(path)
     return typeof(isfolder) == "function" and isfolder(path)
 end
 
+-- Makes every level of a path such as "MyHub/game", so a nested folder works on a fresh install.
 local function safeMakeFolder(path)
-    if typeof(makefolder) == "function" and not safeIsFolder(path) then
-        pcall(makefolder, path)
+    if typeof(makefolder) ~= "function" then return end
+    local built = ""
+    for part in string.gmatch(path, "[^/\\]+") do
+        built = built == "" and part or (built .. "/" .. part)
+        if not safeIsFolder(built) then pcall(makefolder, built) end
     end
 end
 
@@ -156,6 +160,39 @@ function ThemeManager:GetCustomThemeList()
     return list
 end
 
+-- Obsidian name for the same list.
+function ThemeManager:ReloadCustomThemes()
+    return self:GetCustomThemeList()
+end
+
+-- Obsidian: the theme to use when nothing has been saved yet. Takes a built-in name or a scheme table.
+function ThemeManager:SetDefaultTheme(theme)
+    self.DefaultTheme = theme
+    local saved = fileSupport and isfile(self.Folder .. "/settings/theme.txt")
+    if not saved and self.Library then
+        self:ApplyTheme(theme)
+        self:SyncUI()
+    end
+    return self
+end
+
+-- Points the addon's own controls at the live theme without their callbacks firing back into it.
+function ThemeManager:SyncUI()
+    local library = self.Library
+    if not library then return end
+    self.Syncing = true
+    local dropdown = library.Options.ThemeManager_Theme
+    if dropdown and library.Theme and dropdown.Value ~= library.Theme then
+        pcall(function() dropdown:SetValue(library.Theme) end)
+    end
+    local picker = library.Options.ThemeManager_Accent
+    local accent = library:GetScheme().Accent
+    if picker and typeof(accent) == "Color3" then
+        pcall(function() picker:SetValueRGB(accent) end)
+    end
+    self.Syncing = false
+end
+
 -------------------------------------------------------------------------------------------------------
 -- The default theme, reapplied on the next run
 -------------------------------------------------------------------------------------------------------
@@ -192,17 +229,20 @@ function ThemeManager:CreateThemeManager(groupbox)
         Values = builtIn,
         Default = library.Theme,
         Callback = function(value)
+            if self.Syncing or not value then return end
             library:SetTheme(value)
             self:SaveDefault(value)
-            local picker = library.Options.ThemeManager_Accent
-            if picker then picker:SetValueRGB(library:GetScheme().Accent) end
+            self:SyncUI()
         end,
     })
 
     groupbox:AddLabel("Accent colour"):AddColorPicker("ThemeManager_Accent", {
         Default = library:GetScheme().Accent,
         Title = "Accent colour",
-        Callback = function(color) library:SetAccent(color) end,
+        Callback = function(color)
+            if self.Syncing or typeof(color) ~= "Color3" then return end
+            library:SetAccent(color)
+        end,
     })
 
     groupbox:AddDivider()
@@ -249,6 +289,7 @@ function ThemeManager:CreateThemeManager(groupbox)
             if not name then return end
             self:ApplyTheme(name)
             self:SaveDefault(name)
+            self:SyncUI()
             library:Notify({ Title = "Theme", Description = "Loaded " .. name, Time = 4 })
         end,
     })
@@ -278,14 +319,25 @@ function ThemeManager:CreateThemeManager(groupbox)
         Func = function()
             library:SetTheme("Fable")
             self:SaveDefault("Fable")
-            if library.Options.ThemeManager_Theme then library.Options.ThemeManager_Theme:SetValue("Fable") end
+            self:SyncUI()
         end,
     })
 
     -- Mirror the elements the addon created so its own methods can read them back.
     self.Options.Theme = library.Options.ThemeManager_Theme
+    self.Options.Accent = library.Options.ThemeManager_Accent
     self.Options.CustomName = library.Options.ThemeManager_CustomName
     self.Options.CustomList = library.Options.ThemeManager_CustomList
+
+    -- Like Obsidian, building the section brings back the theme saved for this folder.
+    if not self:LoadDefault() and self.DefaultTheme ~= nil then
+        self:ApplyTheme(self.DefaultTheme)
+    end
+    self:SyncUI()
+end
+
+function ThemeManager:CreateGroupBox(tab)
+    return tab:AddLeftGroupbox("Themes")
 end
 
 function ThemeManager:ApplyToGroupbox(groupbox)
@@ -293,7 +345,7 @@ function ThemeManager:ApplyToGroupbox(groupbox)
 end
 
 function ThemeManager:ApplyToTab(tab)
-    self:CreateThemeManager(tab:AddLeftGroupbox("Themes"))
+    self:CreateThemeManager(self:CreateGroupBox(tab))
 end
 
 return ThemeManager

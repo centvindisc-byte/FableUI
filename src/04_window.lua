@@ -66,8 +66,12 @@ function Fable.ApplyIcon(image, resolved)
     end
 end
 
-local SIDEBAR_WIDTH = 210
-local HEADER_HEIGHT = 60
+-- One grid for the sidebar: icons, the brand mark and the avatar sit in a column 16 px from the left
+-- edge, 26 px wide; every text label in the sidebar starts at 52 px. Brand, header and profile rows are
+-- all 64 px, so the brand and the page title share one axis.
+local SIDEBAR_WIDTH = 208
+local HEADER_HEIGHT = 64
+local MARK = 26
 local MIN_SIZE = Vector2.new(640, 400)
 
 function Library:CreateWindow(info)
@@ -131,23 +135,15 @@ function Library:CreateWindow(info)
     end
 
     -- Sidebar ---------------------------------------------------------------------------------------
+    -- The sidebar has no fill of its own: it sits on the window background, and a single hairline
+    -- separates it from the content pane. Groupboxes (Surface) then read as the raised layer.
     local sidebar = Create("Frame", {
         Name = "Sidebar",
         Size = UDim2.new(0, SIDEBAR_WIDTH, 1, 0),
         BorderSizePixel = 0,
+        BackgroundTransparency = 1,
         Parent = root,
     })
-    Theme.Bind(sidebar, { BackgroundColor3 = "Surface" })
-    Corner(sidebar, radius)
-    -- Square off the sidebar's right edge where it meets the content pane.
-    local sidebarJoin = Create("Frame", {
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.fromScale(1, 0),
-        Size = UDim2.new(0, radius, 1, 0),
-        BorderSizePixel = 0,
-        Parent = sidebar,
-    })
-    Theme.Bind(sidebarJoin, { BackgroundColor3 = "Surface" })
     local divider = Create("Frame", {
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.fromScale(1, 0),
@@ -157,44 +153,47 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(divider, { BackgroundColor3 = "Border" })
 
-    -- Brand: a small accent mark with the title's initial, the title, and a subtitle.
-    local brand = Box({ Name = "Brand", Size = UDim2.new(1, 0, 0, 64), Parent = sidebar })
+    -- Brand: a small mark carrying the slider's gradient (the one place it appears outside a slider),
+    -- the title, and a subtitle.
+    local brand = Box({ Name = "Brand", Size = UDim2.new(1, 0, 0, HEADER_HEIGHT), Parent = sidebar })
     Padding(brand, 0, 16, 0, 16)
     local mark = Create("Frame", {
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.fromOffset(30, 30),
+        Size = UDim2.fromOffset(MARK, MARK),
         BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
         Parent = brand,
     })
-    Theme.Bind(mark, { BackgroundColor3 = "Accent" })
-    Corner(mark, 8)
-    Create("UIGradient", {
-        Rotation = 90,
-        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.18) }),
-        Parent = mark,
-    })
+    Corner(mark, 7)
+    -- Light from the top-left corner down to the deep end at the bottom-right.
+    local markGradient = Create("UIGradient", { Rotation = 45, Parent = mark })
+    local function paintMark()
+        markGradient.Color = ColorSequence.new(Theme.Get("SliderEnd"), Theme.Get("SliderStart"))
+    end
+    paintMark()
+    Theme.OnRefresh(paintMark)
     local markLetter = Text({
         Size = UDim2.fromScale(1, 1),
         Text = string.upper(string.sub(Window.Title, 1, 1)),
-        TextSize = 15,
+        TextSize = 14,
         Weight = "Bold",
         Color = "OnAccent",
         TextXAlignment = Enum.TextXAlignment.Center,
         Parent = mark,
     })
     local titleLabel = Text({
-        Position = UDim2.new(0, 42, 0.5, -16),
-        Size = UDim2.new(1, -42, 0, 18),
+        Position = UDim2.new(0, MARK + 10, 0.5, -17),
+        Size = UDim2.new(1, -(MARK + 10), 0, 18),
         Text = Window.Title,
-        TextSize = 15,
+        TextSize = 14,
         Weight = "SemiBold",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = brand,
     })
     local brandLabel = Text({
-        Position = UDim2.new(0, 42, 0.5, 2),
-        Size = UDim2.new(1, -42, 0, 15),
+        Position = UDim2.new(0, MARK + 10, 0.5, 2),
+        Size = UDim2.new(1, -(MARK + 10), 0, 15),
         Text = info.Brand or "Fishy Studios",
         TextSize = 12,
         Color = "TextFaint",
@@ -203,13 +202,13 @@ function Library:CreateWindow(info)
     })
     if info.Brand == "" then
         brandLabel.Visible = false
-        titleLabel.Position = UDim2.new(0, 42, 0.5, -9)
+        titleLabel.Position = UDim2.new(0, MARK + 10, 0.5, -9)
     end
 
     local tabList = Create("ScrollingFrame", {
         Name = "Tabs",
-        Position = UDim2.fromOffset(0, 64),
-        Size = UDim2.new(1, 0, 1, -64 - 64),
+        Position = UDim2.fromOffset(0, HEADER_HEIGHT),
+        Size = UDim2.new(1, 0, 1, -HEADER_HEIGHT * 2),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ScrollBarThickness = 0,
@@ -225,7 +224,7 @@ function Library:CreateWindow(info)
         Name = "Profile",
         AnchorPoint = Vector2.new(0, 1),
         Position = UDim2.fromScale(0, 1),
-        Size = UDim2.new(1, 0, 0, 64),
+        Size = UDim2.new(1, 0, 0, HEADER_HEIGHT),
         Parent = sidebar,
     })
     local profileRule = Create("Frame", { Size = UDim2.new(1, -1, 0, 1), BorderSizePixel = 0, Parent = profile })
@@ -234,13 +233,14 @@ function Library:CreateWindow(info)
     local avatar = Create("ImageLabel", {
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.fromOffset(30, 30),
+        Size = UDim2.fromOffset(MARK, MARK),
         BorderSizePixel = 0,
         Image = "",
         Parent = profile,
     })
     Theme.Bind(avatar, { BackgroundColor3 = "Elevated" })
-    Corner(avatar, 15)
+    Corner(avatar, MARK / 2)
+    Stroke(avatar, "Border")
     if LocalPlayer then
         task.spawn(function()
             local ok, image = pcall(function()
@@ -250,8 +250,8 @@ function Library:CreateWindow(info)
         end)
     end
     local playerName = Text({
-        Position = UDim2.new(0, 42, 0.5, -16),
-        Size = UDim2.new(1, -42, 0, 17),
+        Position = UDim2.new(0, MARK + 10, 0.5, -17),
+        Size = UDim2.new(1, -(MARK + 10), 0, 17),
         Text = LocalPlayer and LocalPlayer.DisplayName or "Player",
         TextSize = 13,
         Weight = "Medium",
@@ -259,8 +259,8 @@ function Library:CreateWindow(info)
         Parent = profile,
     })
     local footerLabel = Text({
-        Position = UDim2.new(0, 42, 0.5, 2),
-        Size = UDim2.new(1, -42, 0, 15),
+        Position = UDim2.new(0, MARK + 10, 0.5, 1),
+        Size = UDim2.new(1, -(MARK + 10), 0, 15),
         Text = Window.Footer ~= "" and Window.Footer or ("@" .. (LocalPlayer and LocalPlayer.Name or "player")),
         TextSize = 12,
         Color = "TextFaint",
@@ -283,27 +283,28 @@ function Library:CreateWindow(info)
     })
 
     local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, HEADER_HEIGHT), Parent = content })
-    Padding(header, 0, 16, 0, 20)
+    -- Same 16 px inset as the page padding, so the title lines up with the groupboxes below it.
+    Padding(header, 0, 16, 0, 16)
     local headerRule = Create("Frame", {
         AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, -20, 1, 0),
-        Size = UDim2.new(1, 36, 0, 1),
+        Position = UDim2.new(0, -16, 1, 0),
+        Size = UDim2.new(1, 32, 0, 1),
         BorderSizePixel = 0,
         Parent = header,
     })
     Theme.Bind(headerRule, { BackgroundColor3 = "Border" })
 
     local tabTitle = Text({
-        Position = UDim2.new(0, 0, 0.5, -18),
+        Position = UDim2.new(0, 0, 0.5, -19),
         Size = UDim2.new(1, -260, 0, 20),
         Text = "",
-        TextSize = 17,
+        TextSize = 16,
         Weight = "SemiBold",
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = header,
     })
     local tabDescription = Text({
-        Position = UDim2.new(0, 0, 0.5, 3),
+        Position = UDim2.new(0, 0, 0.5, 2),
         Size = UDim2.new(1, -260, 0, 16),
         Text = "",
         TextSize = 13,
@@ -327,6 +328,7 @@ function Library:CreateWindow(info)
         Parent = controls,
     })
     Corner(closeButton, 7)
+    local closeStroke = Stroke(closeButton, "Border", 1, 1)
     local minimiseBar = Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
@@ -338,6 +340,14 @@ function Library:CreateWindow(info)
     Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
     local closeHit = Hitbox(closeButton)
     U.HoverFill(closeButton, closeHit, { "Background", "Elevated", "Hover" })
+    closeHit.MouseEnter:Connect(function()
+        Tween(closeStroke, { Transparency = 0 }, "Fast")
+        Theme.Bind(minimiseBar, { BackgroundColor3 = "Text" })
+    end)
+    closeHit.MouseLeave:Connect(function()
+        Tween(closeStroke, { Transparency = 1 }, "Fast")
+        Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
+    end)
     closeHit.MouseButton1Click:Connect(function() Library:Toggle(false) end)
     Tooltip.Attach(closeHit, function()
         local key = Library.ToggleKeybind
@@ -356,20 +366,33 @@ function Library:CreateWindow(info)
     Theme.Bind(search, { BackgroundColor3 = "Elevated" })
     Corner(search, 7)
     local searchStroke = Stroke(search, "Border")
-    -- Magnifier drawn from a ring and a short handle.
-    local lens = Box({ Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(14, 14), Parent = search })
-    local ring = Box({ Size = UDim2.fromOffset(10, 10), Parent = lens })
-    Corner(ring, 5)
-    local ringStroke = Create("UIStroke", { Thickness = 1.5, Parent = ring })
-    Theme.Bind(ringStroke, { Color = "TextFaint" })
-    local handle = Create("Frame", {
-        Position = UDim2.fromOffset(8, 10),
-        Size = UDim2.fromOffset(5, 1.5),
-        Rotation = 45,
-        BorderSizePixel = 0,
-        Parent = lens,
-    })
-    Theme.Bind(handle, { BackgroundColor3 = "TextFaint" })
+    local searchIcon = Fable.ResolveIcon("search")
+    if searchIcon then
+        local lensImage = Create("ImageLabel", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 10, 0.5, 0),
+            Size = UDim2.fromOffset(14, 14),
+            BackgroundTransparency = 1,
+            Parent = search,
+        })
+        Fable.ApplyIcon(lensImage, searchIcon)
+        Theme.Bind(lensImage, { ImageColor3 = "TextFaint" })
+    else
+        -- Magnifier drawn from a ring and a short handle.
+        local lens = Box({ Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(14, 14), Parent = search })
+        local ring = Box({ Size = UDim2.fromOffset(10, 10), Parent = lens })
+        Corner(ring, 5)
+        local ringStroke = Create("UIStroke", { Thickness = 1.5, Parent = ring })
+        Theme.Bind(ringStroke, { Color = "TextFaint" })
+        local handle = Create("Frame", {
+            Position = UDim2.fromOffset(8, 10),
+            Size = UDim2.fromOffset(5, 1.5),
+            Rotation = 45,
+            BorderSizePixel = 0,
+            Parent = lens,
+        })
+        Theme.Bind(handle, { BackgroundColor3 = "TextFaint" })
+    end
     local searchBox = Text({
         Class = "TextBox",
         Position = UDim2.fromOffset(30, 0),
@@ -381,8 +404,15 @@ function Library:CreateWindow(info)
         Parent = search,
     })
     Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
-    searchBox.Focused:Connect(function() Theme.Bind(searchStroke, { Color = "Accent" }) end)
-    searchBox.FocusLost:Connect(function() Theme.Bind(searchStroke, { Color = "Border" }) end)
+    local searchHovered = false
+    local function paintSearch()
+        local token = searchBox:IsFocused() and "Accent" or (searchHovered and "BorderStrong" or "Border")
+        Theme.Bind(searchStroke, { Color = token })
+    end
+    search.MouseEnter:Connect(function() searchHovered = true paintSearch() end)
+    search.MouseLeave:Connect(function() searchHovered = false paintSearch() end)
+    searchBox.Focused:Connect(paintSearch)
+    searchBox.FocusLost:Connect(paintSearch)
     searchBox:GetPropertyChangedSignal("Text"):Connect(function()
         if Window.ActiveTab then Window.ActiveTab:ApplySearch(searchBox.Text) end
     end)
@@ -526,7 +556,7 @@ function Library:CreateWindow(info)
     function Window:_showHeader(tab)
         tabTitle.Text = tab.Name
         tabDescription.Text = tab.Description or ""
-        tabTitle.Position = (tab.Description and tab.Description ~= "") and UDim2.new(0, 0, 0.5, -18) or UDim2.new(0, 0, 0.5, -10)
+        tabTitle.Position = (tab.Description and tab.Description ~= "") and UDim2.new(0, 0, 0.5, -19) or UDim2.new(0, 0, 0.5, -10)
     end
 
     if self.IsMobile then Fable.CreateMobileButton() end

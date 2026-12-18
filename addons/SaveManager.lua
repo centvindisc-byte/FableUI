@@ -31,9 +31,13 @@ local function safeIsFolder(path)
     return typeof(isfolder) == "function" and isfolder(path)
 end
 
+-- Makes every level of a path such as "MyHub/game", so a nested folder works on a fresh install.
 local function safeMakeFolder(path)
-    if typeof(makefolder) == "function" and not safeIsFolder(path) then
-        pcall(makefolder, path)
+    if typeof(makefolder) ~= "function" then return end
+    local built = ""
+    for part in string.gmatch(path, "[^/\\]+") do
+        built = built == "" and part or (built .. "/" .. part)
+        if not safeIsFolder(built) then pcall(makefolder, built) end
     end
 end
 
@@ -156,6 +160,7 @@ function SaveManager:IgnoreThemeSettings()
     self:SetIgnoreIndexes({
         "ThemeManager_Theme",
         "ThemeManager_Gradient",
+        "ThemeManager_Accent",
         "ThemeManager_CustomName",
         "ThemeManager_CustomList",
         "ThemePick",
@@ -186,7 +191,9 @@ function SaveManager:Save(name)
     end
     for idx, object in pairs(library.Options) do
         local parser = self.Parser[object.Type]
-        if parser and not self.Ignore[idx] then
+        -- A toggle mirrored into Options is already saved from Toggles.
+        local duplicate = object.Type == "Toggle" and library.Toggles[idx] == object
+        if parser and not duplicate and not self.Ignore[idx] then
             table.insert(data.objects, parser.Save(idx, object))
         end
     end
@@ -253,6 +260,15 @@ function SaveManager:SetAutoloadConfig(name)
     return pcall(function()
         writefile(self:ConfigFolder() .. "/autoload.txt", tostring(name))
     end)
+end
+
+-- Obsidian names for the same two actions.
+function SaveManager:SaveAutoloadConfig(name)
+    return self:SetAutoloadConfig(name)
+end
+
+function SaveManager:DeleteAutoLoadConfig()
+    return self:SetAutoloadConfig("")
 end
 
 function SaveManager:GetAutoloadConfig()
