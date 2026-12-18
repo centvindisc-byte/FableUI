@@ -6,7 +6,18 @@
 -- near-white rounded-square knob slides across. All offsets are whole pixels.
 local SWITCH_W, SWITCH_H, SWITCH_R = 42, 24, 8
 local KNOB, KNOB_R, KNOB_PAD, KNOB_PRESS = 18, 6, 3, 4
-local BOX, BOX_R = 18, 5
+local BOX, BOX_R = 18, 6
+
+-- Shared row geometry for every form control, so toggles, dropdowns, inputs, key pickers and colour
+-- swatches line up with each other and with the 28 px slider track (radius 9, about 32 %):
+--   Row        single-line rows (label + control on the right)
+--   Caption    the label line above a field, then CaptionGap, then the Field (18 + 6 + 28 = 52, as the slider)
+--   FieldInset text inset inside a field; popup list text lands on the same x
+--   Accessory  keycaps, swatches and the switch are all 24 px tall with radius 8 (the same ~33 % squircle)
+Fable.Metrics = {
+    Row = 30, Caption = 18, CaptionGap = 6, Field = 28, FieldRadius = 9, FieldInset = 12,
+    Accessory = 24, AccessoryRadius = 8,
+}
 local TOGGLE_EASE = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local KNOB_SLIDE = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 local KNOB_SQUASH = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -82,9 +93,18 @@ function Flow.Add(entry)
             local gradient = item.Gradient
             if gradient.Parent == nil or item.Control.Parent == nil then
                 table.remove(items, index)
-            elseif item.IsOn() and Fable.Shown(item.Control) then
-                -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
-                gradient.Offset = Vector2.new(math.sin(t * 1.25 + item.Phase) * 0.28, 0)
+            elseif item.IsOn() then
+                -- Walking the ancestors every frame for every toggle adds up; check four times a second.
+                if t >= (item.NextCheck or 0) then
+                    item.NextCheck = t + 0.25
+                    item.OnScreen = Fable.Shown(item.Control)
+                end
+                if item.OnScreen then
+                    -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
+                    gradient.Offset = Vector2.new(math.sin(t * 1.25 + item.Phase) * 0.28, 0)
+                end
+            else
+                item.NextCheck = 0
             end
         end
     end)
@@ -232,7 +252,8 @@ local function toggleCommon(container, idx, info, style)
         local disabled = toggle.Disabled
         local tw = animate and TOGGLE_EASE or TweenInfo.new(0)
         local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
-        Theme.Bind(label, { TextColor3 = labelToken })
+        if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TOGGLE_EASE)
+        else Theme.Bind(label, { TextColor3 = labelToken }) end
 
         -- Track / box base.
         local hot = hovered and not disabled
