@@ -62,7 +62,9 @@ function Library:Notify(a, b)
     end
 
     local holder = Box({ Size = UDim2.fromOffset(NOTIFY_W, 0), AutomaticSize = Enum.AutomaticSize.Y, ClipsDescendants = false, Parent = notifyStack })
-    holder.LayoutOrder = -math.floor(os.clock() * 1000)
+    -- A strictly decreasing counter: newest on top, and a burst within one millisecond keeps its order.
+    Fable.NotifyOrder = (Fable.NotifyOrder or 0) - 1
+    holder.LayoutOrder = Fable.NotifyOrder
     Padding(holder, 0, 0, NOTIFY_GAP, 0)
     local away = self.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
     -- Anchored at its top centre so the 0.96 -> 1 scale grows from the middle, not from a corner.
