@@ -8,6 +8,40 @@ local Container = {}
 Container.__index = Container
 Fable.Container = Container
 
+-- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
+-- made inside the surface would paint over it; this one lives in the given layer, just under the
+-- surface, and follows its on-screen rectangle.
+function Fable.TrackShadow(target, layer, spread, zindex)
+    spread = spread or 18
+    local shadow = U.Shadow(layer, spread, zindex or 0)
+    shadow.Name = "Shadow"
+    shadow.AnchorPoint = Vector2.new(0, 0)
+    shadow.Visible = false
+    local function sync()
+        if target.Parent == nil then return end
+        local scale = Library.DPIScale
+        local pos = (target.AbsolutePosition - layer.AbsolutePosition) / scale
+        local size = target.AbsoluteSize / scale
+        shadow.Position = UDim2.fromOffset(math.floor(pos.X - spread + 0.5), math.floor(pos.Y - spread + 4.5))
+        shadow.Size = UDim2.fromOffset(math.floor(size.X + spread * 2 + 0.5), math.floor(size.Y + spread * 2 + 0.5))
+        local shown = target.Visible and size.X > 0 and size.Y > 0
+        local parent = target.Parent
+        while shown and parent and parent ~= layer and parent:IsA("GuiObject") do
+            shown = parent.Visible
+            parent = parent.Parent
+        end
+        shadow.Visible = shown
+    end
+    for _, property in ipairs({ "AbsolutePosition", "AbsoluteSize", "Visible" }) do
+        target:GetPropertyChangedSignal(property):Connect(sync)
+    end
+    target.AncestryChanged:Connect(function()
+        if target.Parent == nil then shadow:Destroy() else sync() end
+    end)
+    sync()
+    return shadow
+end
+
 function Container:NextOrder()
     self._order = (self._order or 0) + 1
     return self._order
@@ -104,7 +138,7 @@ function Fable.NewTab(window, name, icon, description)
     -- Sidebar button -----------------------------------------------------------------------------
     local button = Create("Frame", {
         Name = name,
-        Size = UDim2.new(1, 0, 0, 38),
+        Size = UDim2.new(1, 0, 0, 36),
         BorderSizePixel = 0,
         BackgroundTransparency = 1,
         LayoutOrder = #window.TabOrder + 1,
@@ -112,15 +146,6 @@ function Fable.NewTab(window, name, icon, description)
     })
     Theme.Bind(button, { BackgroundColor3 = "Elevated" })
     Corner(button, 7)
-    local indicator = Create("Frame", {
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.fromOffset(3, 0),
-        BorderSizePixel = 0,
-        Parent = button,
-    })
-    Theme.Bind(indicator, { BackgroundColor3 = "Accent" })
-    Corner(indicator, 2)
 
     -- Every tab carries an icon: the one given, or one guessed from its name, or its initial as a
     -- last resort when icons could not be fetched.
@@ -129,14 +154,15 @@ function Fable.NewTab(window, name, icon, description)
     local tile = Create("Frame", {
         Name = "Icon",
         AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 8, 0.5, 0),
-        Size = UDim2.fromOffset(24, 24),
+        Position = UDim2.new(0, 6, 0.5, 0),
+        Size = UDim2.fromOffset(26, 26),
         BorderSizePixel = 0,
         BackgroundTransparency = 1,
         Parent = button,
     })
     Theme.Bind(tile, { BackgroundColor3 = "AccentSoft" })
-    Corner(tile, 6)
+    Corner(tile, 7)
+    local tileStroke = Stroke(tile, "Accent", 1, 1)
     if resolved then
         iconLabel = Create("ImageLabel", {
             AnchorPoint = Vector2.new(0.5, 0.5),
@@ -162,7 +188,7 @@ function Fable.NewTab(window, name, icon, description)
         Position = UDim2.fromOffset(42, 0),
         Size = UDim2.new(1, -50, 1, 0),
         Text = name,
-        TextSize = 14,
+        TextSize = 13,
         Weight = "Medium",
         Color = "TextMuted",
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -176,13 +202,13 @@ function Fable.NewTab(window, name, icon, description)
         local info = animate and U.Ease.Base or TweenInfo.new(0)
         Theme.Bind(label, { TextColor3 = active and "Text" or (hovered and "Text" or "TextMuted") })
         if iconLabel:IsA("ImageLabel") then
-            Theme.Bind(iconLabel, { ImageColor3 = active and "Accent" or (hovered and "Text" or "TextMuted") })
+            Theme.Bind(iconLabel, { ImageColor3 = active and "AccentText" or (hovered and "Text" or "TextMuted") })
         else
-            Theme.Bind(iconLabel, { TextColor3 = active and "Accent" or (hovered and "Text" or "TextMuted") })
+            Theme.Bind(iconLabel, { TextColor3 = active and "AccentText" or (hovered and "Text" or "TextMuted") })
         end
         Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
-        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.55 or 1) }, info)
-        Tween(indicator, { Size = UDim2.fromOffset(3, active and 16 or 0) }, info)
+        Tween(tileStroke, { Transparency = active and 0.6 or 1 }, info)
+        Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.5 or 1) }, info)
     end
     tab._paint = paint
     hit.MouseEnter:Connect(function() hovered = true paint(true) end)
@@ -195,7 +221,7 @@ function Fable.NewTab(window, name, icon, description)
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ScrollBarThickness = 3,
+        ScrollBarThickness = 2,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -222,7 +248,7 @@ function Fable.NewTab(window, name, icon, description)
     List(warning, 4)
     local warningTitle = Text({
         Size = UDim2.new(1, 0, 0, 16),
-        Text = "Warning",
+        Text = "Notice",
         TextSize = 13,
         Weight = "SemiBold",
         Color = "Danger",
@@ -371,7 +397,7 @@ local function boxFrame(tab, side, name)
         Parent = side == "Right" and tab.Right or tab.Left,
     })
     Theme.Bind(frame, { BackgroundColor3 = "Surface" })
-    Corner(frame, 9)
+    Corner(frame, 8)
     Stroke(frame, "Border")
     return frame
 end
@@ -394,32 +420,45 @@ function Tab:AddGroupbox(side, name, icon)
     local inner = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = frame })
     List(inner, 0)
 
-    local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, 40), LayoutOrder = 1, Parent = inner })
-    Padding(header, 0, 14, 0, 14)
+    -- Header: 38 px, a 13 px title, and a hairline rule that separates it from the controls.
+    local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, 38), LayoutOrder = 1, Parent = inner })
+    local headerInner = Box({ Size = UDim2.new(1, 0, 1, -1), Parent = header })
+    Padding(headerInner, 0, 14, 0, 14)
     local image = Fable.ResolveIcon(icon)
     if image then
         local iconLabel = Create("ImageLabel", {
             AnchorPoint = Vector2.new(0, 0.5),
             Position = UDim2.new(0, 0, 0.5, 0),
-            Size = UDim2.fromOffset(15, 15),
+            Size = UDim2.fromOffset(14, 14),
             BackgroundTransparency = 1,
-            Parent = header,
+            Parent = headerInner,
         })
         Fable.ApplyIcon(iconLabel, image)
-        Theme.Bind(iconLabel, { ImageColor3 = "Accent" })
+        Theme.Bind(iconLabel, { ImageColor3 = "TextMuted" })
     end
     local title = Text({
-        Position = UDim2.fromOffset(image and 23 or 0, 0),
-        Size = UDim2.new(1, image and -23 or 0, 1, 0),
+        Position = UDim2.fromOffset(image and 22 or 0, 0),
+        Size = UDim2.new(1, image and -22 or 0, 1, 0),
         Text = tostring(name or "Groupbox"),
-        TextSize = 14,
+        TextSize = 13,
         Weight = "SemiBold",
         TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = headerInner,
+    })
+    local rule = Create("Frame", {
+        Name = "Rule",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 1),
+        BorderSizePixel = 0,
         Parent = header,
     })
+    Theme.Bind(rule, { BackgroundColor3 = "Border" })
 
     local content = contentFrame(inner, 0)
     content.LayoutOrder = 2
+    -- Air between the rule and the first control.
+    content:FindFirstChildOfClass("UIPadding").PaddingTop = UDim.new(0, 10)
 
     local box = Fable.NewContainer(content, self)
     box.Name = tostring(name or "Groupbox")
