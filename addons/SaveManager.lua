@@ -47,6 +47,23 @@ local function safeListFiles(path)
     return ok and list or {}
 end
 
+-- Config names become file names. Characters a file name can't hold (and "/" or "\", which would
+-- reach outside the config folder) are written as %XX, and "%" itself as %25, so the name shown in
+-- the list is exactly the one typed and "../x" stays a plain file inside the folder.
+local function encodeName(name)
+    return (string.gsub(tostring(name), "[%%/\\:*?\"<>|]", function(char)
+        return string.format("%%%02X", string.byte(char))
+    end))
+end
+
+local function decodeName(name)
+    return (string.gsub(name, "%%(%x%x)", function(hex)
+        local char = string.char(tonumber(hex, 16))
+        if string.find(char, "[%%/\\:*?\"<>|]") then return char end
+        return nil
+    end))
+end
+
 -------------------------------------------------------------------------------------------------------
 -- Per-type serialisation. Each entry records its type so loading never has to guess.
 -------------------------------------------------------------------------------------------------------
@@ -74,12 +91,30 @@ SaveManager.Parser = {
     },
     Dropdown = {
         Save = function(idx, object)
-            -- Multi keeps a set; single keeps one key. Both are stored as-is.
-            return { type = "Dropdown", idx = idx, value = object.Value, multi = object.Multi == true }
+            -- Multi is stored as the list of chosen values: a raw set with number keys ({ [10] = true })
+            -- has no JSON form and would fail the whole config.
+            local value = object.Value
+            if object.Multi then value = object:GetActiveValues() end
+            return { type = "Dropdown", idx = idx, value = value, multi = object.Multi == true }
         end,
         Load = function(idx, data, library)
             local object = library.Options[idx]
-            if object then object:SetValue(data.value) end
+            if not object then return end
+            local value = data.value
+            -- Older configs stored the set itself; a dense number set { [1] = true, [2] = true } came out
+            -- as [true, true], so a list of only `true` means the values 1..n.
+            if data.multi and typeof(value) == "table" and #value > 0 then
+                local onlyTrue = true
+                for _, flag in ipairs(value) do
+                    if flag ~= true then onlyTrue = false break end
+                end
+                if onlyTrue then
+                    local list = {}
+                    for index in ipairs(value) do list[index] = index end
+                    value = list
+                end
+            end
+            object:SetValue(value)
         end,
     },
     ColorPicker = {
@@ -143,6 +178,23 @@ function SaveManager:ConfigFolder()
     return self.Folder .. "/settings"
 end
 
+function SaveManager:ConfigPath(name)
+    return string.format("%s/%s.json", self:ConfigFolder(), encodeName(name))
+end
+
+-- The file to read or delete for a name: the encoded path, or the name as-is for a config saved
+-- before names were encoded (only when that raw name stays inside the folder).
+function SaveManager:FindConfig(name)
+    local path = self:ConfigPath(name)
+    if isfile(path) then return path end
+    name = tostring(name)
+    if not string.find(name, "[/\\]") then
+        local legacy = string.format("%s/%s.json", self:ConfigFolder(), name)
+        if legacy ~= path and isfile(legacy) then return legacy end
+    end
+    return nil
+end
+
 function SaveManager:BuildFolderTree()
     safeMakeFolder(self.Folder)
     safeMakeFolder(self.Folder .. "/settings")
@@ -202,7 +254,7 @@ function SaveManager:Save(name)
     local ok, encoded = pcall(HttpService.JSONEncode, HttpService, data)
     if not ok then return false, "encode failed" end
     local written = pcall(function()
-        writefile(string.format("%s/%s.json", self:ConfigFolder(), name), encoded)
+        writefile(self:ConfigPath(name), encoded)
     end)
     return written, written and nil or "write failed"
 end
@@ -213,8 +265,8 @@ function SaveManager:Load(name)
     local library = self.Library
     if not library then return false, "no library" end
 
-    local path = string.format("%s/%s.json", self:ConfigFolder(), name)
-    if not isfile(path) then return false, "config does not exist" end
+    local path = self:FindConfig(name)
+    if not path then return false, "config does not exist" end
 
     local ok, decoded = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
     if not ok or typeof(decoded) ~= "table" or typeof(decoded.objects) ~= "table" then
@@ -233,9 +285,12 @@ end
 
 function SaveManager:Delete(name)
     if not fileSupport or typeof(delfile) ~= "function" then return false, "no file access" end
-    local path = string.format("%s/%s.json", self:ConfigFolder(), name)
-    if not isfile(path) then return false, "config does not exist" end
+    if not name or name == "" then return false, "no config name" end
+    local path = self:FindConfig(name)
+    if not path then return false, "config does not exist" end
     local ok, err = pcall(delfile, path)
+    -- Autoload must not keep pointing at a config that is gone.
+    if ok and self:GetAutoloadConfig() == tostring(name) then self:SetAutoloadConfig("") end
     return ok, err
 end
 
@@ -244,7 +299,7 @@ function SaveManager:RefreshConfigList()
     for _, path in ipairs(safeListFiles(self:ConfigFolder())) do
         if typeof(path) == "string" and path:sub(-5) == ".json" then
             local name = path:match("([^/\\]+)%.json$")
-            if name and name ~= "autoload" then table.insert(list, name) end
+            if name then table.insert(list, decodeName(name)) end
         end
     end
     table.sort(list)
