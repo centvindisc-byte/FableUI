@@ -2097,23 +2097,51 @@ function Library:CreateWindow(info)
     -- The pill itself. Anchored at its centre so it pops in and out around its middle.
     local pillHolder, pillFace, pillShadow, _, pillStroke = capsule(20)
     pillHolder.Name = "Pill"
-    -- The pill's shadow. The soft-shadow image is a 9-slice with 49 px borders; drawn 40 px taller than
-    -- a 44 px pill (84 px), those borders (98 px) don't fit, so Roblox squeezes the corners and the
-    -- shadow turns boxy with hard edges. SliceScale shrinks the borders to the spread, so the falloff
-    -- wraps the capsule evenly; a smaller drop and a lighter tone keep it soft under a small bar.
-    local PillShadow = { Spread = 16, Drop = 4 }
-    PillShadow.Slice = PillShadow.Spread / 49
-    function PillShadow.Rest()
+    -- The pill's shadow: no image. A small, round 44 px bar never sat well on the 9-slice shadow image
+    -- (its borders squeeze or its corners go square), so the shadow is drawn from the capsule's own
+    -- shape: a few rounded layers, each a little larger and fainter than the last, dropped 3 px. Every
+    -- layer is a true capsule (corner radius = half its height), so the shadow follows the pill's ends
+    -- exactly at any width, including mid-slide.
+    pillShadow.Visible = false
+    local PillShadow = {
+        Drop = 3,
+        -- { how far a layer reaches past the pill, its opacity at full strength }
+        Steps = { { 1, 0.1 }, { 3, 0.075 }, { 5, 0.055 }, { 8, 0.035 } },
+        Layers = {},
+    }
+    -- How strong the shadow is on this theme (lighter themes cast a lighter shadow).
+    function PillShadow.Strength()
         local base = tonumber(Theme.Get("ShadowTransparency")) or 0.55
-        return 1 - (1 - base) * 0.75
+        return U.Clamp((1 - base) / 0.45, 0.2, 1)
     end
-    pillShadow.SliceScale = PillShadow.Slice
-    pillShadow.Size = UDim2.new(1, PillShadow.Spread * 2, 1, PillShadow.Spread * 2)
-    pillShadow.Position = UDim2.new(0.5, 0, 0.5, PillShadow.Drop)
-    Theme.Unbind(pillShadow, "ImageTransparency")
-    pillShadow.ImageTransparency = PillShadow.Rest()
+    for index, step in ipairs(PillShadow.Steps) do
+        local layer = Create("Frame", {
+            Name = "ShadowLayer",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, PillShadow.Drop),
+            Size = UDim2.new(1, step[1] * 2, 1, step[1] * 2),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 20,
+            Parent = pillHolder,
+        })
+        Corner(layer, PILL_H / 2 + step[1])
+        PillShadow.Layers[index] = { Frame = layer, Opacity = step[2] }
+    end
+    -- Each layer's resting transparency; alpha 1 hides them all.
+    function PillShadow.Goals(alpha)
+        local goals = {}
+        local strength = PillShadow.Strength()
+        for _, layer in ipairs(PillShadow.Layers) do
+            table.insert(goals, { layer.Frame, "BackgroundTransparency", alpha >= 1 and 1 or (1 - layer.Opacity * strength) })
+        end
+        return goals
+    end
     Theme.OnRefresh(function()
-        if pillShadow.ImageTransparency < 1 then pillShadow.ImageTransparency = PillShadow.Rest() end
+        if PillShadow.Layers[1].Frame.BackgroundTransparency < 1 then
+            for _, goal in ipairs(PillShadow.Goals(0)) do goal[1][goal[2]] = goal[3] end
+        end
     end)
     pillHolder.AnchorPoint = Vector2.new(0.5, 0.5)
     pillHolder.Size = UDim2.fromOffset(pillW, PILL_H)
@@ -2714,8 +2742,8 @@ function Library:CreateWindow(info)
             { pillFace, "BackgroundTransparency", alpha },
             { pillStroke, "Transparency", alpha >= 1 and 1 or (PillFX.Hovered and PillFX.StrokeHover or PillFX.StrokeRest) },
             { PillFX.Fill, "GroupTransparency", alpha },
-            { pillShadow, "ImageTransparency", alpha >= 1 and 1 or PillShadow.Rest() },
         }
+        for _, goal in ipairs(PillShadow.Goals(alpha)) do table.insert(goals, goal) end
         if not PillFX.IsGroup then table.remove(goals, 3) end
         for _, goal in ipairs(goals) do
             if tweenInfo then
@@ -2833,7 +2861,7 @@ function Library:CreateWindow(info)
         return {
             X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
             Fill = Theme.Get("PillBase"):Lerp(Theme.Get("SliderStart"), 1 - PillFX.GlowRest), Radius = PILL_H / 2,
-            Spread = PillShadow.Spread, Drop = PillShadow.Drop, Slice = PillShadow.Slice, ShadowAlpha = PillShadow.Rest(),
+            Spread = 8, Drop = PillShadow.Drop, Slice = 8 / 49, ShadowAlpha = 1,
         }
     end
 
