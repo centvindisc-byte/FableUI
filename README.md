@@ -57,6 +57,14 @@ ThemeManager:ApplyToTab(Settings)
 SaveManager:LoadAutoloadConfig()
 ```
 
+## Minimised pill
+
+The window's minimise button folds it into a small pill. Click the pill to restore the window, drag
+it anywhere (all the way into any corner), use its search button to open the window with the cursor
+in the search box, or its hide button to slide it shut; the menu key brings it back.
+`CreateWindow{ PillText = "KEYLESS | discord.gg/you" }` or `Window:SetPillText(...)` sets its text:
+the part before `|` shows as a small badge.
+
 ## Tab icons
 
 `Window:AddTab(name, icon, description)` takes any [Lucide](https://lucide.dev/icons) icon name
@@ -89,7 +97,7 @@ Library:AddTheme("Mine", {
 |--------|-------|
 | `Library` | `CreateWindow(info)`, `Notify(info or text, time)`, `Toggle(bool)`, `Unload()`, `OnUnload(fn)`, `SetTheme(name)`, `AddTheme(name, colours)`, `SetAccent(color)`, `ApplyScheme(t)`, `GetScheme()`, `SetFont(font)`, `SetDPIScale(percent)`, `SetNotifySide("Left"/"Right")`, `SetWatermark(text)`, `SetWatermarkVisibility(bool)`, `UpdateKeybindFrame()`; fields `Options`, `Toggles`, `ToggleKeybind`, `KeybindFrame` |
 | `CreateWindow` | `Title`, `Footer`, `Size`, `Position`, `Center`, `AutoShow`, `ToggleKeybind`, `CornerRadius`, `NotifySide`, `Resizable`, `DPIScale`, `Font` |
-| `Window` | `AddTab(name, icon, description)`, `SelectTab(name)`, `SetTitle`, `SetFooter`, `SetSize`, `SetCornerRadius`, `SetAlwaysOnTop`, `GetTabOrder`, `SetTabOrder` |
+| `Window` | `AddTab(name, icon, description)`, `SelectTab(name)`, `SetTitle`, `SetFooter`, `SetSize`, `SetCornerRadius`, `SetAlwaysOnTop`, `GetTabOrder`, `SetTabOrder`, `Minimize()`, `Restore(onRestored)`, `IsMinimized()`, `SetPillText(text)` |
 | `Tab` | `AddLeftGroupbox(name, icon)`, `AddRightGroupbox`, `AddLeftTabbox(name)`, `AddRightTabbox`, `UpdateWarningBox({ Visible, Title, Text, IsNormal })`, `SelectSection(name)` |
 | `Tabbox` | `AddTab(name)` returns a container like a groupbox |
 | Container | `AddToggle`, `AddCheckbox`, `AddSlider`, `AddDropdown`, `AddInput`, `AddButton`, `AddLabel`, `AddDivider`, `AddDependencyBox` |
