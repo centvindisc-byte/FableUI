@@ -537,6 +537,45 @@ test("key picker: rebind, toggle, modes", function()
     L.KeybindFrame.Visible = false
 end)
 
+test("key picker: stray click cancels, MB1 bind, mode reset, Hold clicks", function()
+    local L = lib()
+    local picker = L.Options.SpeedKey
+    local toggle = L.Toggles.Speed
+    reveal(toggle)
+    local chip = check(toggle._strip:FindFirstChild("KeyPicker"), "no key chip")
+    local chipLabel = M.childOfClass(chip, "TextLabel")
+    local before = picker.Value
+    M.click(hitOf(chip))
+    eq(chipLabel.Text, "···", "listening")
+    M.clickAt(1275, 715)
+    eq(picker.Value, before, "a stray click elsewhere keeps the key")
+    eq(chipLabel.Text, before, "a stray click elsewhere stops listening")
+    M.click(hitOf(chip))
+    M.advance(0.3)
+    local value = toggle.Value
+    M.click(hitOf(chip))
+    eq(picker.Value, "MB1", "a deliberate click on the chip binds MB1")
+    eq(chipLabel.Text, "MB1", "chip shows MB1, not listening again")
+    eq(toggle.Value, value, "binding MB1 does not fire the bind")
+    picker:SetValue({ before, "Toggle" })
+    local aim = L.Options.AimKey
+    if aim then
+        local oldKey, oldMode, oldClicked = aim.Value, aim.Mode, aim.Clicked
+        aim:SetValue({ "K", "Toggle" })
+        M.tapKey("K")
+        eq(aim.Toggled, true, "toggle mode flips Toggled")
+        aim:SetValue({ "K", "Hold" })
+        eq(aim.Toggled, false, "changing the mode resets Toggled")
+        local clicks = {}
+        aim.Clicked = function(v) table.insert(clicks, tostring(v)) end
+        M.keyDown("K")
+        M.keyUp("K")
+        eq(table.concat(clicks, ","), "true,false", "Hold: Clicked gets true then false")
+        aim.Clicked = oldClicked
+        aim:SetValue({ oldKey, oldMode })
+    end
+end)
+
 test("menu keybind hides and shows the window", function()
     local L = lib()
     eq(L.ToggleKeybind, L.Options.MenuKeybind, "ToggleKeybind swapped for the MenuKeybind picker")

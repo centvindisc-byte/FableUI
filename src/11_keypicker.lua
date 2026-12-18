@@ -60,13 +60,84 @@ end
 Fable.KeyPickers = {}
 
 -------------------------------------------------------------------------------------------------------
--- Keybind list: a small floating panel listing every bound key and whether it is active.
+-- Keycap drawing helpers (kept on Fable so they add no top-level locals).
+-------------------------------------------------------------------------------------------------------
+
+-- Re-binds a themed property and eases from the old colour to the new one. No-op when unchanged.
+function Fable.KeyShade(instance, property, token)
+    local entry = Theme.Registry[instance]
+    if entry and entry[property] == token then return end
+    local old = instance[property]
+    Theme.Bind(instance, { [property] = token })
+    if entry and old ~= nil then
+        instance[property] = old
+        Tween(instance, { [property] = Theme.Get(token) }, "Fast")
+    end
+end
+
+-- A physical-looking keycap: a hairline-stroked base whose darker bottom lip peeks out under the face.
+--   cap   (the lip colour, stroke, min size)
+--   face  (the key's top surface, 2 px shorter than the cap)
+--   label (key text, centred on the face; direct child of cap)
+function Fable.KeyCap(props)
+    local height = props.Height or 24
+    local minWidth = props.MinWidth or 32
+    local radius = props.Radius or 7
+    local lip = props.Lip or 2
+    local cap = Create("Frame", {
+        Name = props.Name or "KeyCap",
+        Size = UDim2.fromOffset(minWidth, height),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BorderSizePixel = 0,
+        LayoutOrder = props.LayoutOrder or 1,
+        Visible = props.Visible ~= false,
+        Parent = props.Parent,
+    })
+    Theme.Bind(cap, { BackgroundColor3 = "Background" })
+    Corner(cap, radius)
+    local stroke = Stroke(cap, "Border")
+    Create("UISizeConstraint", { MinSize = Vector2.new(minWidth, height), Parent = cap })
+    local face = Create("Frame", {
+        Name = "Face",
+        Size = UDim2.new(1, 0, 1, -lip),
+        BorderSizePixel = 0,
+        ZIndex = 1,
+        Parent = cap,
+    })
+    Theme.Bind(face, { BackgroundColor3 = "Elevated" })
+    Corner(face, radius)
+    local label = Text({
+        Name = "Key",
+        Size = UDim2.new(0, 0, 1, -lip),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Text = props.Text or "",
+        TextSize = props.TextSize or 12,
+        Weight = "SemiBold",
+        Color = "TextMuted",
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 2,
+        Parent = cap,
+    })
+    local pad = props.PadX or 10
+    Padding(label, 0, pad, 0, pad)
+    return cap, face, label, stroke
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Keybind list: a floating card listing every bound key; active binds are highlighted.
 -------------------------------------------------------------------------------------------------------
 do
+    local SPREAD = 22
+    -- The shadow is a sibling under the card (not a child), so it never paints over the card itself.
+    local shadow = U.Shadow(Fable.OverlayLayer, SPREAD, 39)
+    shadow.Name = "KeybindsShadow"
+    shadow.AnchorPoint = Vector2.new(0, 0)
+    shadow.Visible = false
+
     local frame = Create("Frame", {
         Name = "Keybinds",
         Position = UDim2.fromOffset(18, 260),
-        Size = UDim2.fromOffset(210, 0),
+        Size = UDim2.fromOffset(232, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         BorderSizePixel = 0,
         Visible = false,
@@ -74,51 +145,71 @@ do
         Parent = Fable.OverlayLayer,
     })
     Theme.Bind(frame, { BackgroundColor3 = "Surface" })
-    Corner(frame, 8)
+    Corner(frame, 10)
     Stroke(frame, "Border")
     List(frame, 0)
-    local head = Box({ Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 1, Parent = frame })
-    Padding(head, 0, 12, 0, 12)
-    local dot = Create("Frame", {
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 0, 0.5, 0),
-        Size = UDim2.fromOffset(6, 6),
-        BorderSizePixel = 0,
+
+    local head = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 1, Parent = frame })
+    Padding(head, 0, 12, 0, 14)
+    Text({
+        Size = UDim2.new(1, -40, 1, 0),
+        Text = "Keybinds",
+        TextSize = 12,
+        Weight = "SemiBold",
+        Color = "Text",
         Parent = head,
     })
-    Theme.Bind(dot, { BackgroundColor3 = "Accent" })
-    Corner(dot, 3)
-    Text({
-        Position = UDim2.fromOffset(14, 0),
-        Size = UDim2.new(1, -14, 1, 0),
-        Text = "Keybinds",
-        TextSize = 13,
-        Weight = "SemiBold",
+    local count = Text({
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, 40, 1, 0),
+        Text = "",
+        TextSize = 11,
+        Weight = "Medium",
+        Color = "TextFaint",
+        TextXAlignment = Enum.TextXAlignment.Right,
         Parent = head,
     })
     local rule = Create("Frame", { Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = 2, Parent = frame })
     Theme.Bind(rule, { BackgroundColor3 = "Border" })
-    local body = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 3, Parent = frame })
-    Padding(body, 6, 12, 8, 12)
+    local body = Box({ Name = "Body", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 3, Parent = frame })
+    Padding(body, 6, 6, 6, 6)
     List(body, 2)
     local none = Text({
-        Size = UDim2.new(1, 0, 0, 22),
+        Size = UDim2.new(1, 0, 0, 28),
         Text = "No keybinds",
         TextSize = 12,
         Color = "TextFaint",
         LayoutOrder = 100000,
         Parent = body,
     })
+    Padding(none, 0, 8, 0, 8)
     U.Draggable(frame, Hitbox(head, 2))
+
+    local function syncShadow()
+        shadow.Visible = frame.Visible and frame.Parent ~= nil
+        if not shadow.Visible then return end
+        local scale = Library.DPIScale or 1
+        local pos = Fable.ToOverlay(frame.AbsolutePosition)
+        local size = frame.AbsoluteSize / scale
+        shadow.Position = UDim2.fromOffset(math.floor(pos.X - SPREAD + 0.5), math.floor(pos.Y - SPREAD + 4 + 0.5))
+        shadow.Size = UDim2.fromOffset(math.floor(size.X + SPREAD * 2 + 0.5), math.floor(size.Y + SPREAD * 2 + 0.5))
+    end
+    frame:GetPropertyChangedSignal("Visible"):Connect(syncShadow)
+    frame:GetPropertyChangedSignal("AbsolutePosition"):Connect(syncShadow)
+    frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncShadow)
 
     Library.KeybindFrame = frame
     Library.KeybindContainer = body
     Fable.KeybindNone = none
+    Fable.KeybindCount = count
+    Fable.KeybindShadowSync = syncShadow
 end
 
 function Library:UpdateKeybindFrame()
-    local any = false
+    local any, active = false, 0
     for _, picker in ipairs(Fable.KeyPickers) do
+        if picker._paint then picker._paint() end
         local row = picker._listRow
         if row then
             local show = not picker.NoUI and picker.Value ~= "None" and picker.Value ~= nil
@@ -126,16 +217,24 @@ function Library:UpdateKeybindFrame()
             row.Visible = show
             if show then
                 any = true
-                local active = picker:GetState()
+                local on = picker:GetState()
+                if on then active = active + 1 end
                 row.Name = picker.Text
                 picker._listName.Text = picker.Text
-                picker._listKey.Text = Fable.KeyDisplay(picker.Value) .. "  ·  " .. string.lower(picker.Mode)
-                Theme.Bind(picker._listName, { TextColor3 = active and "Text" or "TextMuted" })
-                Theme.Bind(picker._listKey, { TextColor3 = active and "Accent" or "TextFaint" })
+                picker._listKey.Text = Fable.KeyDisplay(picker.Value)
+                picker._listMode.Text = picker.Mode
+                Fable.KeyShade(picker._listName, "TextColor3", on and "Text" or "TextMuted")
+                Fable.KeyShade(picker._listKey, "TextColor3", on and "AccentText" or "TextMuted")
+                Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
+                Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
+                Theme.Bind(row, { BackgroundColor3 = "Hover" })
+                row.BackgroundTransparency = on and 0 or 1
             end
         end
     end
     Fable.KeybindNone.Visible = not any
+    Fable.KeybindCount.Text = (active > 0) and (tostring(active) .. " on") or ""
+    Fable.KeybindShadowSync()
 end
 
 -------------------------------------------------------------------------------------------------------
@@ -146,7 +245,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
     local picker = {
         Type = "KeyPicker",
         Text = tostring(info.Text or parent.Text or idx or "Keybind"),
-        Value = Fable.KeyName(info.Default) ,
+        Value = Fable.KeyName(info.Default),
         Mode = info.Mode or "Toggle",
         Modes = info.Modes or { "Always", "Toggle", "Hold" },
         SyncToggleState = info.SyncToggleState == true and parent.Type == "Toggle",
@@ -161,102 +260,179 @@ function Fable.KeyPicker(parent, strip, idx, info)
     if picker.SyncToggleState then picker.Toggled = parent.Value == true end
     if parent.Addons then table.insert(parent.Addons, picker) end
 
-    -- Chip ---------------------------------------------------------------------------------------
-    local chip = Create("Frame", {
+    -- Keycap chip -------------------------------------------------------------------------------
+    local chip, chipFace, chipLabel, chipStroke = Fable.KeyCap({
         Name = "KeyPicker",
-        Size = UDim2.fromOffset(32, 22),
-        AutomaticSize = Enum.AutomaticSize.X,
-        BorderSizePixel = 0,
-        LayoutOrder = 1,
+        Height = 24,
+        MinWidth = 32,
+        Radius = 7,
+        TextSize = 12,
+        PadX = 10,
         Visible = not picker.NoUI,
         Parent = strip,
     })
-    Corner(chip, 6)
-    local chipStroke = Stroke(chip, "Border")
-    Create("UISizeConstraint", { MinSize = Vector2.new(32, 22), Parent = chip })
-    local chipLabel = Text({
-        Size = UDim2.fromScale(0, 1),
-        AutomaticSize = Enum.AutomaticSize.X,
-        Text = "",
-        TextSize = 12,
-        Weight = "Mono",
-        Color = "TextMuted",
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Parent = chip,
-    })
-    chipLabel.FontFace = Fable.Fonts.Mono
-    Padding(chipLabel, 0, 8, 0, 8)
     local chipHit = Hitbox(chip, 3)
-    local fill = U.HoverFill(chip, chipHit, { "Elevated", "Hover", "Pressed" })
+    local hovered, pressed = false, false
 
     -- Mode menu (right click) -------------------------------------------------------------------
-    local menu = Fable.Panel({ Name = "KeyModes", Size = UDim2.fromOffset(120, 8 + #picker.Modes * 28) })
+    local ROW_H, CAPTION_H = 28, 22
+    local menu = Fable.Panel({ Name = "KeyModes", Size = UDim2.fromOffset(136, 8 + CAPTION_H + #picker.Modes * ROW_H) })
     Padding(menu, 4, 4, 4, 4)
     List(menu, 0)
+    local caption = Text({
+        Name = "Caption",
+        Size = UDim2.new(1, 0, 0, CAPTION_H),
+        Text = "Activation",
+        TextSize = 11,
+        Weight = "Medium",
+        Color = "TextFaint",
+        LayoutOrder = 0,
+        ZIndex = 101,
+        Parent = menu,
+    })
+    Padding(caption, 0, 8, 0, 8)
     local modeRows = {}
     for index, mode in ipairs(picker.Modes) do
         local option = Create("Frame", {
             Name = mode,
-            Size = UDim2.new(1, 0, 0, 28),
+            Size = UDim2.new(1, 0, 0, ROW_H),
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             LayoutOrder = index,
             ZIndex = 101,
             Parent = menu,
         })
-        Theme.Bind(option, { BackgroundColor3 = "Elevated" })
-        Corner(option, 5)
+        Theme.Bind(option, { BackgroundColor3 = "Hover" })
+        Corner(option, 6)
         local optionLabel = Text({
-            Position = UDim2.fromOffset(10, 0),
-            Size = UDim2.new(1, -20, 1, 0),
+            Position = UDim2.fromOffset(8, 0),
+            Size = UDim2.new(1, -34, 1, 0),
             Text = mode,
             TextSize = 13,
+            Weight = "Medium",
             ZIndex = 102,
             Parent = option,
         })
+        local markHolder = Box({
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -8, 0.5, 0),
+            Size = UDim2.fromOffset(12, 12),
+            ZIndex = 102,
+            Visible = false,
+            Parent = option,
+        })
+        U.Check(markHolder, "AccentText")
         local optionHit = Hitbox(option, 103)
-        optionHit.MouseEnter:Connect(function() option.BackgroundTransparency = 0 end)
-        optionHit.MouseLeave:Connect(function() option.BackgroundTransparency = 1 end)
+        optionHit.MouseEnter:Connect(function() Tween(option, { BackgroundTransparency = 0 }, "Fast") end)
+        optionHit.MouseLeave:Connect(function() Tween(option, { BackgroundTransparency = 1 }, "Fast") end)
         optionHit.MouseButton1Click:Connect(function()
             picker:SetValue({ picker.Value, mode })
             Fable.Popup.Close()
         end)
-        modeRows[mode] = optionLabel
+        modeRows[mode] = { Label = optionLabel, Mark = markHolder }
     end
 
     -- Keybind list row --------------------------------------------------------------------------
     if not picker.NoUI then
-        local listRow = Box({ Size = UDim2.new(1, 0, 0, 22), Visible = false, Parent = Library.KeybindContainer })
+        local listRow = Create("Frame", {
+            Name = picker.Text,
+            Size = UDim2.new(1, 0, 0, 28),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+            Parent = Library.KeybindContainer,
+        })
+        Theme.Bind(listRow, { BackgroundColor3 = "Hover" })
+        Corner(listRow, 6)
         picker._listName = Text({
-            Size = UDim2.new(1, -86, 1, 0),
+            Position = UDim2.fromOffset(8, 0),
+            Size = UDim2.new(1, -112, 1, 0),
             Text = picker.Text,
             TextSize = 13,
+            Weight = "Medium",
             Color = "TextMuted",
             TextTruncate = Enum.TextTruncate.AtEnd,
             Parent = listRow,
         })
-        picker._listKey = Text({
-            AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.fromScale(1, 0),
-            Size = UDim2.new(0, 84, 1, 0),
-            Text = "",
-            TextSize = 12,
-            Color = "TextFaint",
-            TextXAlignment = Enum.TextXAlignment.Right,
+        local right = Box({
+            Name = "Right",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -4, 0.5, 0),
+            Size = UDim2.fromOffset(0, 20),
+            AutomaticSize = Enum.AutomaticSize.X,
             Parent = listRow,
         })
+        local rightLayout = List(right, 6, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right)
+        rightLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+        picker._listMode = Text({
+            Size = UDim2.fromScale(0, 1),
+            AutomaticSize = Enum.AutomaticSize.X,
+            Text = picker.Mode,
+            TextSize = 11,
+            Weight = "Medium",
+            Color = "TextFaint",
+            LayoutOrder = 1,
+            Parent = right,
+        })
+        local _, listFace, listKey = Fable.KeyCap({
+            Name = "Key",
+            Height = 20,
+            MinWidth = 26,
+            Radius = 6,
+            TextSize = 11,
+            PadX = 7,
+            LayoutOrder = 2,
+            Parent = right,
+        })
+        picker._listKey = listKey
+        picker._listFace = listFace
         picker._listRow = listRow
     end
 
     local listening = false
+    local listenStart = 0
+    local listenConn, pulseConn
+    local consumedAt = -1
+    local boundInput = nil
 
     local function paint()
-        chipLabel.Text = listening and "···" or Fable.KeyDisplay(picker.Value)
-        Theme.Bind(chipStroke, { Color = listening and "Accent" or "Border" })
-        Theme.Bind(chipLabel, { TextColor3 = listening and "Accent" or "TextMuted" })
-        for mode, rowLabel in pairs(modeRows) do
-            Theme.Bind(rowLabel, { TextColor3 = mode == picker.Mode and "Accent" or "Text" })
+        local display = Fable.KeyDisplay(picker.Value)
+        local active = picker.Value ~= "None" and picker.Mode ~= "Always" and picker:GetState()
+        local textToken, faceToken, strokeToken, strokeAlpha
+        if listening then
+            chipLabel.Text = "···"
+            textToken, faceToken, strokeToken, strokeAlpha = "AccentText", hovered and "Hover" or "Elevated", "Accent", 0
+        elseif active then
+            chipLabel.Text = display
+            textToken, faceToken, strokeToken, strokeAlpha = "AccentText", "AccentSoft", "Accent", 0.45
+        else
+            chipLabel.Text = display
+            if picker.Value == "None" then textToken = "TextFaint" elseif hovered then textToken = "Text" else textToken = "TextMuted" end
+            faceToken = (pressed and "Pressed") or (hovered and "Hover") or "Elevated"
+            strokeToken, strokeAlpha = hovered and "BorderStrong" or "Border", 0
         end
+        Fable.KeyShade(chipLabel, "TextColor3", textToken)
+        Fable.KeyShade(chipFace, "BackgroundColor3", faceToken)
+        Fable.KeyShade(chipStroke, "Color", strokeToken)
+        if chipStroke.Transparency ~= strokeAlpha then Tween(chipStroke, { Transparency = strokeAlpha }, "Fast") end
+        -- Pressing sinks the face onto its lip.
+        local sink = (pressed and not listening) and 1 or 0
+        chipFace.Position = UDim2.fromOffset(0, sink)
+        chipLabel.Position = UDim2.fromOffset(0, sink)
+        for mode, rowParts in pairs(modeRows) do
+            local selected = mode == picker.Mode
+            Theme.Bind(rowParts.Label, { TextColor3 = selected and "AccentText" or "Text" })
+            rowParts.Mark.Visible = selected
+        end
+    end
+    picker._paint = paint
+
+    local function stopListening()
+        listening = false
+        if listenConn then listenConn:Disconnect() listenConn = nil end
+        if pulseConn then pulseConn:Disconnect() pulseConn = nil end
+        chipLabel.TextTransparency = 0
+        paint()
     end
 
     function picker:GetState()
@@ -274,7 +450,11 @@ function Fable.KeyPicker(parent, strip, idx, info)
         local name = Fable.KeyName(key)
         local changed = name ~= self.Value
         self.Value = name
-        if mode and U.Find(self.Modes, mode) then self.Mode = mode end
+        if mode and U.Find(self.Modes, mode) and mode ~= self.Mode then
+            self.Mode = mode
+            -- A new mode starts from a clean state (a synced toggle keeps following its toggle).
+            if self.SyncToggleState then self.Toggled = parent.Value == true else self.Toggled = false end
+        end
         paint()
         Library:UpdateKeybindFrame()
         if changed then
@@ -290,31 +470,75 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Library:UpdateKeybindFrame()
     end
 
-    chipHit.MouseButton1Click:Connect(function()
+    local function startListening()
         if listening or Library.Unloaded then return end
         listening = true
+        listenStart = tick()
         paint()
+        -- Gentle breathing on the "···" while waiting for a key.
+        local t0 = tick()
+        pulseConn = RunService.RenderStepped:Connect(function()
+            local phase = (tick() - t0) * math.pi * 2 / 1.2
+            chipLabel.TextTransparency = (0.5 - 0.5 * math.cos(phase)) * 0.6
+        end)
+        table.insert(Library.Signals, pulseConn)
         -- Defer so the click that started listening is not taken as the new key.
         task.defer(function()
-            local connection
-            connection = UserInputService.InputBegan:Connect(function(input)
+            if not listening then return end
+            listenConn = UserInputService.InputBegan:Connect(function(input)
+                if not listening then return end
+                if input.UserInputType == Enum.UserInputType.Touch then
+                    stopListening()
+                    return
+                end
                 local name = keyFromInput(input)
                 if not name then return end
-                connection:Disconnect()
-                listening = false
+                if name == "MB1" then
+                    -- A left click elsewhere cancels; on the chip itself it binds MB1 once the
+                    -- first click has clearly finished (guards against a fast double click).
+                    if not U.Inside(chip, U.MouseLocation()) then
+                        stopListening()
+                        return
+                    end
+                    if tick() - listenStart < 0.25 then return end
+                end
+                if name == "MB1" or name == "MB2" then consumedAt = tick() end
                 if input.KeyCode == Enum.KeyCode.Escape then
-                    paint()
+                    stopListening()
                     return
                 end
                 if input.KeyCode == Enum.KeyCode.Backspace then name = "None" end
+                boundInput = input
+                task.defer(function() boundInput = nil end)
+                stopListening()
                 picker:SetValue({ name, picker.Mode })
             end)
-            table.insert(Library.Signals, connection)
+            table.insert(Library.Signals, listenConn)
         end)
+    end
+
+    -- The press that finished a rebind must not start a new one (or open the menu) on release.
+    local function swallowed()
+        if tick() - consumedAt < 0.6 then
+            consumedAt = -1
+            return true
+        end
+        return false
+    end
+
+    chipHit.MouseEnter:Connect(function() hovered = true paint() end)
+    chipHit.MouseLeave:Connect(function() hovered = false pressed = false paint() end)
+    chipHit.MouseButton1Down:Connect(function() if not listening then pressed = true paint() end end)
+    chipHit.MouseButton1Up:Connect(function() pressed = false paint() end)
+    chipHit.MouseButton1Click:Connect(function()
+        pressed = false
+        if swallowed() then paint() return end
+        startListening()
     end)
     chipHit.MouseButton2Click:Connect(function()
+        if swallowed() or listening then return end
         if Fable.Popup.IsOpen(menu) then Fable.Popup.Close() return end
-        Fable.Popup.Place(menu, chip, 120)
+        Fable.Popup.Place(menu, chip, 136)
         Fable.Popup.Open(menu, chip)
         paint()
     end)
@@ -322,7 +546,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
 
     -- Global input: run the bound behaviour.
     U.Connect(UserInputService.InputBegan, function(input, processed)
-        if Library.Unloaded or listening then return end
+        if Library.Unloaded or listening or input == boundInput then return end
         if not Fable.KeyMatches(input, picker.Value) then return end
         if processed and UserInputService:GetFocusedTextBox() then return end
         if picker.Mode == "Toggle" then
@@ -333,22 +557,26 @@ function Fable.KeyPicker(parent, strip, idx, info)
                 picker.Toggled = not picker.Toggled
             end
             Library:SafeCallback(picker.Callback, picker.Toggled)
+            Library:SafeCallback(picker.Clicked, picker.Toggled)
         elseif picker.Mode == "Hold" then
             Library:SafeCallback(picker.Callback, true)
+            Library:SafeCallback(picker.Clicked, true)
+        else
+            Library:SafeCallback(picker.Clicked, picker.Toggled)
         end
-        Library:SafeCallback(picker.Clicked, picker.Toggled)
         Library:UpdateKeybindFrame()
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if Library.Unloaded or picker.Mode ~= "Hold" then return end
+        if Library.Unloaded or picker.Mode ~= "Hold" or input == boundInput then return end
         if Fable.KeyMatches(input, picker.Value) then
             Library:SafeCallback(picker.Callback, false)
+            Library:SafeCallback(picker.Clicked, false)
             Library:UpdateKeybindFrame()
         end
     end)
 
-    paint()
     table.insert(Fable.KeyPickers, picker)
+    paint()
     Library:UpdateKeybindFrame()
     if idx then Library.Options[idx] = picker end
     return picker
