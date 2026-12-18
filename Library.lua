@@ -1435,6 +1435,8 @@ function Library:CreateWindow(info)
         Text = fallbackName,
         TextSize = 13,
         Weight = "Bold",
+        -- Game names are shown as typed: "<3" or "&" must not be read as markup.
+        RichText = false,
         Parent = nameClip,
     })
     -- Soft edges in the window's own colour, faded in only while text runs past that edge.
