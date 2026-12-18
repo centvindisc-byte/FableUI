@@ -158,16 +158,56 @@ end
 -------------------------------------------------------------------------------------------------------
 local BUTTON_HEIGHT = 32
 
+local SHEEN = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 1),
+    NumberSequenceKeypoint.new(0.38, 1),
+    NumberSequenceKeypoint.new(0.5, 0.78),
+    NumberSequenceKeypoint.new(0.62, 1),
+    NumberSequenceKeypoint.new(1, 1),
+})
+
 local function buildButton(row, info, element)
     local primary = info.Variant == "Primary"
+    local motion = Fable.Motion
     local frame = Create("Frame", {
         Name = "Button",
         Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
         Parent = row,
     })
-    Corner(frame, 7)
-    local stroke = Stroke(frame, primary and "Accent" or "Border")
+    Corner(frame, 8)
+    local stroke = Stroke(frame, primary and "SliderEnd" or "Border", 1, primary and 0.55 or 0)
+    -- Press feedback: the button scales to 0.97 while held and springs back on release.
+    local press = Create("UIScale", { Parent = frame })
+
+    -- Primary buttons are filled with the purple slider gradient (a white frame tinted by a UIGradient)
+    -- and catch a soft diagonal sheen that sweeps across on hover.
+    local gradient, glaze, sheen, sheenGradient
+    if primary then
+        frame.BackgroundColor3 = Color3.new(1, 1, 1)
+        gradient = Create("UIGradient", { Rotation = 0, Parent = frame })
+        glaze = Create("Frame", {
+            Name = "Glaze",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 1,
+            Parent = frame,
+        })
+        Corner(glaze, 8)
+        sheen = Create("Frame", {
+            Name = "Sheen",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 2,
+            Parent = frame,
+        })
+        Corner(sheen, 8)
+        sheenGradient = Create("UIGradient", { Transparency = SHEEN, Rotation = 18, Offset = Vector2.new(-1, 0), Parent = sheen })
+    end
+
     local label = Text({
         Size = UDim2.new(1, -16, 1, 0),
         Position = UDim2.fromOffset(8, 0),
@@ -177,39 +217,124 @@ local function buildButton(row, info, element)
         Color = primary and "OnAccent" or (element.Risky and "Danger" or "Text"),
         TextXAlignment = Enum.TextXAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 3,
         Parent = frame,
     })
-    local hit = Hitbox(frame, 2)
-    local fill = U.HoverFill(frame, hit, primary and { "Accent", "AccentHover", "Accent" } or { "Elevated", "Hover", "Pressed" },
-        function() return not element.Disabled end)
+    -- DoubleClick: a thin bar that drains while the button waits for the confirming click.
+    local fuse = Create("Frame", {
+        Name = "Fuse",
+        AnchorPoint = Vector2.new(0.5, 1),
+        Position = UDim2.new(0.5, 0, 1, -3),
+        Size = UDim2.new(1, -20, 0, 2),
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 3,
+        Parent = frame,
+    })
+    Corner(fuse, 1)
+    Theme.Bind(fuse, { BackgroundColor3 = "Danger" })
+    local hit = Hitbox(frame, 4)
 
     element.Frame, element.Label, element.Hit = frame, label, hit
     element._stroke = stroke
 
-    local armed = false
-    local function restText()
+    local hovered, held, armed = false, false, false
+    local function paintGradient()
+        if not gradient then return end
+        local a, b
+        if element.Disabled then
+            a, b = Theme.Get("Elevated"), Theme.Get("Elevated")
+        else
+            a, b = Theme.Get("SliderStart"), Theme.Get("SliderEnd")
+        end
+        gradient.Color = ColorSequence.new(a, b)
+    end
+    if gradient then Theme.OnRefresh(paintGradient) end
+
+    local function paint(animate)
+        local live = not element.Disabled
+        local info = animate and motion.Hover or TweenInfo.new(0)
+        local strokeToken = primary and "SliderEnd" or "Border"
+        local strokeAlpha = primary and 0.55 or 0
+        if armed then
+            strokeToken, strokeAlpha = "Danger", 0.2
+        elseif live and hovered then
+            strokeToken = primary and "SliderEnd" or "BorderStrong"
+            strokeAlpha = primary and 0.15 or 0
+        end
+        Fable.TweenBind(stroke, { Color = strokeToken }, info)
+        Tween(stroke, { Transparency = strokeAlpha }, info)
+        if primary then
+            paintGradient()
+            local glow = 1
+            if live and held then glow = 0.94 elseif live and hovered then glow = 0.88 end
+            Tween(glaze, { BackgroundTransparency = glow }, info)
+        else
+            local token = "Elevated"
+            if armed then token = "DangerSoft"
+            elseif live and held then token = "Pressed"
+            elseif live and hovered then token = "Hover" end
+            Fable.TweenBind(frame, { BackgroundColor3 = token }, info)
+        end
+        Tween(press, { Scale = (live and held) and 0.97 or 1 }, held and motion.Press or motion.State)
+    end
+
+    local function restText(animate)
         label.Text = element.Text
-        Theme.Bind(label, { TextColor3 = element.Disabled and "TextFaint" or (primary and "OnAccent" or (element.Risky and "Danger" or "Text")) })
+        local token = element.Disabled and "TextFaint" or (primary and "OnAccent" or (element.Risky and "Danger" or "Text"))
+        if animate then Fable.TweenBind(label, { TextColor3 = token }, motion.Hover) else Theme.Bind(label, { TextColor3 = token }) end
     end
     element._restText = restText
+
+    -- Swaps the caption with a quick fade so a text change reads as motion, not a jump.
+    local function swapText(text, token)
+        label.Text = text
+        label.TextTransparency = 1
+        Tween(label, { TextTransparency = 0 }, motion.State)
+        Fable.TweenBind(label, { TextColor3 = token }, motion.Hover)
+    end
+
+    local armTicket = 0
+    local function disarm(animate)
+        if not armed then return end
+        armed = false
+        armTicket = armTicket + 1
+        fuse.Visible = false
+        if animate then swapText(element.Text, element.Disabled and "TextFaint" or (primary and "OnAccent" or (element.Risky and "Danger" or "Text")))
+        else restText(false) end
+        paint(animate)
+    end
+
+    hit.MouseEnter:Connect(function()
+        hovered = true
+        paint(true)
+        if sheenGradient and not element.Disabled then
+            sheenGradient.Offset = Vector2.new(-1, 0)
+            Tween(sheenGradient, { Offset = Vector2.new(1, 0) },
+                TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut))
+        end
+    end)
+    hit.MouseLeave:Connect(function() hovered = false held = false paint(true) end)
+    hit.MouseButton1Down:Connect(function() held = true paint(true) end)
+    hit.MouseButton1Up:Connect(function() held = false paint(true) end)
 
     hit.MouseButton1Click:Connect(function()
         if element.Disabled or Library.Unloaded then return end
         if element.DoubleClick and not armed then
             armed = true
-            label.Text = "Click again to confirm"
-            Theme.Bind(label, { TextColor3 = "Danger" })
+            armTicket = armTicket + 1
+            local ticket = armTicket
+            swapText("Click again to confirm", "Danger")
+            fuse.Size = UDim2.new(1, -20, 0, 2)
+            fuse.Visible = true
+            Tween(fuse, { Size = UDim2.new(0, 0, 0, 2) }, TweenInfo.new(1.6, Enum.EasingStyle.Linear))
+            paint(true)
             task.delay(1.6, function()
-                if armed then armed = false restText() end
+                if armed and ticket == armTicket and not Library.Unloaded then disarm(true) end
             end)
             return
         end
-        armed = false
-        restText()
-        -- A quick press-in so every click is felt, then the callback.
-        frame.Size = UDim2.new(1, -2, 1, -2)
-        frame.Position = UDim2.fromOffset(1, 1)
-        Tween(frame, { Size = UDim2.fromScale(1, 1), Position = UDim2.new() }, "Fast")
+        if armed then disarm(true) else restText(false) end
         Library:SafeCallback(element.Func)
         Library:SafeCallback(element.Callback)
     end)
@@ -222,8 +347,9 @@ local function buildButton(row, info, element)
 
     function element:SetDisabled(disabled)
         self.Disabled = disabled == true
-        fill.Paint()
-        restText()
+        if self.Disabled then disarm(false) end
+        paint(false)
+        restText(false)
     end
 
     function element:SetVisible(visible)

@@ -1109,6 +1109,14 @@ function Fable.FetchLogo()
     return nil
 end
 
+-- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
+function Fable.TweenToken(instance, property, token, tweenInfo)
+    local before = instance[property]
+    Theme.Bind(instance, { [property] = token })
+    instance[property] = before
+    return U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or U.Ease.Fast)
+end
+
 function Library:CreateWindow(info)
     info = info or {}
     if self.Window then return self.Window end
@@ -1151,8 +1159,8 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(root, { BackgroundColor3 = "Background" })
     local rootCorner = Corner(root, radius)
-    Stroke(root, "Border")
-    U.Shadow(root, 34, 0)
+    local rootStroke = Stroke(root, "Border")
+    local rootShadow = U.Shadow(root, 34, 0)
     local popScale = Create("UIScale", { Scale = 1, Parent = root })
 
     if info.Position then
@@ -1398,14 +1406,22 @@ function Library:CreateWindow(info)
     Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
     local closeHit = Hitbox(closeButton)
     U.HoverFill(closeButton, closeHit, { "Background", "Elevated", "Hover" })
+    -- Hover: the hairline fades in and the bar brightens and stretches; press: the button sinks.
+    local closeScale = Create("UIScale", { Scale = 1, Parent = closeButton })
+    local PRESS = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
     closeHit.MouseEnter:Connect(function()
         Tween(closeStroke, { Transparency = 0 }, "Fast")
-        Theme.Bind(minimiseBar, { BackgroundColor3 = "Text" })
+        Fable.TweenToken(minimiseBar, "BackgroundColor3", "Text")
+        Tween(minimiseBar, { Size = UDim2.fromOffset(12, 2) }, "Fast")
     end)
     closeHit.MouseLeave:Connect(function()
         Tween(closeStroke, { Transparency = 1 }, "Fast")
-        Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
+        Fable.TweenToken(minimiseBar, "BackgroundColor3", "TextMuted")
+        Tween(minimiseBar, { Size = UDim2.fromOffset(10, 2) }, "Fast")
+        Tween(closeScale, { Scale = 1 }, PRESS)
     end)
+    closeHit.MouseButton1Down:Connect(function() Tween(closeScale, { Scale = 0.9 }, PRESS) end)
+    closeHit.MouseButton1Up:Connect(function() Tween(closeScale, { Scale = 1 }, "Base") end)
     closeHit.MouseButton1Click:Connect(function() Window:Minimize() end)
     Tooltip.Attach(closeHit, function() return "Minimise" end)
 
@@ -1421,6 +1437,7 @@ function Library:CreateWindow(info)
     Corner(search, 7)
     local searchStroke = Stroke(search, "Border")
     local searchIcon = Fable.ResolveIcon("search")
+    local searchLens
     if searchIcon then
         local lensImage = Create("ImageLabel", {
             AnchorPoint = Vector2.new(0, 0.5),
@@ -1431,6 +1448,7 @@ function Library:CreateWindow(info)
         })
         Fable.ApplyIcon(lensImage, searchIcon)
         Theme.Bind(lensImage, { ImageColor3 = "TextFaint" })
+        searchLens = lensImage
     else
         -- Magnifier drawn from a ring and a short handle.
         local lens = Box({ Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(14, 14), Parent = search })
@@ -1459,9 +1477,15 @@ function Library:CreateWindow(info)
     })
     Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
     local searchHovered = false
+    -- Hover brightens the hairline; focus turns it accent, lights the lens and widens the field a little
+    -- to the left (the controls box has exactly that much room).
     local function paintSearch()
-        local token = searchBox:IsFocused() and "Accent" or (searchHovered and "BorderStrong" or "Border")
-        Theme.Bind(searchStroke, { Color = token })
+        local focused = searchBox:IsFocused()
+        Fable.TweenToken(searchStroke, "Color", focused and "Accent" or (searchHovered and "BorderStrong" or "Border"))
+        if searchLens then
+            Fable.TweenToken(searchLens, "ImageColor3", focused and "Text" or (searchHovered and "TextMuted" or "TextFaint"))
+        end
+        Tween(search, { Size = UDim2.fromOffset(focused and 212 or 196, 30) }, "Base")
     end
     search.MouseEnter:Connect(function() searchHovered = true paintSearch() end)
     search.MouseLeave:Connect(function() searchHovered = false paintSearch() end)
@@ -1502,7 +1526,19 @@ function Library:CreateWindow(info)
     local gripHit = Hitbox(grip, 6)
 
     -- Dragging (brand area and header) and resizing --------------------------------------------------
-    U.Draggable(root, Hitbox(brand, 2))
+    local brandHit = Hitbox(brand, 2)
+    U.Draggable(root, brandHit)
+    -- The brand mark leans in slightly on hover.
+    local logoScale = Create("UIScale", { Scale = 1, Parent = logoImage })
+    local titleScale = Create("UIScale", { Scale = 1, Parent = titleLabel })
+    brandHit.MouseEnter:Connect(function()
+        Tween(logoScale, { Scale = 1.04 }, "Base")
+        Tween(titleScale, { Scale = 1.04 }, "Base")
+    end)
+    brandHit.MouseLeave:Connect(function()
+        Tween(logoScale, { Scale = 1 }, "Base")
+        Tween(titleScale, { Scale = 1 }, "Base")
+    end)
     local headerHit = Hitbox(header, 0)
     headerHit.Size = UDim2.new(1, -260, 1, 0)
     U.Draggable(root, headerHit)
@@ -1574,12 +1610,8 @@ function Library:CreateWindow(info)
         return holder, face, shadow, corner, stroke
     end
 
-    -- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
-    local function tweenToken(instance, property, token, tweenInfo)
-        local before = instance[property]
-        Theme.Bind(instance, { [property] = token })
-        instance[property] = before
-        U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or PILL_HOVER)
+    local function tweenToken(instance, property, token)
+        Fable.TweenToken(instance, property, token, PILL_HOVER)
     end
 
     local function hexOf(token)
@@ -1963,8 +1995,129 @@ function Library:CreateWindow(info)
         end)
     end
 
+    -- Opening and closing with the menu key ----------------------------------------------------------
+    -- Open: the panel fades in while it scales up from 96% and rises 8 px, then the contents follow
+    -- through the veil a beat later. Close: the contents veil over, then the panel fades, shrinks and
+    -- drops 6 px, a little faster. The window scales about its centre (the position compensates for
+    -- the top-left anchor), and its resting position is restored exactly afterwards.
+    local OPEN = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    local CLOSE = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local CLOSE_VEIL = TweenInfo.new(0.05, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local OPEN_SCALE, OPEN_RISE, CLOSE_DROP = 0.96, 8, 6
+    local motion = { Tweens = {}, Rest = nil, Hidden = {} }
+
+    local function motionTween(instance, goals, tweenInfo)
+        local tween = U.Tween(instance, goals, tweenInfo)
+        table.insert(motion.Tweens, tween)
+        return tween
+    end
+
+    -- Moves everything inside the window (except its shadow and the veil) far out of view, or back.
+    -- Moving rather than hiding keeps every element "visible", so animated elements never think they
+    -- are off screen and pause during the short fade.
+    local BODY_AWAY = 20000
+    local function setBody(visible)
+        if visible then
+            for _, item in ipairs(motion.Hidden) do item[1].Position = item[2] end
+            motion.Hidden = {}
+            return
+        end
+        if #motion.Hidden > 0 then return end
+        for _, child in ipairs(root:GetChildren()) do
+            if child:IsA("GuiObject") and child ~= rootShadow and child ~= veil then
+                local p = child.Position
+                table.insert(motion.Hidden, { child, p })
+                child.Position = UDim2.new(p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset + BODY_AWAY)
+            end
+        end
+    end
+
+    -- The window's own fill, hairline and shadow: 0 shows them, 1 hides them.
+    local function chromeAlpha(alpha, tweenInfo)
+        local shadowGoal = alpha >= 1 and 1 or Theme.Get("ShadowTransparency")
+        if tweenInfo then
+            motionTween(root, { BackgroundTransparency = alpha }, tweenInfo)
+            motionTween(rootStroke, { Transparency = alpha }, tweenInfo)
+            return motionTween(rootShadow, { ImageTransparency = shadowGoal }, tweenInfo)
+        end
+        root.BackgroundTransparency = alpha
+        rootStroke.Transparency = alpha
+        rootShadow.ImageTransparency = shadowGoal
+    end
+
+    -- Where the window sits while scaled by s and moved down by dy, so it scales about its centre.
+    local function offsetFor(rest, s, dy)
+        local rect = windowRect()
+        local dx = math.floor((1 - s) * rect.W / 2 + 0.5)
+        local dyScaled = math.floor((1 - s) * rect.H / 2 + 0.5)
+        return UDim2.new(rest.X.Scale, rest.X.Offset + dx, rest.Y.Scale, rest.Y.Offset + dyScaled + dy)
+    end
+
+    -- Ends any open/close animation at once, leaving the window at rest.
+    local function settleOpen()
+        local running = motion.Tweens
+        motion.Tweens = {}
+        for _, tween in ipairs(running) do pcall(function() tween:Cancel() end) end
+        if motion.Rest then
+            root.Position = motion.Rest
+            motion.Rest = nil
+        end
+        popScale.Scale = 1
+        chromeAlpha(0)
+        setBody(true)
+    end
+
+    local function playOpen()
+        local token = animToken
+        local rest = root.Position
+        motion.Rest = rest
+        popScale.Scale = OPEN_SCALE
+        root.Position = offsetFor(rest, OPEN_SCALE, OPEN_RISE)
+        chromeAlpha(1)
+        setBody(false)
+        root.Visible = true
+        motionTween(popScale, { Scale = 1 }, OPEN)
+        motionTween(root, { Position = rest }, OPEN).Completed:Connect(function()
+            if token == animToken then motion.Rest = nil end
+        end)
+        chromeAlpha(0, OPEN)
+        -- The contents follow once the panel is nearly opaque (Quint out is ~97% there at 0.1 s).
+        task.delay(0.1, function()
+            if token ~= animToken or Library.Unloaded then return end
+            setBody(true)
+            veil.BackgroundTransparency = 0
+            veil.Visible = true
+            motionTween(veil, { BackgroundTransparency = 1 }, VEIL_OUT).Completed:Connect(function()
+                if token == animToken then veil.Visible = false end
+            end)
+        end)
+    end
+
+    local function playClose()
+        if not root.Visible then return end
+        local token = animToken
+        local rest = root.Position
+        motion.Rest = rest
+        veil.BackgroundTransparency = 1
+        veil.Visible = true
+        motionTween(veil, { BackgroundTransparency = 0 }, CLOSE_VEIL).Completed:Connect(function()
+            if token ~= animToken then return end
+            setBody(false)
+            veil.Visible = false
+            veil.BackgroundTransparency = 1
+            motionTween(popScale, { Scale = OPEN_SCALE }, CLOSE)
+            motionTween(root, { Position = offsetFor(rest, OPEN_SCALE, CLOSE_DROP) }, CLOSE)
+            chromeAlpha(1, CLOSE).Completed:Connect(function()
+                if token ~= animToken then return end
+                if not Library.Toggled then root.Visible = false end
+                settleOpen()
+            end)
+        end)
+    end
+
     local function settleHidden()
         animToken = animToken + 1
+        settleOpen()
         clearGhost()
         veil.Visible = false
         veil.BackgroundTransparency = 1
@@ -2150,14 +2303,9 @@ function Library:CreateWindow(info)
         else
             pillHolder.Visible = false
             if visible then
-                root.Visible = true
-                popScale.Scale = 0.97
-                U.Tween(popScale, { Scale = 1 }, "Base")
+                playOpen()
             else
-                local tween = U.Tween(popScale, { Scale = 0.97 }, "Fast")
-                tween.Completed:Connect(function()
-                    if not Library.Toggled then root.Visible = false end
-                end)
+                playClose()
             end
         end
         if Fable.MobileButton then Fable.MobileButton.Visible = not visible end
@@ -3189,16 +3337,56 @@ end
 -------------------------------------------------------------------------------------------------------
 local BUTTON_HEIGHT = 32
 
+local SHEEN = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 1),
+    NumberSequenceKeypoint.new(0.38, 1),
+    NumberSequenceKeypoint.new(0.5, 0.78),
+    NumberSequenceKeypoint.new(0.62, 1),
+    NumberSequenceKeypoint.new(1, 1),
+})
+
 local function buildButton(row, info, element)
     local primary = info.Variant == "Primary"
+    local motion = Fable.Motion
     local frame = Create("Frame", {
         Name = "Button",
         Size = UDim2.fromScale(1, 1),
         BorderSizePixel = 0,
         Parent = row,
     })
-    Corner(frame, 7)
-    local stroke = Stroke(frame, primary and "Accent" or "Border")
+    Corner(frame, 8)
+    local stroke = Stroke(frame, primary and "SliderEnd" or "Border", 1, primary and 0.55 or 0)
+    -- Press feedback: the button scales to 0.97 while held and springs back on release.
+    local press = Create("UIScale", { Parent = frame })
+
+    -- Primary buttons are filled with the purple slider gradient (a white frame tinted by a UIGradient)
+    -- and catch a soft diagonal sheen that sweeps across on hover.
+    local gradient, glaze, sheen, sheenGradient
+    if primary then
+        frame.BackgroundColor3 = Color3.new(1, 1, 1)
+        gradient = Create("UIGradient", { Rotation = 0, Parent = frame })
+        glaze = Create("Frame", {
+            Name = "Glaze",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 1,
+            Parent = frame,
+        })
+        Corner(glaze, 8)
+        sheen = Create("Frame", {
+            Name = "Sheen",
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 2,
+            Parent = frame,
+        })
+        Corner(sheen, 8)
+        sheenGradient = Create("UIGradient", { Transparency = SHEEN, Rotation = 18, Offset = Vector2.new(-1, 0), Parent = sheen })
+    end
+
     local label = Text({
         Size = UDim2.new(1, -16, 1, 0),
         Position = UDim2.fromOffset(8, 0),
@@ -3208,39 +3396,124 @@ local function buildButton(row, info, element)
         Color = primary and "OnAccent" or (element.Risky and "Danger" or "Text"),
         TextXAlignment = Enum.TextXAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 3,
         Parent = frame,
     })
-    local hit = Hitbox(frame, 2)
-    local fill = U.HoverFill(frame, hit, primary and { "Accent", "AccentHover", "Accent" } or { "Elevated", "Hover", "Pressed" },
-        function() return not element.Disabled end)
+    -- DoubleClick: a thin bar that drains while the button waits for the confirming click.
+    local fuse = Create("Frame", {
+        Name = "Fuse",
+        AnchorPoint = Vector2.new(0.5, 1),
+        Position = UDim2.new(0.5, 0, 1, -3),
+        Size = UDim2.new(1, -20, 0, 2),
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 3,
+        Parent = frame,
+    })
+    Corner(fuse, 1)
+    Theme.Bind(fuse, { BackgroundColor3 = "Danger" })
+    local hit = Hitbox(frame, 4)
 
     element.Frame, element.Label, element.Hit = frame, label, hit
     element._stroke = stroke
 
-    local armed = false
-    local function restText()
+    local hovered, held, armed = false, false, false
+    local function paintGradient()
+        if not gradient then return end
+        local a, b
+        if element.Disabled then
+            a, b = Theme.Get("Elevated"), Theme.Get("Elevated")
+        else
+            a, b = Theme.Get("SliderStart"), Theme.Get("SliderEnd")
+        end
+        gradient.Color = ColorSequence.new(a, b)
+    end
+    if gradient then Theme.OnRefresh(paintGradient) end
+
+    local function paint(animate)
+        local live = not element.Disabled
+        local info = animate and motion.Hover or TweenInfo.new(0)
+        local strokeToken = primary and "SliderEnd" or "Border"
+        local strokeAlpha = primary and 0.55 or 0
+        if armed then
+            strokeToken, strokeAlpha = "Danger", 0.2
+        elseif live and hovered then
+            strokeToken = primary and "SliderEnd" or "BorderStrong"
+            strokeAlpha = primary and 0.15 or 0
+        end
+        Fable.TweenBind(stroke, { Color = strokeToken }, info)
+        Tween(stroke, { Transparency = strokeAlpha }, info)
+        if primary then
+            paintGradient()
+            local glow = 1
+            if live and held then glow = 0.94 elseif live and hovered then glow = 0.88 end
+            Tween(glaze, { BackgroundTransparency = glow }, info)
+        else
+            local token = "Elevated"
+            if armed then token = "DangerSoft"
+            elseif live and held then token = "Pressed"
+            elseif live and hovered then token = "Hover" end
+            Fable.TweenBind(frame, { BackgroundColor3 = token }, info)
+        end
+        Tween(press, { Scale = (live and held) and 0.97 or 1 }, held and motion.Press or motion.State)
+    end
+
+    local function restText(animate)
         label.Text = element.Text
-        Theme.Bind(label, { TextColor3 = element.Disabled and "TextFaint" or (primary and "OnAccent" or (element.Risky and "Danger" or "Text")) })
+        local token = element.Disabled and "TextFaint" or (primary and "OnAccent" or (element.Risky and "Danger" or "Text"))
+        if animate then Fable.TweenBind(label, { TextColor3 = token }, motion.Hover) else Theme.Bind(label, { TextColor3 = token }) end
     end
     element._restText = restText
+
+    -- Swaps the caption with a quick fade so a text change reads as motion, not a jump.
+    local function swapText(text, token)
+        label.Text = text
+        label.TextTransparency = 1
+        Tween(label, { TextTransparency = 0 }, motion.State)
+        Fable.TweenBind(label, { TextColor3 = token }, motion.Hover)
+    end
+
+    local armTicket = 0
+    local function disarm(animate)
+        if not armed then return end
+        armed = false
+        armTicket = armTicket + 1
+        fuse.Visible = false
+        if animate then swapText(element.Text, element.Disabled and "TextFaint" or (primary and "OnAccent" or (element.Risky and "Danger" or "Text")))
+        else restText(false) end
+        paint(animate)
+    end
+
+    hit.MouseEnter:Connect(function()
+        hovered = true
+        paint(true)
+        if sheenGradient and not element.Disabled then
+            sheenGradient.Offset = Vector2.new(-1, 0)
+            Tween(sheenGradient, { Offset = Vector2.new(1, 0) },
+                TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut))
+        end
+    end)
+    hit.MouseLeave:Connect(function() hovered = false held = false paint(true) end)
+    hit.MouseButton1Down:Connect(function() held = true paint(true) end)
+    hit.MouseButton1Up:Connect(function() held = false paint(true) end)
 
     hit.MouseButton1Click:Connect(function()
         if element.Disabled or Library.Unloaded then return end
         if element.DoubleClick and not armed then
             armed = true
-            label.Text = "Click again to confirm"
-            Theme.Bind(label, { TextColor3 = "Danger" })
+            armTicket = armTicket + 1
+            local ticket = armTicket
+            swapText("Click again to confirm", "Danger")
+            fuse.Size = UDim2.new(1, -20, 0, 2)
+            fuse.Visible = true
+            Tween(fuse, { Size = UDim2.new(0, 0, 0, 2) }, TweenInfo.new(1.6, Enum.EasingStyle.Linear))
+            paint(true)
             task.delay(1.6, function()
-                if armed then armed = false restText() end
+                if armed and ticket == armTicket and not Library.Unloaded then disarm(true) end
             end)
             return
         end
-        armed = false
-        restText()
-        -- A quick press-in so every click is felt, then the callback.
-        frame.Size = UDim2.new(1, -2, 1, -2)
-        frame.Position = UDim2.fromOffset(1, 1)
-        Tween(frame, { Size = UDim2.fromScale(1, 1), Position = UDim2.new() }, "Fast")
+        if armed then disarm(true) else restText(false) end
         Library:SafeCallback(element.Func)
         Library:SafeCallback(element.Callback)
     end)
@@ -3253,8 +3526,9 @@ local function buildButton(row, info, element)
 
     function element:SetDisabled(disabled)
         self.Disabled = disabled == true
-        fill.Paint()
-        restText()
+        if self.Disabled then disarm(false) end
+        paint(false)
+        restText(false)
     end
 
     function element:SetVisible(visible)
@@ -5395,6 +5669,71 @@ do
     Fable.KeybindShadowSync = syncShadow
 end
 
+Fable.KeyEase = {
+    Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Fade = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+}
+
+-- Keybind list rows grow in (height 0 -> 28, contents fade and slide 6 px from the left) when a bind
+-- appears, and collapse out when it goes; the card's automatic height follows, so it resizes smoothly.
+-- While the card is hidden, rows change instantly.
+function Fable.KeyRowShow(picker, show)
+    local row = picker._listRow
+    if picker._listShown == show then return end
+    picker._listShown = show
+    picker._listTicket = (picker._listTicket or 0) + 1
+    local ticket = picker._listTicket
+    local ease = Fable.KeyEase
+    local texts = { picker._listName, picker._listMode, picker._listKey }
+    local animate = Fable.Shown(Library.KeybindFrame)
+    if not animate then
+        row.Visible = show
+        if not show then
+            picker._listOn = nil
+            row.BackgroundTransparency = 1
+        end
+        row.Size = UDim2.new(1, 0, 0, 28)
+        for _, label in ipairs(texts) do label.TextTransparency = 0 end
+        picker._listCap.BackgroundTransparency = 0
+        picker._listFace.BackgroundTransparency = 0
+        picker._listCapStroke.Transparency = 0
+        picker._listName.Position = UDim2.fromOffset(8, 0)
+        return
+    end
+    if show then
+        row.Visible = true
+        row.Size = UDim2.new(1, 0, 0, 0)
+        for _, label in ipairs(texts) do label.TextTransparency = 1 end
+        picker._listCap.BackgroundTransparency = 1
+        picker._listFace.BackgroundTransparency = 1
+        picker._listCapStroke.Transparency = 1
+        picker._listName.Position = UDim2.fromOffset(2, 0)
+        Tween(row, { Size = UDim2.new(1, 0, 0, 28) }, ease.State)
+        Tween(picker._listName, { Position = UDim2.fromOffset(8, 0) }, ease.State)
+        task.delay(0.04, function()
+            if ticket ~= picker._listTicket or Library.Unloaded then return end
+            for _, label in ipairs(texts) do Tween(label, { TextTransparency = 0 }, ease.State) end
+            Tween(picker._listCap, { BackgroundTransparency = 0 }, ease.State)
+            Tween(picker._listFace, { BackgroundTransparency = 0 }, ease.State)
+            Tween(picker._listCapStroke, { Transparency = 0 }, ease.State)
+        end)
+    else
+        picker._listOn = nil
+        for _, label in ipairs(texts) do Tween(label, { TextTransparency = 1 }, ease.Fade) end
+        Tween(picker._listCap, { BackgroundTransparency = 1 }, ease.Fade)
+        Tween(picker._listFace, { BackgroundTransparency = 1 }, ease.Fade)
+        Tween(picker._listCapStroke, { Transparency = 1 }, ease.Fade)
+        Tween(row, { BackgroundTransparency = 1 }, ease.Fade)
+        Tween(row, { Size = UDim2.new(1, 0, 0, 0) }, ease.State)
+        task.delay(0.18, function()
+            if ticket ~= picker._listTicket or Library.Unloaded then return end
+            row.Visible = false
+            row.Size = UDim2.new(1, 0, 0, 28)
+        end)
+    end
+end
+
 function Library:UpdateKeybindFrame()
     local any, active = false, 0
     for _, picker in ipairs(Fable.KeyPickers) do
@@ -5403,7 +5742,7 @@ function Library:UpdateKeybindFrame()
         if row then
             local show = not picker.NoUI and picker.Value ~= "None" and picker.Value ~= nil
             if picker.Mode == "Toggle" and picker.SyncToggleState and not self.ShowToggleFrameInKeybinds then show = false end
-            row.Visible = show
+            Fable.KeyRowShow(picker, show)
             if show then
                 any = true
                 local on = picker:GetState()
@@ -5417,7 +5756,11 @@ function Library:UpdateKeybindFrame()
                 Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
                 Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
                 Theme.Bind(row, { BackgroundColor3 = "Hover" })
-                row.BackgroundTransparency = on and 0 or 1
+                -- Active rows ease their highlight in and out.
+                if picker._listOn ~= on then
+                    picker._listOn = on
+                    Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
+                end
             end
         end
     end
@@ -5511,14 +5854,21 @@ function Fable.KeyPicker(parent, strip, idx, info)
             Parent = option,
         })
         U.Check(markHolder, "AccentText")
+        local markScale = Create("UIScale", { Parent = markHolder })
         local optionHit = Hitbox(option, 103)
-        optionHit.MouseEnter:Connect(function() Tween(option, { BackgroundTransparency = 0 }, "Fast") end)
-        optionHit.MouseLeave:Connect(function() Tween(option, { BackgroundTransparency = 1 }, "Fast") end)
+        optionHit.MouseEnter:Connect(function()
+            Tween(option, { BackgroundTransparency = 0 }, "Fast")
+            Tween(optionLabel, { Position = UDim2.fromOffset(10, 0) }, "Fast")
+        end)
+        optionHit.MouseLeave:Connect(function()
+            Tween(option, { BackgroundTransparency = 1 }, "Fast")
+            Tween(optionLabel, { Position = UDim2.fromOffset(8, 0) }, "Fast")
+        end)
         optionHit.MouseButton1Click:Connect(function()
             picker:SetValue({ picker.Value, mode })
             Fable.Popup.Close()
         end)
-        modeRows[mode] = { Label = optionLabel, Mark = markHolder }
+        modeRows[mode] = { Label = optionLabel, Mark = markHolder, Scale = markScale }
     end
 
     -- Keybind list row --------------------------------------------------------------------------
@@ -5529,6 +5879,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Visible = false,
+            ClipsDescendants = true,
             Parent = Library.KeybindContainer,
         })
         Theme.Bind(listRow, { BackgroundColor3 = "Hover" })
@@ -5563,7 +5914,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
             LayoutOrder = 1,
             Parent = right,
         })
-        local _, listFace, listKey = Fable.KeyCap({
+        local listCap, listFace, listKey, listCapStroke = Fable.KeyCap({
             Name = "Key",
             Height = 20,
             MinWidth = 26,
@@ -5575,6 +5926,8 @@ function Fable.KeyPicker(parent, strip, idx, info)
         })
         picker._listKey = listKey
         picker._listFace = listFace
+        picker._listCap = listCap
+        picker._listCapStroke = listCapStroke
         picker._listRow = listRow
     end
 
@@ -5584,6 +5937,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
     local consumedAt = -1
     local boundInput = nil
 
+    local sinkTarget = 0
     local function paint()
         local display = Fable.KeyDisplay(picker.Value)
         local active = picker.Value ~= "None" and picker.Mode ~= "Always" and picker:GetState()
@@ -5603,15 +5957,25 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Fable.KeyShade(chipLabel, "TextColor3", textToken)
         Fable.KeyShade(chipFace, "BackgroundColor3", faceToken)
         Fable.KeyShade(chipStroke, "Color", strokeToken)
-        if chipStroke.Transparency ~= strokeAlpha then Tween(chipStroke, { Transparency = strokeAlpha }, "Fast") end
-        -- Pressing sinks the face onto its lip.
+        -- While listening the pulse loop owns the stroke's transparency.
+        if not listening and chipStroke.Transparency ~= strokeAlpha then Tween(chipStroke, { Transparency = strokeAlpha }, "Fast") end
+        -- Pressing sinks the face onto its lip (eased, 80 ms).
         local sink = (pressed and not listening) and 1 or 0
-        chipFace.Position = UDim2.fromOffset(0, sink)
-        chipLabel.Position = UDim2.fromOffset(0, sink)
+        if sinkTarget ~= sink then
+            sinkTarget = sink
+            Tween(chipFace, { Position = UDim2.fromOffset(0, sink) }, Fable.KeyEase.Press)
+            Tween(chipLabel, { Position = UDim2.fromOffset(0, sink) }, Fable.KeyEase.Press)
+        end
         for mode, rowParts in pairs(modeRows) do
             local selected = mode == picker.Mode
-            Theme.Bind(rowParts.Label, { TextColor3 = selected and "AccentText" or "Text" })
-            rowParts.Mark.Visible = selected
+            Fable.KeyShade(rowParts.Label, "TextColor3", selected and "AccentText" or "Text")
+            if rowParts.Mark.Visible ~= selected then
+                rowParts.Mark.Visible = selected
+                if selected then
+                    rowParts.Scale.Scale = 0.5
+                    Tween(rowParts.Scale, { Scale = 1 }, Fable.KeyEase.State)
+                end
+            end
         end
     end
     picker._paint = paint
@@ -5664,11 +6028,14 @@ function Fable.KeyPicker(parent, strip, idx, info)
         listening = true
         listenStart = tick()
         paint()
-        -- Gentle breathing on the "···" while waiting for a key.
+        -- Gentle breathing on the "···" and the accent ring while waiting for a key (sine-eased, 1.2 s
+        -- cycle). Skipped while the chip is off screen; Unload disconnects it.
         local t0 = tick()
         pulseConn = RunService.RenderStepped:Connect(function()
-            local phase = (tick() - t0) * math.pi * 2 / 1.2
-            chipLabel.TextTransparency = (0.5 - 0.5 * math.cos(phase)) * 0.6
+            if Library.Unloaded or not Fable.Shown(chip) then return end
+            local wave = 0.5 - 0.5 * math.cos((tick() - t0) * math.pi * 2 / 1.2)
+            chipLabel.TextTransparency = wave * 0.6
+            chipStroke.Transparency = wave * 0.55
         end)
         table.insert(Library.Signals, pulseConn)
         -- Defer so the click that started listening is not taken as the new key.
@@ -6157,28 +6524,47 @@ end
 -- ==== 13_notify.lua ====
 -------------------------------------------------------------------------------------------------------
 -- Notifications
+-- Toasts slide in from the screen edge while fading and scaling up, drain a purple gradient bar,
+-- then slide back out; the toasts around them close the gap smoothly instead of jumping.
 -------------------------------------------------------------------------------------------------------
 local NOTIFY_W = 300
+local NOTIFY_GAP = 8
 
 local notifyStack = Box({
     Name = "Stack",
     AnchorPoint = Vector2.new(1, 1),
-    Position = UDim2.new(1, -18, 1, -18),
+    Position = UDim2.new(1, -18, 1, -18 + NOTIFY_GAP),
     Size = UDim2.fromOffset(NOTIFY_W, 0),
     AutomaticSize = Enum.AutomaticSize.Y,
     Parent = Fable.NotifyLayer,
 })
-local notifyLayout = List(notifyStack, 8)
+-- Spacing lives inside each toast's holder (bottom padding) so a closing toast can fold its gap away.
+local notifyLayout = List(notifyStack, 0)
 notifyLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
 Fable.NotifyStack = notifyStack
+
+-- Progress bars of live toasts, repainted by one theme refresher.
+local liveBars = setmetatable({}, { __mode = "k" })
+local function paintBar(gradient)
+    gradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd"))
+end
+Theme.OnRefresh(function()
+    for gradient in pairs(liveBars) do
+        if gradient.Parent then paintBar(gradient) end
+    end
+end)
 
 function Library:SetNotifySide(side)
     self.NotifySide = side == "Left" and "Left" or "Right"
     local left = self.NotifySide == "Left"
     notifyStack.AnchorPoint = Vector2.new(left and 0 or 1, 1)
-    notifyStack.Position = left and UDim2.new(0, 18, 1, -18) or UDim2.new(1, -18, 1, -18)
+    notifyStack.Position = left and UDim2.new(0, 18, 1, -18 + NOTIFY_GAP) or UDim2.new(1, -18, 1, -18 + NOTIFY_GAP)
     notifyLayout.HorizontalAlignment = left and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Right
 end
+
+local ENTER = TweenInfo.new(0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local EXIT = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
+local FOLD = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 -- Library:Notify("text", seconds) or Library:Notify({ Title, Description, Time, SoundId })
 -- Time may also be an Instance: the toast stays until that instance is destroyed.
@@ -6198,19 +6584,23 @@ function Library:Notify(a, b)
 
     local holder = Box({ Size = UDim2.fromOffset(NOTIFY_W, 0), AutomaticSize = Enum.AutomaticSize.Y, ClipsDescendants = false, Parent = notifyStack })
     holder.LayoutOrder = -math.floor(os.clock() * 1000)
-    local card = Create("Frame", {
+    Padding(holder, 0, 0, NOTIFY_GAP, 0)
+    local away = self.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
+    local card = Fable.FadeGroup({
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
-        Position = UDim2.fromOffset(self.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30, 0),
+        Position = UDim2.fromOffset(away, 0),
         BorderSizePixel = 0,
         Parent = holder,
     })
     Theme.Bind(card, { BackgroundColor3 = "Surface" })
-    Corner(card, 8)
-    Stroke(card, "Border")
-    Fable.TrackShadow(card, Fable.NotifyLayer, 18, 0)
+    Corner(card, 10)
+    Fable.InnerStroke(Stroke(card, "Border"))
+    local popScale = Create("UIScale", { Scale = 0.96, Parent = card })
+    local shadow = Fable.TrackShadow(card, Fable.NotifyLayer, 18, 0)
+    local canFade = card:IsA("CanvasGroup")
     local body = Box({ Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = card })
-    Padding(body, 12, 14, 14, 14)
+    Padding(body, 12, 14, 16, 14)
     List(body, 3)
 
     if title then
@@ -6229,16 +6619,28 @@ function Library:Notify(a, b)
         })
     end
 
-    local progress = Create("Frame", {
+    -- Time bar: a faint track with the purple gradient draining across it.
+    local track = Create("Frame", {
+        Name = "ProgressTrack",
         AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, 9, 1, 0),
-        Size = UDim2.new(1, -18, 0, 2),
+        Position = UDim2.new(0, 14, 1, -7),
+        Size = UDim2.new(1, -28, 0, 3),
         BorderSizePixel = 0,
         Parent = card,
     })
-    Theme.Bind(progress, { BackgroundColor3 = "Accent" })
-    progress.BackgroundTransparency = 0.3
-    progress.Name = "Progress"
+    Theme.Bind(track, { BackgroundColor3 = "SliderTrack" })
+    Corner(track, 2)
+    local progress = Create("Frame", {
+        Name = "Progress",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        Parent = track,
+    })
+    Corner(progress, 2)
+    local barGradient = Create("UIGradient", { Parent = progress })
+    paintBar(barGradient)
+    liveBars[barGradient] = true
 
     if info.SoundId then
         pcall(function()
@@ -6253,19 +6655,52 @@ function Library:Notify(a, b)
     function notification:Destroy()
         if closed then return end
         closed = true
-        local away = Library.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
-        local tween = Tween(card, { Position = UDim2.fromOffset(away, 0) }, "Base")
-        tween.Completed:Connect(function() holder:Destroy() end)
+        if holder.Parent == nil or Library.Unloaded then
+            if holder.Parent then holder:Destroy() end
+            return
+        end
+        -- Slide out and fade, then fold the toast's height (and its gap) so the stack glides together.
+        local out = Library.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
+        Tween(card, { Position = UDim2.fromOffset(out, 0) }, EXIT)
+        Tween(popScale, { Scale = 0.96 }, EXIT)
+        if canFade then Tween(card, { GroupTransparency = 1 }, EXIT) end
+        if shadow and shadow.Parent then
+            Theme.Unbind(shadow, "ImageTransparency")
+            Tween(shadow, { ImageTransparency = 1 }, EXIT)
+        end
+        task.delay(0.14, function()
+            if holder.Parent == nil then return end
+            local height = math.floor(holder.AbsoluteSize.Y / Library.DPIScale + 0.5)
+            holder.AutomaticSize = Enum.AutomaticSize.None
+            holder.Size = UDim2.fromOffset(NOTIFY_W, height)
+            holder.ClipsDescendants = true
+            Tween(holder, { Size = UDim2.fromOffset(NOTIFY_W, 0) }, FOLD)
+        end)
+        task.delay(0.36, function()
+            liveBars[barGradient] = nil
+            if holder.Parent then holder:Destroy() end
+        end)
     end
     notification.Close = notification.Destroy
 
-    Tween(card, { Position = UDim2.new() }, "Slow")
+    -- Enter: from off-screen at the side, fading in and scaling 0.96 -> 1.
+    if canFade then card.GroupTransparency = 1 Tween(card, { GroupTransparency = 0 }, ENTER) end
+    if shadow then
+        Theme.Unbind(shadow, "ImageTransparency")
+        shadow.ImageTransparency = 1
+        Tween(shadow, { ImageTransparency = Theme.Get("ShadowTransparency") }, ENTER)
+        task.delay(ENTER.Time, function()
+            if not closed and shadow.Parent then Theme.Bind(shadow, { ImageTransparency = "ShadowTransparency" }) end
+        end)
+    end
+    Tween(card, { Position = UDim2.new() }, ENTER)
+    Tween(popScale, { Scale = 1 }, ENTER)
     if typeof(duration) == "Instance" then
-        progress.Visible = false
+        track.Visible = false
         duration.Destroying:Connect(function() notification:Destroy() end)
     else
         duration = tonumber(duration) or 5
-        Tween(progress, { Size = UDim2.new(0, 0, 0, 2) }, TweenInfo.new(duration, Enum.EasingStyle.Linear))
+        Tween(progress, { Size = UDim2.fromScale(0, 1) }, TweenInfo.new(duration, Enum.EasingStyle.Linear))
         task.delay(duration, function() notification:Destroy() end)
     end
     return notification
