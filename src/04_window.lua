@@ -70,24 +70,28 @@ end
 -- edge, and every text label in the sidebar starts at 52 px. The brand block and the page header are
 -- the same height, so their hairlines meet in one line across the whole window. The sidebar's visible
 -- width is 207 px (its last pixel is the divider), and everything centred in it is laid out on that.
-local SIDEBAR_WIDTH = 208
-local SIDE_W = SIDEBAR_WIDTH - 1
-local HEADER_HEIGHT = 80
-local PROFILE_HEIGHT = 64
-local MARK = 30
-local TEXT_X = 52
-local DISCORD_TEXT = "discord.gg/fablehub"
-local MIN_SIZE = Vector2.new(640, 400)
-
--- The Fable wordmark (a trimmed 640x139 PNG). Fetched once into the executor's workspace and loaded
--- with getcustomasset; Fable.LogoAsset caches the resulting content id for every later use.
-local LOGO_URL = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/assets/fable-logo.png"
-local LOGO_PATH = "FableUI/assets/fable-logo.png"
--- 149 x 32 keeps the 640x139 aspect (Fit trims under a pixel) and leaves exactly 29 px on both sides.
-local LOGO_WIDTH = 149
-local LOGO_HEIGHT = 32
--- Brand block: 14 px padding, logo, 6 px gap, the 14 px discord line, 14 px padding = 80 px.
-local BRAND_PAD, BRAND_GAP, BRAND_LINE = 14, 6, 14
+-- Layout constants live in one table: the library is a single chunk and Luau caps it at 200 locals.
+local WC = {
+    SIDEBAR_WIDTH = 208,
+    SIDE_W = 207,
+    HEADER_HEIGHT = 80,
+    PROFILE_HEIGHT = 64,
+    MARK = 30,
+    TEXT_X = 52,
+    DISCORD_TEXT = "discord.gg/fablehub",
+    MIN_SIZE = Vector2.new(640, 400),
+    -- The Fable wordmark (a trimmed 640x139 PNG). Fetched once into the executor's workspace and loaded
+    -- with getcustomasset; Fable.LogoAsset caches the resulting content id for every later use.
+    LOGO_URL = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/assets/fable-logo.png",
+    LOGO_PATH = "FableUI/assets/fable-logo.png",
+    -- 149 x 32 keeps the 640x139 aspect (Fit trims under a pixel) and leaves exactly 29 px on both sides.
+    LOGO_WIDTH = 149,
+    LOGO_HEIGHT = 32,
+    -- Brand block: 14 px padding, logo, 6 px gap, the 14 px discord line, 14 px padding = 80 px.
+    BRAND_PAD = 14,
+    BRAND_GAP = 6,
+    BRAND_LINE = 14,
+}
 
 local function customAsset()
     if typeof(getcustomasset) == "function" then return getcustomasset end
@@ -104,7 +108,7 @@ end
 
 function Fable.LogoCached()
     if not customAsset() or typeof(isfile) ~= "function" then return false end
-    local ok, exists = pcall(isfile, LOGO_PATH)
+    local ok, exists = pcall(isfile, WC.LOGO_PATH)
     return ok and exists == true
 end
 
@@ -116,9 +120,9 @@ function Fable.FetchLogo()
     if not toAsset or typeof(writefile) ~= "function" then return nil end
     local ok, asset = pcall(function()
         local cached = false
-        if typeof(isfile) == "function" then cached = isfile(LOGO_PATH) end
+        if typeof(isfile) == "function" then cached = isfile(WC.LOGO_PATH) end
         if not cached then
-            local data = game:HttpGet(LOGO_URL)
+            local data = game:HttpGet(WC.LOGO_URL)
             if typeof(data) ~= "string" or #data < 64 or string.sub(data, 2, 4) ~= "PNG" then
                 error("logo download did not return a PNG")
             end
@@ -127,9 +131,9 @@ function Fable.FetchLogo()
                     if typeof(isfolder) ~= "function" or not isfolder(folder) then pcall(makefolder, folder) end
                 end
             end
-            writefile(LOGO_PATH, data)
+            writefile(WC.LOGO_PATH, data)
         end
-        return toAsset(LOGO_PATH)
+        return toAsset(WC.LOGO_PATH)
     end)
     if ok and typeof(asset) == "string" and asset ~= "" then
         Fable.LogoAsset = asset
@@ -159,7 +163,7 @@ function Library:CreateWindow(info)
         Brand = info.Brand,
         Discord = info.Discord,
     }
-    if Window.Discord == nil then Window.Discord = DISCORD_TEXT end
+    if Window.Discord == nil then Window.Discord = WC.DISCORD_TEXT end
     self.Window = Window
 
     if info.NotifySide then self.NotifySide = info.NotifySide end
@@ -215,7 +219,7 @@ function Library:CreateWindow(info)
     -- separates it from the content pane. Groupboxes (Surface) then read as the raised layer.
     local sidebar = Create("Frame", {
         Name = "Sidebar",
-        Size = UDim2.new(0, SIDEBAR_WIDTH, 1, 0),
+        Size = UDim2.new(0, WC.SIDEBAR_WIDTH, 1, 0),
         BorderSizePixel = 0,
         BackgroundTransparency = 1,
         Parent = root,
@@ -239,7 +243,7 @@ function Library:CreateWindow(info)
         return value ~= "" and value or nil
     end
 
-    local brand = Box({ Name = "Brand", Size = UDim2.fromOffset(SIDE_W, HEADER_HEIGHT), Parent = sidebar })
+    local brand = Box({ Name = "Brand", Size = UDim2.fromOffset(WC.SIDE_W, WC.HEADER_HEIGHT), Parent = sidebar })
     local brandRule = Create("Frame", {
         Name = "Rule",
         AnchorPoint = Vector2.new(0, 1),
@@ -253,8 +257,8 @@ function Library:CreateWindow(info)
     local logoImage = Create("ImageLabel", {
         Name = "Logo",
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0, BRAND_PAD + LOGO_HEIGHT / 2),
-        Size = UDim2.fromOffset(LOGO_WIDTH, LOGO_HEIGHT),
+        Position = UDim2.new(0.5, 0, 0, WC.BRAND_PAD + WC.LOGO_HEIGHT / 2),
+        Size = UDim2.fromOffset(WC.LOGO_WIDTH, WC.LOGO_HEIGHT),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Image = "",
@@ -265,7 +269,7 @@ function Library:CreateWindow(info)
     local titleLabel = Text({
         Name = "Title",
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0, BRAND_PAD + LOGO_HEIGHT / 2),
+        Position = UDim2.new(0.5, 0, 0, WC.BRAND_PAD + WC.LOGO_HEIGHT / 2),
         Size = UDim2.new(1, -32, 0, 22),
         Text = Window.Title,
         TextSize = 17,
@@ -277,8 +281,8 @@ function Library:CreateWindow(info)
     local brandDiscord = Text({
         Name = "Discord",
         AnchorPoint = Vector2.new(0.5, 0),
-        Position = UDim2.new(0.5, 0, 0, BRAND_PAD + LOGO_HEIGHT + BRAND_GAP),
-        Size = UDim2.new(1, -32, 0, BRAND_LINE),
+        Position = UDim2.new(0.5, 0, 0, WC.BRAND_PAD + WC.LOGO_HEIGHT + WC.BRAND_GAP),
+        Size = UDim2.new(1, -32, 0, WC.BRAND_LINE),
         Text = "",
         TextSize = 11,
         Weight = "Bold",
@@ -292,7 +296,7 @@ function Library:CreateWindow(info)
         local text = discordText()
         brandDiscord.Text = text or ""
         brandDiscord.Visible = text ~= nil
-        local y = text and (BRAND_PAD + LOGO_HEIGHT / 2) or (HEADER_HEIGHT / 2)
+        local y = text and (WC.BRAND_PAD + WC.LOGO_HEIGHT / 2) or (WC.HEADER_HEIGHT / 2)
         logoImage.Position = UDim2.new(0.5, 0, 0, y)
         titleLabel.Position = UDim2.new(0.5, 0, 0, y)
     end
@@ -320,8 +324,8 @@ function Library:CreateWindow(info)
 
     local tabList = Create("ScrollingFrame", {
         Name = "Tabs",
-        Position = UDim2.fromOffset(0, HEADER_HEIGHT),
-        Size = UDim2.new(1, 0, 1, -(HEADER_HEIGHT + PROFILE_HEIGHT)),
+        Position = UDim2.fromOffset(0, WC.HEADER_HEIGHT),
+        Size = UDim2.new(1, 0, 1, -(WC.HEADER_HEIGHT + WC.PROFILE_HEIGHT)),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ScrollBarThickness = 0,
@@ -336,14 +340,14 @@ function Library:CreateWindow(info)
     -- the game's name, and the discord line under it. A name too long for the row glides slowly to its
     -- end and back, pausing at each end, clipped with soft fades at the edges, so it never reads as
     -- cut off. Hovering the name shows it in full (plus the script's Footer text, when there is one).
-    local NAME_W = SIDE_W - TEXT_X - 14
+    local NAME_W = WC.SIDE_W - WC.TEXT_X - 14
     local NAME_H = 18
     local FADE_W = 14
     local profile = Box({
         Name = "Profile",
         AnchorPoint = Vector2.new(0, 1),
         Position = UDim2.fromScale(0, 1),
-        Size = UDim2.fromOffset(SIDE_W, PROFILE_HEIGHT),
+        Size = UDim2.fromOffset(WC.SIDE_W, WC.PROFILE_HEIGHT),
         Parent = sidebar,
     })
     local profileRule = Create("Frame", { Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0, Parent = profile })
@@ -351,8 +355,8 @@ function Library:CreateWindow(info)
     local avatar = Create("ImageLabel", {
         Name = "GameIcon",
         AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 29 - MARK / 2, 0.5, 0),
-        Size = UDim2.fromOffset(MARK, MARK),
+        Position = UDim2.new(0, 29 - WC.MARK / 2, 0.5, 0),
+        Size = UDim2.fromOffset(WC.MARK, WC.MARK),
         BorderSizePixel = 0,
         Image = "",
         ScaleType = Enum.ScaleType.Crop,
@@ -381,7 +385,7 @@ function Library:CreateWindow(info)
 
     local nameClip = Box({
         Name = "GameNameClip",
-        Position = UDim2.new(0, TEXT_X, 0.5, -17),
+        Position = UDim2.new(0, WC.TEXT_X, 0.5, -17),
         Size = UDim2.fromOffset(NAME_W, NAME_H),
         ClipsDescendants = true,
         Parent = profile,
@@ -416,7 +420,7 @@ function Library:CreateWindow(info)
 
     local footerLabel = Text({
         Name = "Discord",
-        Position = UDim2.new(0, TEXT_X, 0.5, 2),
+        Position = UDim2.new(0, WC.TEXT_X, 0.5, 2),
         Size = UDim2.fromOffset(NAME_W, 14),
         Text = "",
         TextSize = 11,
@@ -430,8 +434,8 @@ function Library:CreateWindow(info)
     local marquee = { Overflow = 0, Elapsed = 0, X = 0 }
     -- Places the name, the fades and the discord line; one line is vertically centred on the icon.
     local function layoutFooter()
-        local left = showIcon and TEXT_X or 16
-        local width = SIDE_W - left - 14
+        local left = showIcon and WC.TEXT_X or 16
+        local width = WC.SIDE_W - left - 14
         local text = discordText()
         footerLabel.Text = text or ""
         footerLabel.Visible = text ~= nil
@@ -508,12 +512,12 @@ function Library:CreateWindow(info)
     -- Content pane ----------------------------------------------------------------------------------
     local content = Box({
         Name = "Content",
-        Position = UDim2.fromOffset(SIDEBAR_WIDTH, 0),
-        Size = UDim2.new(1, -SIDEBAR_WIDTH, 1, 0),
+        Position = UDim2.fromOffset(WC.SIDEBAR_WIDTH, 0),
+        Size = UDim2.new(1, -WC.SIDEBAR_WIDTH, 1, 0),
         Parent = root,
     })
 
-    local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, HEADER_HEIGHT), Parent = content })
+    local header = Box({ Name = "Header", Size = UDim2.new(1, 0, 0, WC.HEADER_HEIGHT), Parent = content })
     -- Same 16 px inset as the page padding, so the title lines up with the groupboxes below it.
     Padding(header, 0, 16, 0, 16)
     local headerRule = Create("Frame", {
@@ -562,7 +566,8 @@ function Library:CreateWindow(info)
         Parent = controls,
     })
     Corner(closeButton, 7)
-    local closeStroke = Stroke(closeButton, "Border", 1, 1)
+    -- Same fill, hairline and radius as the search field beside it, so the two read as one set.
+    local closeStroke = Stroke(closeButton, "Border")
     local minimiseBar = Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
@@ -573,17 +578,17 @@ function Library:CreateWindow(info)
     Corner(minimiseBar, 1)
     Theme.Bind(minimiseBar, { BackgroundColor3 = "TextMuted" })
     local closeHit = Hitbox(closeButton)
-    U.HoverFill(closeButton, closeHit, { "Background", "Elevated", "Hover" })
-    -- Hover: the hairline fades in and the bar brightens and stretches; press: the button sinks.
+    U.HoverFill(closeButton, closeHit, { "Elevated", "Hover", "Pressed" })
+    -- Hover: the fill lifts, the hairline brightens and the bar brightens and stretches; press: it sinks.
     local closeScale = Create("UIScale", { Scale = 1, Parent = closeButton })
     local PRESS = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
     closeHit.MouseEnter:Connect(function()
-        Tween(closeStroke, { Transparency = 0 }, "Fast")
+        Fable.TweenToken(closeStroke, "Color", "BorderStrong")
         Fable.TweenToken(minimiseBar, "BackgroundColor3", "Text")
         Tween(minimiseBar, { Size = UDim2.fromOffset(12, 2) }, "Fast")
     end)
     closeHit.MouseLeave:Connect(function()
-        Tween(closeStroke, { Transparency = 1 }, "Fast")
+        Fable.TweenToken(closeStroke, "Color", "Border")
         Fable.TweenToken(minimiseBar, "BackgroundColor3", "TextMuted")
         Tween(minimiseBar, { Size = UDim2.fromOffset(10, 2) }, "Fast")
         Tween(closeScale, { Scale = 1 }, PRESS)
@@ -665,8 +670,8 @@ function Library:CreateWindow(info)
 
     local pages = Box({
         Name = "Pages",
-        Position = UDim2.fromOffset(0, HEADER_HEIGHT),
-        Size = UDim2.new(1, 0, 1, -HEADER_HEIGHT),
+        Position = UDim2.fromOffset(0, WC.HEADER_HEIGHT),
+        Size = UDim2.new(1, 0, 1, -WC.HEADER_HEIGHT),
         ClipsDescendants = true,
         Parent = content,
     })
@@ -736,8 +741,8 @@ function Library:CreateWindow(info)
         U.Connect(UserInputService.InputChanged, function(input)
             if not resizing or not U.IsMove(input) then return end
             local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / Library.DPIScale
-            local w = math.max(MIN_SIZE.X, startSize.X + delta.X)
-            local h = math.max(MIN_SIZE.Y, startSize.Y + delta.Y)
+            local w = math.max(WC.MIN_SIZE.X, startSize.X + delta.X)
+            local h = math.max(WC.MIN_SIZE.Y, startSize.Y + delta.Y)
             root.Size = UDim2.fromOffset(math.floor(w), math.floor(h))
         end)
         U.Connect(UserInputService.InputEnded, function(input)
