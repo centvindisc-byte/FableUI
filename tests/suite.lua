@@ -731,6 +731,230 @@ test("window open/close motion settles exactly at rest", function()
     eq(W.Root.BackgroundTransparency, 0, "window fill opaque again")
 end)
 
+-- Walks every GuiObject under the ScreenGui and fails on anything visible and opaque that floats where
+-- nothing should be: outside the window (apart from the surfaces meant to float), under Roblox's top bar,
+-- spanning the screen like a strip, or a cover / morph capsule left behind after its animation.
+-- Rectangles honour UIPadding and clipping ancestors (the mock's own geometry ignores padding).
+local function strayCheck(label)
+    local L, F = lib(), S.F
+    -- The mock fires AbsolutePosition signals only when relayout sees a change, and its tweens jump
+    -- straight to their goal, so a motion that ends where it started never re-syncs the shadow. Roblox
+    -- lays out every frame of the motion; a 1 px nudge and back stands in for that.
+    local rest = L.Window.Root.Position
+    L.Window.Root.Position = rest + UDim2.fromOffset(1, 1)
+    M.relayout()
+    L.Window.Root.Position = rest
+    M.relayout()
+    local viewport = workspace.CurrentCamera.ViewportSize
+    local inset = F.TopInset()
+    local root = L.Window.Root
+    local rects = {}
+    local function rectOf(obj)
+        if rects[obj] then return rects[obj] end
+        local parent = obj.Parent
+        local px, py, pw, ph = 0, 0, viewport.X, viewport.Y
+        local cx0, cy0, cx1, cy1 = -1e9, -1e9, 1e9, 1e9
+        if parent and parent:IsA("GuiObject") then
+            local pr = rectOf(parent)
+            px, py, pw, ph = pr.x, pr.y, pr.w, pr.h
+            cx0, cy0, cx1, cy1 = pr.cx0, pr.cy0, pr.cx1, pr.cy1
+            if parent.ClipsDescendants or parent:IsA("ScrollingFrame") then
+                cx0, cy0 = math.max(cx0, pr.x), math.max(cy0, pr.y)
+                cx1, cy1 = math.min(cx1, pr.x + pr.w), math.min(cy1, pr.y + pr.h)
+            end
+            if parent:IsA("ScrollingFrame") then
+                px, py = px - parent.CanvasPosition.X, py - parent.CanvasPosition.Y
+            end
+            local pad = parent:FindFirstChildOfClass("UIPadding")
+            if pad then
+                px, py = px + pad.PaddingLeft.Offset, py + pad.PaddingTop.Offset
+                pw = pw - pad.PaddingLeft.Offset - pad.PaddingRight.Offset
+                ph = ph - pad.PaddingTop.Offset - pad.PaddingBottom.Offset
+            end
+        elseif parent and parent:IsA("LayerCollector") == false then
+            local _, _, w, h = M.absRect(obj)
+            px, py, pw, ph = 0, 0, w, h
+        end
+        local size, pos, anchor = obj.Size, obj.Position, obj.AnchorPoint
+        local w = pw * size.X.Scale + size.X.Offset
+        local h = ph * size.Y.Scale + size.Y.Offset
+        local x = px + pw * pos.X.Scale + pos.X.Offset - anchor.X * w
+        local y = py + ph * pos.Y.Scale + pos.Y.Offset - anchor.Y * h
+        local r = { x = x, y = y, w = w, h = h, cx0 = cx0, cy0 = cy0, cx1 = cx1, cy1 = cy1 }
+        rects[obj] = r
+        return r
+    end
+    local function visibleRect(obj)
+        local r = rectOf(obj)
+        local x0, y0 = math.max(r.x, r.cx0), math.max(r.y, r.cy0)
+        local x1, y1 = math.min(r.x + r.w, r.cx1), math.min(r.y + r.h, r.cy1)
+        if x1 - x0 < 0.5 or y1 - y0 < 0.5 then return nil end
+        return x0, y0, x1, y1
+    end
+    local function opaque(g)
+        local cls = M.classOf(g)
+        if cls == "CanvasGroup" and g.GroupTransparency >= 0.99 then return false end
+        if g.BackgroundTransparency < 0.99 then return true end
+        if (cls == "ImageLabel" or cls == "ImageButton") and g.Image ~= "" and g.ImageTransparency < 0.99 then return true end
+        return false
+    end
+    local function under(g, ancestor) return g == ancestor or g:IsDescendantOf(ancestor) end
+    -- Nothing that grouped transparency hides (a faded CanvasGroup) is drawn.
+    local function hiddenByGroup(g)
+        local node = g.Parent
+        while node and node:IsA("GuiObject") do
+            if node:IsA("CanvasGroup") and node.GroupTransparency >= 0.99 then return true end
+            node = node.Parent
+        end
+        return false
+    end
+    local rr = rectOf(root)
+    local windowShadow = F.Shadows[root]
+    local problems = {}
+    local function bad(g, why, x0, y0, x1, y1)
+        table.insert(problems, string.format("%s %s [%d,%d .. %d,%d]: %s", M.classOf(g), M.fullName(g), x0, y0, x1, y1, why))
+    end
+    for _, g in ipairs(M.find(L.ScreenGui, function(c) return c:IsA("GuiObject") end)) do
+        if M.isShown(g) and opaque(g) and not hiddenByGroup(g) then
+            local x0, y0, x1, y1 = visibleRect(g)
+            if x0 then
+                if x1 - x0 >= viewport.X * 0.8 then bad(g, "spans the screen", x0, y0, x1, y1) end
+                if under(g, F.WindowLayer) then
+                    if under(g, root) then
+                        if x0 < rr.x - 1 or y0 < rr.y - 1 or x1 > rr.x + rr.w + 1 or y1 > rr.y + rr.h + 1 then
+                            bad(g, "outside the window", x0, y0, x1, y1)
+                        end
+                    elseif g == windowShadow then
+                        -- The window's shadow hugs it: at most 20 px of it above the window, 30 at the sides.
+                        if y0 < rr.y - 21 or x0 < rr.x - 31 or x1 > rr.x + rr.w + 31 then
+                            bad(g, "window shadow reaches too far out", x0, y0, x1, y1)
+                        end
+                    elseif under(g, L.Window.Pill) then
+                        if not L.Window.Minimized then bad(g, "pill shown while the window is open", x0, y0, x1, y1) end
+                        if g.Name ~= "ImageLabel" and y0 < inset then bad(g, "pill under the top bar", x0, y0, x1, y1) end
+                    else
+                        bad(g, "stray surface in the window layer (a morph capsule left behind?)", x0, y0, x1, y1)
+                    end
+                elseif under(g, F.OverlayLayer) or under(g, F.NotifyLayer) then
+                    -- Floating surfaces (watermark, keybind list, popups, tooltip, toasts) stay below the
+                    -- top bar; only their soft shadows may reach into it.
+                    local isShadow = M.classOf(g) == "ImageLabel" and g.ScaleType == Enum.ScaleType.Slice
+                    if not isShadow and y0 < inset - 0.5 then bad(g, "under Roblox's top bar", x0, y0, x1, y1) end
+                    if isShadow and y1 <= inset then bad(g, "shadow entirely under the top bar", x0, y0, x1, y1) end
+                else
+                    bad(g, "outside every layer", x0, y0, x1, y1)
+                end
+            end
+        end
+        -- Covers rest hidden once their fade is over.
+        if g.Name == "Veil" and M.isShown(g) and g.BackgroundTransparency < 0.99 then
+            bad(g, "veil left covering its box", 0, 0, 0, 0)
+        end
+    end
+    check(F.WindowLayer:FindFirstChild("FableMorph") == nil, "%s: morph capsule left in the window layer", label)
+    for _, child in ipairs(root:GetChildren()) do
+        if child:IsA("GuiObject") then
+            check(math.abs(child.Position.Y.Offset) < 5000, "%s: %s still moved out of view", label, child.Name)
+        end
+    end
+    if windowShadow then
+        eq(windowShadow.Visible, root.Visible, label .. ": window shadow visibility follows the window")
+    end
+    check(#problems == 0, "%s: %d stray surface(s):\n  %s", label, #problems, table.concat(problems, "\n  "))
+end
+
+-- Advances frame by frame with a layout pass each frame, as Roblox does, so trackers driven by
+-- AbsolutePosition / AbsoluteSize signals (the window shadow) follow every step of a motion.
+local function settle(seconds)
+    local frames = math.max(1, math.floor(seconds * 60 + 0.5))
+    for _ = 1, frames do
+        M.advance(1 / 60)
+        M.relayout()
+    end
+end
+
+test("no stray or leftover surfaces around the window (open, tabs, popups, minimise, toggle)", function()
+    local L, F = lib(), S.F
+    local W = L.Window
+    check(F.TopInset() > 0, "the mock reports a top bar inset")
+    settle(0.6)
+    strayCheck("open")
+    -- The tooltip hugs its text instead of keeping Roblox's default 100 x 100 frame size.
+    eq(F.Tooltip.Frame.Size, UDim2.fromOffset(0, 0), "tooltip base size")
+    for _, tab in ipairs(W.TabOrder) do
+        W:SelectTab(tab.Name)
+        settle(0.5)
+        strayCheck("tab " .. tab.Name)
+    end
+    -- Popups: a dropdown list, a colour picker and a key picker's mode menu, open and then closed.
+    local dd = L.Options.TimeOfDay
+    reveal(dd)
+    M.click(hitOf(dd.Field))
+    settle(0.3)
+    check(popupPanel(), "dropdown opened")
+    strayCheck("dropdown open")
+    M.click(hitOf(dd.Field))
+    settle(0.3)
+    strayCheck("dropdown closed")
+    local label = L.Options.FogColor.Parent
+    reveal(label)
+    M.click(hitOf(label._strip:FindFirstChild("ColorPicker")))
+    settle(0.3)
+    check(popupPanel(), "colour picker opened")
+    strayCheck("colour picker open")
+    S.F.Popup.Close()
+    settle(0.3)
+    strayCheck("colour picker closed")
+    local toggle = L.Toggles.Speed
+    reveal(toggle)
+    M.rightClick(hitOf(toggle._strip:FindFirstChild("KeyPicker")))
+    settle(0.3)
+    check(popupPanel(), "mode menu opened")
+    strayCheck("mode menu open")
+    S.F.Popup.Close()
+    settle(0.3)
+    strayCheck("mode menu closed")
+    -- A tooltip.
+    local hit = W._PillHit
+    local minimiseHit
+    for _, b in ipairs(M.find(W.Root, function(_, cls) return cls == "TextButton" end)) do
+        if b.Parent.Size.X.Offset == 30 and b.Parent.Size.Y.Offset == 30 then minimiseHit = b end
+    end
+    if minimiseHit then
+        M.hover(minimiseHit)
+        settle(0.5)
+        check(F.Tooltip.Frame.Visible, "minimise tooltip shows")
+        strayCheck("tooltip")
+        M.leave(minimiseHit)
+        settle(0.1)
+    end
+    -- Minimise, drag the pill to the very top of the screen, restore.
+    W:Minimize()
+    settle(0.8)
+    strayCheck("minimised")
+    local x, y = M.center(W._PillHit)
+    M.drag(W._PillHit, x, y, x, 0, 4)
+    settle(0.3)
+    strayCheck("pill dragged to the top")
+    W:Restore()
+    settle(0.8)
+    strayCheck("restored")
+    check(not hit.Parent or not M.isShown(hit), "pill gone after restore")
+    -- Menu key: close and open again, then a quick close/open/close/open burst.
+    L:Toggle(false)
+    settle(0.6)
+    strayCheck("closed")
+    L:Toggle(true)
+    settle(0.6)
+    strayCheck("reopened")
+    L:Toggle(false) settle(0.03) L:Toggle(true) settle(0.02) L:Toggle(false) settle(0.04) L:Toggle(true)
+    settle(0.8)
+    strayCheck("after a toggle burst")
+    W:Minimize() settle(0.05) W:Restore() settle(0.05) W:Minimize() settle(0.02) W:Restore()
+    settle(1)
+    strayCheck("after a minimise burst")
+end)
+
 test("notifications", function()
     local L = lib()
     local note = check(L:Notify({ Title = "Hello", Description = "World", Time = 2 }), "Notify returned nothing")

@@ -78,6 +78,26 @@ function Fable.GuiInset()
     return Vector2.new(0, 0)
 end
 
+-- Roblox's top bar (menu, chat and backpack buttons) covers the top of the screen, and this ScreenGui
+-- draws over it. The floating layer (watermark, keybind list, popups, tooltips) starts just below the
+-- bar, so a dark chip or panel never lands on top of Roblox's own buttons as a black strip. Every
+-- placement in that layer goes through Fable.ToOverlay, so nothing else changes. Re-fitted whenever
+-- the menu is shown, in case a game hides or shows the top bar.
+function Fable.TopInset()
+    return math.max(0, math.floor(Fable.GuiInset().Y + 0.5))
+end
+
+function Fable.FitOverlay()
+    local top = Fable.TopInset()
+    local layer = Fable.OverlayLayer
+    if layer.Position.Y.Offset ~= top then
+        layer.Position = UDim2.fromOffset(0, top)
+        layer.Size = UDim2.new(1, 0, 1, -top)
+    end
+    return top
+end
+Fable.FitOverlay()
+
 -- Screen point of a pointer input, in the same space as AbsolutePosition.
 function Fable.PointerPoint(input)
     if input and input.UserInputType == Enum.UserInputType.Touch then
@@ -131,6 +151,9 @@ end
 do
     local frame = Fable.FadeGroup({
         Name = "Tooltip",
+        -- Sized by its text alone: without an explicit zero size the frame keeps Roblox's default
+        -- 100 x 100 as a minimum and every tip shows as a large dark square.
+        Size = UDim2.fromOffset(0, 0),
         AutomaticSize = Enum.AutomaticSize.XY,
         BorderSizePixel = 0,
         Visible = false,

@@ -11,9 +11,11 @@ Fable.Container = Container
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the
 -- surface, and follows its on-screen rectangle.
+-- drop (default 4) moves the shadow down by that many pixels, so less of it shows above the surface.
 Fable.Shadows = setmetatable({}, { __mode = "k" })
-function Fable.TrackShadow(target, layer, spread, zindex)
+function Fable.TrackShadow(target, layer, spread, zindex, drop)
     spread = spread or 18
+    drop = drop or 4
     -- One shadow per surface: a second call (a panel that already got one from Fable.Panel) reuses it.
     local existing = Fable.Shadows[target]
     if existing and existing.Parent then return existing end
@@ -27,7 +29,7 @@ function Fable.TrackShadow(target, layer, spread, zindex)
         local scale = Library.DPIScale
         local pos = (target.AbsolutePosition - layer.AbsolutePosition) / scale
         local size = target.AbsoluteSize / scale
-        shadow.Position = UDim2.fromOffset(math.floor(pos.X - spread + 0.5), math.floor(pos.Y - spread + 4.5))
+        shadow.Position = UDim2.fromOffset(math.floor(pos.X - spread + 0.5), math.floor(pos.Y - spread + drop + 0.5))
         shadow.Size = UDim2.fromOffset(math.floor(size.X + spread * 2 + 0.5), math.floor(size.Y + spread * 2 + 0.5))
         local shown = target.Visible and size.X > 0 and size.Y > 0
         local parent = target.Parent

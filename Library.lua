@@ -735,6 +735,26 @@ function Fable.GuiInset()
     return Vector2.new(0, 0)
 end
 
+-- Roblox's top bar (menu, chat and backpack buttons) covers the top of the screen, and this ScreenGui
+-- draws over it. The floating layer (watermark, keybind list, popups, tooltips) starts just below the
+-- bar, so a dark chip or panel never lands on top of Roblox's own buttons as a black strip. Every
+-- placement in that layer goes through Fable.ToOverlay, so nothing else changes. Re-fitted whenever
+-- the menu is shown, in case a game hides or shows the top bar.
+function Fable.TopInset()
+    return math.max(0, math.floor(Fable.GuiInset().Y + 0.5))
+end
+
+function Fable.FitOverlay()
+    local top = Fable.TopInset()
+    local layer = Fable.OverlayLayer
+    if layer.Position.Y.Offset ~= top then
+        layer.Position = UDim2.fromOffset(0, top)
+        layer.Size = UDim2.new(1, 0, 1, -top)
+    end
+    return top
+end
+Fable.FitOverlay()
+
 -- Screen point of a pointer input, in the same space as AbsolutePosition.
 function Fable.PointerPoint(input)
     if input and input.UserInputType == Enum.UserInputType.Touch then
@@ -788,6 +808,9 @@ end
 do
     local frame = Fable.FadeGroup({
         Name = "Tooltip",
+        -- Sized by its text alone: without an explicit zero size the frame keeps Roblox's default
+        -- 100 x 100 as a minimum and every tip shows as a large dark square.
+        Size = UDim2.fromOffset(0, 0),
         AutomaticSize = Enum.AutomaticSize.XY,
         BorderSizePixel = 0,
         Visible = false,
@@ -1130,6 +1153,9 @@ local WC = {
     BRAND_PAD = 14,
     BRAND_GAP = 6,
     BRAND_LINE = 14,
+    -- Window shadow: 30 px spread, dropped 10 px, so only a faint 20 px of it shows above the header.
+    SHADOW_SPREAD = 30,
+    SHADOW_DROP = 10,
 }
 
 local function customAsset()
@@ -1235,8 +1261,9 @@ function Library:CreateWindow(info)
     local rootCorner = Corner(root, radius)
     local rootStroke = Stroke(root, "Border")
     -- The shadow lives behind the window as a sibling in the window layer (a child would draw over the
-    -- window's own fill) and follows its position, size, scale and visibility.
-    local rootShadow = Fable.TrackShadow(root, Fable.WindowLayer, 34, 0)
+    -- window's own fill) and follows its position, size, scale and visibility. It falls mostly below
+    -- the window, so the top edge reads clean instead of carrying a dark band.
+    local rootShadow = Fable.TrackShadow(root, Fable.WindowLayer, WC.SHADOW_SPREAD, 0, WC.SHADOW_DROP)
     local popScale = Create("UIScale", { Scale = 1, Parent = root })
 
     if info.Position then
@@ -1250,7 +1277,13 @@ function Library:CreateWindow(info)
         end
         viewport = viewport / self.DPIScale
         local w, h = size.X.Offset, size.Y.Offset
-        root.Position = UDim2.fromOffset(math.floor((viewport.X - w) / 2), math.floor((viewport.Y - h) / 2))
+        -- Centred on the screen, but never with its header under Roblox's top bar: when centring would
+        -- reach into the bar, the window is centred in the space below it instead (or pinned just under
+        -- it on a screen too short for the whole window), so the header and its drag handle stay usable.
+        local top = math.ceil(Fable.TopInset() / self.DPIScale)
+        local y = math.floor((viewport.Y - h) / 2)
+        if y < top + 8 then y = top + math.max(0, math.floor((viewport.Y - top - h) / 2)) end
+        root.Position = UDim2.fromOffset(math.floor((viewport.X - w) / 2), y)
     end
 
     -- Sidebar ---------------------------------------------------------------------------------------
@@ -2147,13 +2180,15 @@ function Library:CreateWindow(info)
         return viewport / Library.DPIScale
     end
 
-    -- Keeps the pill fully on screen, 8 px from every edge.
+    -- Keeps the pill fully on screen, 8 px from every edge and 8 px below Roblox's top bar, so the dark
+    -- capsule never sits on (or under) the bar's buttons.
     local function clampPill()
         local layer = layerSize()
         local p = pillHolder.Position
         local halfW, halfH = pillW / 2, PILL_H / 2
+        local top = math.ceil(Fable.TopInset() / Library.DPIScale) + 8
         local x = math.clamp(p.X.Offset, 8 + halfW, math.max(8 + halfW, layer.X - halfW - 8))
-        local y = math.clamp(p.Y.Offset, 8 + halfH, math.max(8 + halfH, layer.Y - halfH - 8))
+        local y = math.clamp(p.Y.Offset, top + halfH, math.max(top + halfH, layer.Y - halfH - 8))
         if x ~= p.X.Offset or y ~= p.Y.Offset then pillHolder.Position = UDim2.fromOffset(x, y) end
     end
 
@@ -2179,7 +2214,7 @@ function Library:CreateWindow(info)
         return {
             X = math.floor(p.X.Scale * layer.X + p.X.Offset), Y = math.floor(p.Y.Scale * layer.Y + p.Y.Offset),
             W = math.floor(s.X.Scale * layer.X + s.X.Offset), H = math.floor(s.Y.Scale * layer.Y + s.Y.Offset),
-            Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = 34,
+            Fill = "Background", Radius = rootCorner.CornerRadius.Offset, Spread = WC.SHADOW_SPREAD, Drop = WC.SHADOW_DROP,
         }
     end
 
@@ -2187,7 +2222,7 @@ function Library:CreateWindow(info)
         local p = pillHolder.Position
         return {
             X = math.floor(p.X.Offset - pillW / 2 + 0.5), Y = math.floor(p.Y.Offset - PILL_H / 2 + 0.5), W = pillW, H = PILL_H,
-            Fill = pillHovered and "Elevated" or "Surface", Radius = PILL_H / 2, Spread = 20,
+            Fill = pillHovered and "Elevated" or "Surface", Radius = PILL_H / 2, Spread = 20, Drop = 6,
         }
     end
 
@@ -2217,11 +2252,15 @@ function Library:CreateWindow(info)
         face.BackgroundColor3 = Theme.Get(a.Fill)
         corner.CornerRadius = UDim.new(0, a.Radius)
         shadow.Size = UDim2.new(1, a.Spread * 2, 1, a.Spread * 2)
+        shadow.Position = UDim2.new(0.5, 0, 0.5, a.Drop)
         ghost = holder
         U.Tween(holder, { Position = UDim2.fromOffset(b.X, b.Y), Size = UDim2.fromOffset(b.W, b.H) }, MORPH)
         U.Tween(face, { BackgroundColor3 = Theme.Get(b.Fill) }, MORPH)
         U.Tween(corner, { CornerRadius = UDim.new(0, b.Radius) }, MORPH)
-        local last = U.Tween(shadow, { Size = UDim2.new(1, b.Spread * 2, 1, b.Spread * 2) }, MORPH)
+        local last = U.Tween(shadow, {
+            Size = UDim2.new(1, b.Spread * 2, 1, b.Spread * 2),
+            Position = UDim2.new(0.5, 0, 0.5, b.Drop),
+        }, MORPH)
         last.Completed:Connect(function()
             if token == animToken then done() end
         end)
@@ -2526,6 +2565,7 @@ function Library:CreateWindow(info)
     end
 
     function Window:_setVisible(visible)
+        Fable.FitOverlay()
         Fable.Popup.Close()
         Fable.Tooltip.Frame.Visible = false
         settleHidden()
@@ -2673,9 +2713,11 @@ Fable.Container = Container
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the
 -- surface, and follows its on-screen rectangle.
+-- drop (default 4) moves the shadow down by that many pixels, so less of it shows above the surface.
 Fable.Shadows = setmetatable({}, { __mode = "k" })
-function Fable.TrackShadow(target, layer, spread, zindex)
+function Fable.TrackShadow(target, layer, spread, zindex, drop)
     spread = spread or 18
+    drop = drop or 4
     -- One shadow per surface: a second call (a panel that already got one from Fable.Panel) reuses it.
     local existing = Fable.Shadows[target]
     if existing and existing.Parent then return existing end
@@ -2689,7 +2731,7 @@ function Fable.TrackShadow(target, layer, spread, zindex)
         local scale = Library.DPIScale
         local pos = (target.AbsolutePosition - layer.AbsolutePosition) / scale
         local size = target.AbsoluteSize / scale
-        shadow.Position = UDim2.fromOffset(math.floor(pos.X - spread + 0.5), math.floor(pos.Y - spread + 4.5))
+        shadow.Position = UDim2.fromOffset(math.floor(pos.X - spread + 0.5), math.floor(pos.Y - spread + drop + 0.5))
         shadow.Size = UDim2.fromOffset(math.floor(size.X + spread * 2 + 0.5), math.floor(size.Y + spread * 2 + 0.5))
         local shown = target.Visible and size.X > 0 and size.Y > 0
         local parent = target.Parent
