@@ -71,8 +71,18 @@ end
 -- Shows or hides an element's row, honouring both its own Visible flag and the current search.
 function Fable.RefreshElement(element)
     if element.Holder then
-        element.Holder.Visible = element.Visible ~= false and not element.SearchHidden
+        local shown = element.Visible ~= false and not element.SearchHidden
+        element.Holder.Visible = shown
+        if not shown then Fable.ClosePopupsIn(element.Holder) end
     end
+end
+
+-- Closes the open popup (dropdown list, picker, mode menu) when its anchor sits inside gui, so a list
+-- never floats on alone after its element was hidden.
+function Fable.ClosePopupsIn(gui)
+    local current = Fable.Popup.Current
+    local anchor = current and current.Anchor
+    if anchor and (anchor == gui or anchor:IsDescendantOf(gui)) then Fable.Popup.Close() end
 end
 
 -- A full-width row in a container that an element draws into.
@@ -156,6 +166,8 @@ function Fable.NewTab(window, name, icon, description)
     })
     Theme.Bind(button, { BackgroundColor3 = "Elevated" })
     Corner(button, 7)
+    -- The active row is a small raised card: Elevated fill with the same hairline as the groupboxes.
+    local rowStroke = Stroke(button, "Border", 1, 1)
 
     -- Every tab carries an icon: the one given, or one guessed from its name, or its initial as a
     -- last resort when icons could not be fetched.
@@ -226,6 +238,7 @@ function Fable.NewTab(window, name, icon, description)
         Tween(tile, { BackgroundTransparency = active and 0 or 1 }, info)
         Tween(tileStroke, { Transparency = active and 0.6 or 1 }, info)
         Tween(button, { BackgroundTransparency = active and 0 or (hovered and 0.5 or 1) }, animate and motion.Hover or info)
+        Tween(rowStroke, { Transparency = active and 0 or 1 }, info)
         -- The label leans 2 px right on hover, then settles back.
         Tween(label, { Position = UDim2.fromOffset((hovered and not active) and 44 or 42, 0) }, animate and motion.State or info)
         Tween(sink, { Scale = pressed and 0.97 or 1 }, animate and motion.Press or info)
@@ -269,7 +282,7 @@ function Fable.NewTab(window, name, icon, description)
     Padding(warning, 12, 14, 12, 14)
     List(warning, 4)
     local warningTitle = Text({
-        Size = UDim2.new(1, 0, 0, 16),
+        Size = UDim2.new(1, 0, 0, 18),
         Text = "Notice",
         TextSize = 13,
         Weight = "SemiBold",
@@ -554,6 +567,7 @@ function Tab:AddGroupbox(side, name, icon)
     function box:SetVisible(visible)
         self.Hidden = visible == false
         frame.Visible = not self.Hidden
+        if self.Hidden then Fable.ClosePopupsIn(frame) end
         self.Tab:_refreshBoxes()
     end
     table.insert(self.Boxes, box)
@@ -676,7 +690,10 @@ function Tab:AddTabbox(side, name)
 
     function tabbox:Select(page)
         if self.Active == page then return end
-        if self.Active then self.Active.Content.Visible = false end
+        if self.Active then
+            self.Active.Content.Visible = false
+            Fable.ClosePopupsIn(self.Active.Content)
+        end
         self.Active = page
         page.Content.Visible = true
         layoutPill(true)
@@ -687,6 +704,7 @@ function Tab:AddTabbox(side, name)
     function tabbox:SetVisible(visible)
         self.Hidden = visible == false
         frame.Visible = not self.Hidden
+        if self.Hidden then Fable.ClosePopupsIn(frame) end
         self.Owner:_refreshBoxes()
     end
 

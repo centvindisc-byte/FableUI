@@ -2733,8 +2733,18 @@ end
 -- Shows or hides an element's row, honouring both its own Visible flag and the current search.
 function Fable.RefreshElement(element)
     if element.Holder then
-        element.Holder.Visible = element.Visible ~= false and not element.SearchHidden
+        local shown = element.Visible ~= false and not element.SearchHidden
+        element.Holder.Visible = shown
+        if not shown then Fable.ClosePopupsIn(element.Holder) end
     end
+end
+
+-- Closes the open popup (dropdown list, picker, mode menu) when its anchor sits inside gui, so a list
+-- never floats on alone after its element was hidden.
+function Fable.ClosePopupsIn(gui)
+    local current = Fable.Popup.Current
+    local anchor = current and current.Anchor
+    if anchor and (anchor == gui or anchor:IsDescendantOf(gui)) then Fable.Popup.Close() end
 end
 
 -- A full-width row in a container that an element draws into.
@@ -3219,6 +3229,7 @@ function Tab:AddGroupbox(side, name, icon)
     function box:SetVisible(visible)
         self.Hidden = visible == false
         frame.Visible = not self.Hidden
+        if self.Hidden then Fable.ClosePopupsIn(frame) end
         self.Tab:_refreshBoxes()
     end
     table.insert(self.Boxes, box)
@@ -3341,7 +3352,10 @@ function Tab:AddTabbox(side, name)
 
     function tabbox:Select(page)
         if self.Active == page then return end
-        if self.Active then self.Active.Content.Visible = false end
+        if self.Active then
+            self.Active.Content.Visible = false
+            Fable.ClosePopupsIn(self.Active.Content)
+        end
         self.Active = page
         page.Content.Visible = true
         layoutPill(true)
@@ -3352,6 +3366,7 @@ function Tab:AddTabbox(side, name)
     function tabbox:SetVisible(visible)
         self.Hidden = visible == false
         frame.Visible = not self.Hidden
+        if self.Hidden then Fable.ClosePopupsIn(frame) end
         self.Owner:_refreshBoxes()
     end
 
@@ -3487,12 +3502,13 @@ end
 
 -- A right-aligned strip at the end of a row that holds key pickers and colour pickers. The row's label
 -- is narrowed as accessories are added so the two never overlap.
-function Fable.Accessories(element, row, label, reserve)
+-- top = true pins the strip to the first line instead of the row's centre (for wrapped labels).
+function Fable.Accessories(element, row, label, reserve, top)
     reserve = reserve or 0
     local strip = Box({
         Name = "Accessories",
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -reserve, 0.5, 0),
+        AnchorPoint = Vector2.new(1, top and 0 or 0.5),
+        Position = top and UDim2.new(1, -reserve, 0, -2) or UDim2.new(1, -reserve, 0.5, 0),
         Size = UDim2.new(0, 0, 0, 24),
         AutomaticSize = Enum.AutomaticSize.X,
         Parent = row,
@@ -3573,7 +3589,8 @@ function Container:AddLabel(a, b)
         Parent = row,
     })
     label.TextLabel = text
-    if not wrap then Fable.Accessories(label, row, text) end
+    -- Wrapped labels take key and colour pickers too; the strip sits level with the first line.
+    Fable.Accessories(label, row, text, 0, wrap)
 
     function label:SetText(value)
         self.Text = tostring(value == nil and "" or value)
@@ -6679,7 +6696,16 @@ end
 -------------------------------------------------------------------------------------------------------
 -- Colour picker: a swatch on the row, a popover with saturation/value field, hue and alpha bars, hex
 -------------------------------------------------------------------------------------------------------
-local CP = { PICKER_W = 236, FIELD_H = 150 }
+-- Popover layout (whole pixels, 12 px padding): an 18 px title, 8 px gap, the 150 px field, 12 px gap,
+-- 12 px hue bar (and an alpha bar 8 px under it), 12 px gap, then a 28 px footer (preview + hex field).
+local CP = { PICKER_W = 236, FIELD_H = 150, BAR_H = 12, KNOB = 16, FOOT_H = 28, PAD = 12 }
+
+-- Transparency and HSV channels arrive from scripts and hand-edited configs: keep them in 0..1.
+function CP.unit(value, fallback)
+    value = tonumber(value)
+    if value == nil or value ~= value then return fallback end
+    return U.Clamp(value, 0, 1)
+end
 CP.CP_EASE = {
     Move = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
     Fade = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -6707,7 +6733,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         Type = "ColorPicker",
         Title = tostring(info.Title or info.Text or parent.Text or "Colour"),
         Value = default,
-        Transparency = tonumber(info.Transparency) or 0,
+        Transparency = CP.unit(info.Transparency, 0),
         HasAlpha = info.Transparency ~= nil,
         Callback = info.Callback,
         Parent = parent,
@@ -6717,23 +6743,24 @@ function Fable.ColorPicker(parent, strip, idx, info)
     if parent.Addons then table.insert(parent.Addons, picker) end
 
     -- Swatch -------------------------------------------------------------------------------------
+    -- Same 24 px height and radius 8 as the keycaps and the switch beside it.
     local swatch = Create("Frame", {
         Name = "ColorPicker",
-        Size = UDim2.fromOffset(20, 20),
+        Size = UDim2.fromOffset(Fable.Metrics.Accessory, Fable.Metrics.Accessory),
         BorderSizePixel = 0,
         LayoutOrder = 2,
         BackgroundColor3 = default,
         Parent = strip,
     })
-    Corner(swatch, 5)
-    -- Hover lifts the swatch (scale 1.1), pressing dips it; the hairline eases to the accent.
+    Corner(swatch, Fable.Metrics.AccessoryRadius)
+    -- Hover lifts the swatch a touch (scale 1.06), pressing dips it; the hairline eases to the accent.
     local swatchScale = Create("UIScale", { Parent = swatch })
     local swatchStroke = Stroke(swatch, "BorderStrong")
     local swatchHit = Hitbox(swatch, 3)
     local swatchHot, swatchDown = false, false
     local panel
     local function paintSwatch()
-        local scale = swatchDown and 0.92 or (swatchHot and 1.1 or 1)
+        local scale = swatchDown and 0.94 or (swatchHot and 1.06 or 1)
         Tween(swatchScale, { Scale = scale }, swatchDown and CP.CP_EASE.Press or CP.CP_EASE.Fade)
         local openNow = Fable.Popup.IsOpen(panel)
         Fable.BindTween(swatchStroke, { Color = (openNow or swatchHot) and "Accent" or "BorderStrong" }, CP.CP_EASE.Fade)
@@ -6744,17 +6771,21 @@ function Fable.ColorPicker(parent, strip, idx, info)
     swatchHit.MouseButton1Up:Connect(function() swatchDown = false paintSwatch() end)
 
     -- Popover ------------------------------------------------------------------------------------
-    local height = 12 + 18 + 8 + CP.FIELD_H + 10 + 10 + (picker.HasAlpha and 20 or 0) + 10 + 30 + 12
+    local hueY = 18 + 8 + CP.FIELD_H + 12
+    local footerY = hueY + CP.BAR_H + (picker.HasAlpha and (8 + CP.BAR_H) or 0) + 12
+    local height = CP.PAD + footerY + CP.FOOT_H + CP.PAD
     panel = Fable.Panel({ Name = "ColorPicker", Size = UDim2.fromOffset(CP.PICKER_W, height) })
     Theme.Bind(panel, { BackgroundColor3 = "Elevated" })
     Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99)
-    Padding(panel, 12, 12, 12, 12)
+    Padding(panel, CP.PAD, CP.PAD, CP.PAD, CP.PAD)
 
     Text({
         Size = UDim2.new(1, 0, 0, 18),
         Text = picker.Title,
         TextSize = 13,
         Weight = "SemiBold",
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        RichText = false,
         ZIndex = 101,
         Parent = panel,
     })
@@ -6792,59 +6823,80 @@ function Fable.ColorPicker(parent, strip, idx, info)
         Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }),
         Parent = blackLayer,
     })
+    -- A white ring with a faint dark outline, so it reads on white and on black alike.
     local fieldCursor = Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Size = UDim2.fromOffset(12, 12),
+        Size = UDim2.fromOffset(14, 14),
         BackgroundTransparency = 1,
         ZIndex = 105,
         Parent = field,
     })
-    Corner(fieldCursor, 6)
+    Corner(fieldCursor, 7)
     Create("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = fieldCursor })
+    local cursorRim = Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(18, 18),
+        BackgroundTransparency = 1,
+        ZIndex = 104,
+        Parent = fieldCursor,
+    })
+    Corner(cursorRim, 9)
+    Create("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1, Transparency = 0.7, Parent = cursorRim })
     local fieldHit = Hitbox(field, 106)
 
+    -- A bar is a full pill (radius = half its height); its knob is a white disc 2 px taller each side,
+    -- filled with the colour under it and ringed in white.
     local function bar(y, name)
         local frame = Create("Frame", {
             Name = name,
             Position = UDim2.fromOffset(0, y),
-            Size = UDim2.new(1, 0, 0, 10),
+            Size = UDim2.new(1, 0, 0, CP.BAR_H),
             BackgroundColor3 = Color3.new(1, 1, 1),
             BorderSizePixel = 0,
             ZIndex = 101,
             Parent = panel,
         })
-        Corner(frame, 5)
+        Corner(frame, CP.BAR_H / 2)
         local cursor = Create("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0, 0.5),
-            Size = UDim2.fromOffset(14, 14),
+            Size = UDim2.fromOffset(CP.KNOB, CP.KNOB),
             BackgroundColor3 = Color3.new(1, 1, 1),
             BorderSizePixel = 0,
             ZIndex = 103,
             Parent = frame,
         })
-        Corner(cursor, 7)
-        Create("UIStroke", { Color = Color3.fromRGB(20, 20, 22), Thickness = 1, Transparency = 0.5, Parent = cursor })
+        Corner(cursor, CP.KNOB / 2)
+        Create("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = cursor })
+        local rim = Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(CP.KNOB + 4, CP.KNOB + 4),
+            BackgroundTransparency = 1,
+            ZIndex = 102,
+            Parent = cursor,
+        })
+        Corner(rim, CP.KNOB / 2 + 2)
+        Create("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1, Transparency = 0.7, Parent = rim })
         return frame, cursor, Hitbox(frame, 104)
     end
 
-    local hueY = 26 + CP.FIELD_H + 10
     local hueBar, hueCursor, hueHit = bar(hueY, "Hue")
     Create("UIGradient", { Color = CP.hueSequence(), Parent = hueBar })
 
     local alphaBar, alphaCursor, alphaHit, alphaGradient
     if picker.HasAlpha then
-        alphaBar, alphaCursor, alphaHit = bar(hueY + 20, "Alpha")
+        alphaBar, alphaCursor, alphaHit = bar(hueY + CP.BAR_H + 8, "Alpha")
         alphaGradient = Create("UIGradient", {
             Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
             Parent = alphaBar,
         })
     end
 
-    local footerY = hueY + 20 + (picker.HasAlpha and 20 or 0)
     local preview = Create("Frame", {
         Position = UDim2.fromOffset(0, footerY),
-        Size = UDim2.fromOffset(30, 30),
+        Size = UDim2.fromOffset(CP.FOOT_H, CP.FOOT_H),
         BorderSizePixel = 0,
         ZIndex = 101,
         Parent = panel,
@@ -6852,8 +6904,8 @@ function Fable.ColorPicker(parent, strip, idx, info)
     Corner(preview, 6)
     Stroke(preview, "BorderStrong")
     local hexFrame = Create("Frame", {
-        Position = UDim2.fromOffset(38, footerY),
-        Size = UDim2.new(1, -38, 0, 30),
+        Position = UDim2.fromOffset(CP.FOOT_H + 8, footerY),
+        Size = UDim2.new(1, -(CP.FOOT_H + 8), 0, CP.FOOT_H),
         BorderSizePixel = 0,
         ZIndex = 101,
         Parent = panel,
@@ -6869,6 +6921,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         TextSize = 13,
         Weight = "Mono",
         ClearTextOnFocus = false,
+        RichText = false,
         ZIndex = 102,
         Parent = hexFrame,
     })
@@ -6946,15 +6999,27 @@ function Fable.ColorPicker(parent, strip, idx, info)
     hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP.CP_EASE.Fade) end)
     hexBox.FocusLost:Connect(function()
         Fable.BindTween(hexStroke, { Color = "Border" }, CP.CP_EASE.Fade)
-        local code = string.match(hexBox.Text, "#?(%x%x%x%x%x%x)")
+        local text = hexBox.Text
+        -- "#RRGGBB", "RGB" shorthand, and with an alpha bar an opacity such as "#FF0000 80%".
+        local code = string.match(text, "#?(%x%x%x%x%x%x)")
+        if not code then
+            local short = string.match(text, "^%s*#?(%x%x%x)%s*$") or string.match(text, "^%s*#?(%x%x%x)%s")
+            if short then code = short:gsub("(%x)", "%1%1") end
+        end
+        local opacity = picker.HasAlpha and tonumber(string.match(text, "(%d+%.?%d*)%s*%%")) or nil
+        local moved = false
         if code then
             local ok, color = pcall(Color3.fromHex, code)
             if ok and color then
                 picker.Hue, picker.Sat, picker.Vib = color:ToHSV()
-                changed()
-                return
+                moved = true
             end
         end
+        if opacity then
+            picker.Transparency = U.Round(1 - U.Clamp(opacity, 0, 100) / 100, 2)
+            moved = true
+        end
+        if moved then changed() return end
         paint()
     end)
 
@@ -6965,6 +7030,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         paintSwatch()
     end
     swatchHit.MouseButton1Click:Connect(open)
+    Fable.FollowAnchor(panel, swatch, function() Fable.Popup.Place(panel, swatch, CP.PICKER_W) end)
     Tooltip.Attach(swatchHit, function() return CP.toHex(picker.Value) end)
 
     -- API ----------------------------------------------------------------------------------------
@@ -6973,9 +7039,9 @@ function Fable.ColorPicker(parent, strip, idx, info)
         if typeof(value) == "Color3" then
             self.Hue, self.Sat, self.Vib = value:ToHSV()
         elseif typeof(value) == "table" then
-            self.Hue, self.Sat, self.Vib = value[1] or self.Hue, value[2] or self.Sat, value[3] or self.Vib
+            self.Hue, self.Sat, self.Vib = CP.unit(value[1], self.Hue), CP.unit(value[2], self.Sat), CP.unit(value[3], self.Vib)
         end
-        if tonumber(transparency) then self.Transparency = tonumber(transparency) end
+        self.Transparency = CP.unit(transparency, self.Transparency)
         changed()
     end
 
@@ -7023,9 +7089,9 @@ function Container:AddPalette(idx, info)
         Visible = info.Visible,
         Idx = idx,
     })
-    local row = Fable.NewRow(self, 30, palette)
+    local row = Fable.NewRow(self, Fable.Metrics.Row, palette)
     local label = Text({
-        Size = UDim2.new(1, -44, 1, 0),
+        Size = UDim2.new(1, -(Fable.Metrics.Accessory + 8), 1, 0),
         Text = palette.Text,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = row,
