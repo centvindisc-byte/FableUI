@@ -4559,8 +4559,12 @@ function Container:AddSlider(idx, info)
         FormatDisplayValue = info.FormatDisplayValue,
         Visible = info.Visible,
     })
+    -- NaN fails every comparison, so it would slip through U.Clamp; treat it as "not given".
+    if slider.Min ~= slider.Min then slider.Min = 0 end
+    if slider.Max ~= slider.Max then slider.Max = math.max(100, slider.Min) end
     if slider.Max < slider.Min then slider.Min, slider.Max = slider.Max, slider.Min end
-    local default = tonumber(info.Default) or slider.Min
+    local default = tonumber(info.Default)
+    if default == nil or default ~= default then default = slider.Min end
     slider.Value = U.Clamp(U.Round(default, slider.Rounding), slider.Min, slider.Max)
 
     local compact = slider.Compact
@@ -5002,7 +5006,7 @@ function Container:AddSlider(idx, info)
 
     function slider:SetValue(value)
         value = tonumber(value)
-        if value == nil then return end
+        if value == nil or value ~= value then return end
         value = U.Clamp(U.Round(value, self.Rounding), self.Min, self.Max)
         if value == self.Value then
             paint(true)
@@ -5013,14 +5017,24 @@ function Container:AddSlider(idx, info)
         Fable.Fire(self, value)
     end
 
+    -- Each bound is clamped against the other, so Min <= Value <= Max always holds afterwards.
+    local function settleBounds()
+        local clamped = U.Clamp(slider.Value, slider.Min, slider.Max)
+        if clamped ~= slider.Value then slider:SetValue(clamped) else paint(false) end
+    end
+
     function slider:SetMin(value)
-        self.Min = tonumber(value) or self.Min
-        if self.Value < self.Min then self:SetValue(self.Min) else paint(false) end
+        value = tonumber(value)
+        if value == nil or value ~= value then return end
+        self.Min = math.min(value, self.Max)
+        settleBounds()
     end
 
     function slider:SetMax(value)
-        self.Max = tonumber(value) or self.Max
-        if self.Value > self.Max then self:SetValue(self.Max) else paint(false) end
+        value = tonumber(value)
+        if value == nil or value ~= value then return end
+        self.Max = math.max(value, self.Min)
+        settleBounds()
     end
 
     function slider:SetPrefix(value) self.Prefix = tostring(value or "") paint(false) end
@@ -7285,7 +7299,9 @@ function Library:Notify(a, b)
     end
 
     local holder = Box({ Size = UDim2.fromOffset(NOTIFY_W, 0), AutomaticSize = Enum.AutomaticSize.Y, ClipsDescendants = false, Parent = notifyStack })
-    holder.LayoutOrder = -math.floor(os.clock() * 1000)
+    -- A strictly decreasing counter: newest on top, and a burst within one millisecond keeps its order.
+    Fable.NotifyOrder = (Fable.NotifyOrder or 0) - 1
+    holder.LayoutOrder = Fable.NotifyOrder
     Padding(holder, 0, 0, NOTIFY_GAP, 0)
     local away = self.NotifySide == "Left" and -NOTIFY_W - 30 or NOTIFY_W + 30
     -- Anchored at its top centre so the 0.96 -> 1 scale grows from the middle, not from a corner.
