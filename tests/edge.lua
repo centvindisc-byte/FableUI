@@ -1267,5 +1267,175 @@ test("animated loops pause while the window is hidden", function()
     finish(L)
 end)
 
+
+-------------------------------------------------------------------------------------------------------
+-- Configuration UI, driven the way a player uses it
+-------------------------------------------------------------------------------------------------------
+local function buttonIn(root, text)
+    local found = M.find(root, function(c, cls) return cls == "TextLabel" and c.Text == text and c.Parent.Name == "Button" end)
+    check(#found > 0, "no button labelled '%s'", text)
+    return hitOf(found[1].Parent)
+end
+local function lastToast(L)
+    local texts = {}
+    for _, label in ipairs(M.find(S.F.NotifyLayer, function(c, cls) return cls == "TextLabel" and c.Text ~= "" end)) do
+        table.insert(texts, label.Text)
+    end
+    return table.concat(texts, " | ")
+end
+
+local function configWindow()
+    local L, W = fresh()
+    local box = W:AddTab("Main", "house"):AddLeftGroupbox("Stuff")
+    box:AddToggle("CfgT", { Text = "t", Default = false })
+    box:AddSlider("CfgS", { Text = "s", Default = 10, Min = 0, Max = 100, Rounding = 0 })
+    box:AddDropdown("CfgD", { Text = "d", Values = { "A", "B", "C" }, Default = "A" })
+    local settings = W:AddTab("Settings", "settings")
+    local SM, TM = addon("addons/SaveManager.lua"), addon("addons/ThemeManager.lua")
+    TM:SetLibrary(L) SM:SetLibrary(L)
+    SM:IgnoreThemeSettings()
+    TM:SetFolder("CfgHub") SM:SetFolder("CfgHub/configs")
+    SM:BuildConfigSection(settings)
+    TM:ApplyToTab(settings)
+    show(W, "Settings")
+    return L, W, SM, TM
+end
+
+-- Regression: the config name typed and then followed straight by a click on Create (no Enter, the box
+-- still focused) used to be lost, so Create said "Name the config first" or saved under the old name.
+test("config UI: name typed without Enter, Create, overwrite on a duplicate name, Load, Overwrite, Delete", function()
+    local L, W, SM = configWindow()
+    local O = L.Options
+    local section = O.SaveManager_ConfigName.Container.Frame
+    local list = O.SaveManager_ConfigList
+    eq(list.Value, nil, "nothing selected on a fresh install")
+    -- Buttons that need a selection say so instead of doing nothing.
+    M.click(buttonIn(section, "Load"))
+    M.advance(0.1)
+    check(lastToast(L):find("Pick a config", 1, true), "Load with nothing picked explains, got %q", lastToast(L))
+    M.type(O.SaveManager_ConfigName.Box, "  main cfg ", { keepFocus = true })
+    L.Toggles.CfgT:SetValue(true) O.CfgS:SetValue(55) O.CfgD:SetValue("C")
+    M.click(buttonIn(section, "Create"))
+    check(M.FS.files["CfgHub/configs/settings/main cfg.json"], "config saved under the trimmed name")
+    eq(list.Value, "main cfg", "new config selected")
+    M.type(O.SaveManager_ConfigName.Box, "second", { keepFocus = true })
+    L.Toggles.CfgT:SetValue(false) O.CfgS:SetValue(5)
+    M.click(buttonIn(section, "Create"))
+    eq(table.concat(list.Values, ","), "main cfg,second", "both listed")
+    eq(list.Value, "second", "second selected")
+    M.click(buttonIn(section, "Create"))
+    M.advance(0.1)
+    check(lastToast(L):find("Overwrote second", 1, true), "creating an existing name says it overwrote it")
+    list:SetValue("main cfg")
+    M.click(buttonIn(section, "Load"))
+    eq(L.Toggles.CfgT.Value, true, "toggle loaded")
+    eq(O.CfgS.Value, 55, "slider loaded")
+    eq(O.CfgD.Value, "C", "dropdown loaded")
+    O.CfgS:SetValue(66)
+    M.click(buttonIn(section, "Overwrite"))
+    O.CfgS:SetValue(1)
+    check(SM:Load("main cfg") and O.CfgS.Value == 66, "overwrite saved the new value")
+    M.click(buttonIn(section, "Set as autoload"))
+    local autoload = M.find(section, function(c, cls) return cls == "TextLabel" and tostring(c.Text):find("^Autoload:") end)[1]
+    eq(autoload.Text, "Autoload: main cfg", "autoload label")
+    -- Delete (a double click) the autoload config: the label follows and nothing stays selected.
+    local del = buttonIn(section, "Delete")
+    M.click(del) M.click(del)
+    eq(M.FS.files["CfgHub/configs/settings/main cfg.json"], nil, "config deleted")
+    eq(table.concat(list.Values, ","), "second", "list after delete")
+    eq(list.Value, nil, "no stale selection after delete")
+    eq(autoload.Text, "Autoload: none", "autoload label cleared with its config")
+    finish(L)
+end)
+
+test("theme UI: custom theme name trimmed, selected after saving, kept after refresh", function()
+    local L, W, SM, TM = configWindow()
+    local O = L.Options
+    local section = O.ThemeManager_CustomName.Container.Frame
+    M.type(O.ThemeManager_CustomName.Box, "  violet  ", { keepFocus = true })
+    M.click(buttonIn(section, "Save custom"))
+    check(M.FS.files["CfgHub/themes/violet.json"], "theme saved under the trimmed name")
+    eq(O.ThemeManager_CustomList.Value, "violet", "saved theme selected")
+    M.click(buttonIn(section, "Refresh list"))
+    eq(O.ThemeManager_CustomList.Value, "violet", "selection kept after refresh")
+    M.click(buttonIn(section, "Load"))
+    eq(L.Theme, "violet", "custom theme loaded")
+    finish(L)
+end)
+
+-- Some executors throw from isfile for a path whose folder does not exist yet.
+test("config: an isfile that throws for a missing folder", function()
+    local original = isfile
+    isfile = function(path)
+        local folder = string.match(path, "^(.*)/[^/]*$")
+        if folder and not M.FS.folders[folder] then error("folder does not exist") end
+        return original(path)
+    end
+    local ok, err = pcall(function()
+        local L, W = fresh()
+        local SM = addon("addons/SaveManager.lua")
+        SM:SetLibrary(L)
+        SM.Folder = "NoSuchHub"
+        eq(SM:GetAutoloadConfig(), nil, "autoload on a missing folder")
+        eq(SM:Load("x"), false, "load on a missing folder")
+        SM:SetFolder("NoSuchHub")
+        check(SM:Save("x"), "save after the folder is made")
+        check(SM:Load("x"), "load")
+        finish(L)
+    end)
+    isfile = original
+    check(ok, "%s", tostring(err))
+end)
+
+
+-------------------------------------------------------------------------------------------------------
+-- Minimised pill: corners at any scale, hide / show edge cases
+-------------------------------------------------------------------------------------------------------
+test("pill reaches every corner at 80% and 125% interface scale", function()
+    local L, W = fresh()
+    local vw, vh = M.viewport.X, M.viewport.Y
+    for _, percent in ipairs({ 80, 125, 100 }) do
+        L:SetDPIScale(percent)
+        W:Minimize()
+        M.advance(1)
+        local hit = W._PillHit
+        for _, corner in ipairs({ { 0, 0 }, { vw, 0 }, { 0, vh }, { vw, vh } }) do
+            local x, y = M.center(hit)
+            M.drag(hit, x, y, corner[1] == 0 and x - 3000 or x + 3000, corner[2] == 0 and y - 3000 or y + 3000, 3)
+            M.advance(0.1)
+            local px, py, pw, ph = M.absRect(W.Pill)
+            local where = string.format("%d%% corner %d,%d", percent, corner[1], corner[2])
+            check(math.abs((corner[1] == 0 and px or px + pw) - corner[1]) <= 1, "%s: x edge %s", where, tostring(corner[1] == 0 and px or px + pw))
+            check(math.abs((corner[2] == 0 and py or py + ph) - corner[2]) <= 1, "%s: y edge %s", where, tostring(corner[2] == 0 and py or py + ph))
+        end
+        W:Restore()
+        M.advance(1)
+    end
+    finish(L)
+end)
+
+test("pill: Toggle(true) while shown does nothing, clicks while it slides shut are ignored", function()
+    local L, W = fresh()
+    W:Minimize()
+    M.advance(1)
+    local before = W.Pill.Position
+    L:Toggle(true)
+    eq(W.Pill.AnchorPoint, Vector2.new(0.5, 0.5), "no slide replayed for a pill already showing")
+    eq(W.Pill.Position, before, "pill stays put")
+    M.click(W._PillButtons.Hide.Hit)
+    eq(L.Toggled, false, "hidden")
+    check(not W._PillHit.Interactable, "no dragging while it slides")
+    M.click(W._PillButtons.Search.Hit)
+    eq(W.Minimized, true, "search ignored while the pill slides shut")
+    M.advance(1)
+    check(not W.Pill.Visible, "pill gone")
+    check(W._PillHit.Interactable, "drag back on once at rest")
+    L:Toggle(true)
+    M.advance(1)
+    check(W.Pill.Visible and W.Minimized, "pill back")
+    eq(W.Pill.Position, before, "pill back in place")
+    finish(L)
+end)
+
 return T
 end

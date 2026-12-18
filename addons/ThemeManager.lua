@@ -36,6 +36,13 @@ local function safeMakeFolder(path)
     end
 end
 
+-- Some executors throw from isfile when a folder on the path is missing, instead of returning false.
+local function safeIsFile(path)
+    if typeof(isfile) ~= "function" then return false end
+    local ok, exists = pcall(isfile, path)
+    return ok and exists == true
+end
+
 local function safeListFiles(path)
     if typeof(listfiles) ~= "function" then return {} end
     local ok, list = pcall(listfiles, path)
@@ -92,11 +99,11 @@ end
 -- encoded (only when that raw name stays inside the folder).
 function ThemeManager:FindTheme(name)
     local path = self:ThemePath(name)
-    if isfile(path) then return path end
+    if safeIsFile(path) then return path end
     name = tostring(name)
     if not string.find(name, "[/\\]") then
         local legacy = string.format("%s/themes/%s.json", self.Folder, name)
-        if legacy ~= path and isfile(legacy) then return legacy end
+        if legacy ~= path and safeIsFile(legacy) then return legacy end
     end
     return nil
 end
@@ -206,7 +213,7 @@ end
 -- Obsidian: the theme to use when nothing has been saved yet. Takes a built-in name or a scheme table.
 function ThemeManager:SetDefaultTheme(theme)
     self.DefaultTheme = theme
-    local saved = fileSupport and isfile(self.Folder .. "/settings/theme.txt")
+    local saved = fileSupport and safeIsFile(self.Folder .. "/settings/theme.txt")
     if not saved and self.Library then
         self:ApplyTheme(theme)
         self:SyncUI()
@@ -279,7 +286,7 @@ end
 function ThemeManager:LoadDefault()
     if not fileSupport then return false end
     local path = self.Folder .. "/settings/theme.txt"
-    if not isfile(path) then return false end
+    if not safeIsFile(path) then return false end
     local ok, name = pcall(readfile, path)
     if not ok or typeof(name) ~= "string" or name == "" then return false end
     return self:ApplyTheme(name)
@@ -335,36 +342,69 @@ function ThemeManager:CreateThemeManager(groupbox)
         Default = customList[1],
     })
 
-    local function refreshList()
+    local function notify(text)
+        library:Notify({ Title = "Theme", Description = text, Time = 4 })
+    end
+
+    -- Reloads the saved themes. The selection stays when that theme still exists; otherwise it moves to
+    -- `prefer`, or the first theme left.
+    local function refreshList(prefer)
         local list = self:GetCustomThemeList()
-        self.Options.CustomList:SetValues(list)
+        local dropdown = self.Options.CustomList
+        local keep = prefer or dropdown.Value
+        dropdown:SetValues(list)
+        if keep ~= nil and table.find(list, keep) then
+            dropdown:SetValue(keep)
+        elseif list[1] ~= nil then
+            dropdown:SetValue(list[1])
+        else
+            dropdown:SetValue(nil)
+        end
+    end
+
+    -- The typed name, read from the box too so text typed a moment ago is never missed, trimmed.
+    local function typedName()
+        local field = self.Options.CustomName
+        local text = field.Value
+        local box = field.Box
+        if box and typeof(box.Text) == "string" and box.Text ~= "" then text = box.Text end
+        text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        return text
+    end
+
+    local function selected(action)
+        local name = self.Options.CustomList.Value
+        if name == nil or name == "" then
+            notify("Pick a theme in Saved themes to " .. action .. ".")
+            return nil
+        end
+        return name
     end
 
     groupbox:AddButton({
         Text = "Save custom",
         Func = function()
-            local name = self.Options.CustomName.Value
-            if not name or name == "" then
-                library:Notify({ Title = "Theme", Description = "Name the theme first.", Time = 4 })
+            local name = typedName()
+            if name == "" then
+                notify("Type a name in Custom theme name first.")
                 return
             end
             local ok, err = self:SaveCustomTheme(name)
-            refreshList()
-            library:Notify({
-                Title = "Theme",
-                Description = ok and ("Saved " .. name) or ("Could not save: " .. tostring(err)),
-                Time = 4,
-            })
+            refreshList(ok and name or nil)
+            notify(ok and ("Saved " .. name) or ("Could not save " .. name .. ": " .. tostring(err)))
         end,
     }):AddButton({
         Text = "Load",
         Func = function()
-            local name = self.Options.CustomList.Value
+            local name = selected("load")
             if not name then return end
-            self:ApplyTheme(name)
+            if not self:ApplyTheme(name) then
+                notify("Could not load " .. name .. ".")
+                return
+            end
             self:SaveDefault(name)
             self:SyncUI()
-            library:Notify({ Title = "Theme", Description = "Loaded " .. name, Time = 4 })
+            notify("Loaded " .. name)
         end,
     })
 
@@ -373,19 +413,15 @@ function ThemeManager:CreateThemeManager(groupbox)
         Risky = true,
         DoubleClick = true,
         Func = function()
-            local name = self.Options.CustomList.Value
+            local name = selected("delete")
             if not name then return end
             local ok, err = self:Delete(name)
             refreshList()
-            library:Notify({
-                Title = "Theme",
-                Description = ok and ("Deleted " .. name) or ("Could not delete: " .. tostring(err)),
-                Time = 4,
-            })
+            notify(ok and ("Deleted " .. name) or ("Could not delete " .. name .. ": " .. tostring(err)))
         end,
     }):AddButton({
         Text = "Refresh list",
-        Func = refreshList,
+        Func = function() refreshList() end,
     })
 
     groupbox:AddButton({
