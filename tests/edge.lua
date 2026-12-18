@@ -51,6 +51,8 @@ local function fresh(info)
     if info ~= false then
         info = info or {}
         if info.Title == nil then info.Title = "Edge" end
+        -- The join popup has its own suite (tests/gate.lua); here it would sit over every window.
+        if info.JoinGate == nil then info.JoinGate = false end
         if info.Center == nil then info.Center = true end
         W = L:CreateWindow(info)
         M.advance(0.6)

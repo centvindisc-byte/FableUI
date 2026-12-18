@@ -9,10 +9,14 @@ runs examples/demo.lua end to end and then the interaction tests in tests/suite.
     python3 tests/run.py -k slider       # only tests whose name contains "slider"
     python3 tests/run.py --no-build -v   # skip the build, print swallowed errors and lints in full
     python3 tests/run.py --strict-edge   # also fail when an edge-case test (tests/edge.lua) fails
+    python3 tests/run.py --gate-only     # only the join-gate tests (tests/gate.lua)
 
 After the main suite, the edge-case suite in tests/edge.lua runs in a fresh mock (one per signal mode).
 Its failures document known library bugs: they are reported as warnings and do not change the exit
 status unless --strict-edge is given. --no-edge skips it, --edge-only runs only it.
+
+Then the join-gate suite in tests/gate.lua runs, also in a fresh mock per signal mode. Its failures
+are real failures. --no-gate skips it, --gate-only runs only it.
 
 The suite runs twice by default: once with Roblox's Immediate signal behaviour and once with Deferred
 (events and property-change signals queued until the next resumption point), since games differ.
@@ -227,11 +231,16 @@ def main():
     parser.add_argument("--strict-edge", action="store_true", help="edge-case failures (tests/edge.lua) fail the run")
     parser.add_argument("--no-edge", action="store_true", help="skip tests/edge.lua")
     parser.add_argument("--edge-only", action="store_true", help="run only tests/edge.lua")
+    parser.add_argument("--no-gate", action="store_true", help="skip tests/gate.lua")
+    parser.add_argument("--gate-only", action="store_true", help="run only tests/gate.lua")
     args = parser.parse_args()
     has_edge = os.path.isfile(os.path.join(TESTS, "edge.lua"))
-    suites = [] if args.edge_only else ["suite.lua"]
-    if has_edge and not args.no_edge:
+    has_gate = os.path.isfile(os.path.join(TESTS, "gate.lua"))
+    suites = [] if args.edge_only or args.gate_only else ["suite.lua"]
+    if has_edge and not args.no_edge and not args.gate_only:
         suites.append("edge.lua")
+    if has_gate and not args.no_gate and not args.edge_only:
+        suites.append("gate.lua")
 
     os.chdir(ROOT)
     if not args.no_build:
@@ -243,8 +252,15 @@ def main():
     summary = []
     lint_report = {}
     for suite, mode in [(name, m) for name in suites for m in modes]:
-        label = mode if suite == "suite.lua" else f"edge/{mode}"
-        print(f"\n== {label} signal behaviour ==" if suite == "suite.lua" else f"\n== edge cases ({suite}), {mode} signal behaviour ==")
+        if suite == "suite.lua":
+            label = mode
+            print(f"\n== {label} signal behaviour ==")
+        elif suite == "gate.lua":
+            label = f"gate/{mode}"
+            print(f"\n== join gate ({suite}), {mode} signal behaviour ==")
+        else:
+            label = f"edge/{mode}"
+            print(f"\n== edge cases ({suite}), {mode} signal behaviour ==")
         results, swallowed, lints, M = run_mode(mode, args.selected, args.verbose, smap, suite)
         summary.append((label, results))
         for entry in lints:

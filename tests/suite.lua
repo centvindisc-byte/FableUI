@@ -47,6 +47,10 @@ local function runDemo()
     local fn, err = loadstring(game:HttpGet(repo .. "examples/demo.lua"))
     check(fn, "demo.lua failed to compile: %s", tostring(err))
     fn()
+    -- The join popup has its own suite (tests/gate.lua); the demo's would sit over every test here.
+    local loaded = getgenv().FableLibrary
+    check(loaded and loaded.JoinGate, "the demo's window has a join popup")
+    loaded.JoinGate:Destroy()
     M.advance(0.6)
     M.relayout()
     local L = check(getgenv().FableLibrary, "getgenv().FableLibrary was not set by the loader")

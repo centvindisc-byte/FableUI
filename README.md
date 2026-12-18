@@ -65,6 +65,25 @@ in the search box, or its hide button to slide it shut; the menu key brings it b
 `CreateWindow{ PillText = "KEYLESS | discord.gg/you" }` or `Window:SetPillText(...)` sets its text:
 the part before `|` shows as a small badge.
 
+## Join popup
+
+Every window shows a "join our Discord" popup a moment after it first opens: the Fable logo, the
+invite (with a Copy button) and a password box. It dims the window while it's up, can be closed with
+its X, and comes back every 5 minutes while locked; if the window is hidden or minimised by then, it
+opens the window first. The password from the Discord's password channel unlocks it for 24 hours,
+saved to `FableUI/unlock.json`, so reloading or re-running the script doesn't bring it back early.
+
+```lua
+Library:CreateWindow({ Title = "My Hub", JoinGate = {
+    Invite = "discord.gg/fablehub", Password = "Fable2027", Interval = 300, UnlockHours = 24,
+} })
+Library:CreateWindow({ Title = "My Hub", JoinGate = false })   -- no popup
+-- Library.JoinGate:Show(), :Close(), :Unlock(text), :IsUnlocked(), :Lock(), :Destroy()
+```
+
+The password sits in the script like any client-side check, so it keeps casual users honest rather
+than stopping someone who reads the source.
+
 ## Tab icons
 
 `Window:AddTab(name, icon, description)` takes any [Lucide](https://lucide.dev/icons) icon name
