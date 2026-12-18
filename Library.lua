@@ -2857,6 +2857,48 @@ local SWITCH_W, SWITCH_H, SWITCH_R = 42, 24, 8
 local KNOB, KNOB_R, KNOB_PAD, KNOB_PRESS = 18, 6, 3, 4
 local BOX, BOX_R = 18, 5
 local TOGGLE_EASE = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local KNOB_SLIDE = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+local KNOB_SQUASH = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local HOVER_EASE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+-- True when a GuiObject and every ancestor are visible and its ScreenGui is enabled. Animated loops
+-- use it to skip work for elements on hidden tabs, collapsed groups or a closed window.
+function Fable.Shown(gui)
+    local node = gui
+    while node do
+        if node:IsA("GuiObject") then
+            if not node.Visible then return false end
+        elseif node:IsA("LayerCollector") then
+            return node.Enabled
+        end
+        node = node.Parent
+    end
+    return false
+end
+
+-- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
+-- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
+local Flow = { Items = {}, Conn = nil }
+Fable.ToggleFlow = Flow
+function Flow.Add(entry)
+    table.insert(Flow.Items, entry)
+    if Flow.Conn then return end
+    Flow.Conn = U.Connect(RunService.Heartbeat, function()
+        if Library.Unloaded then return end
+        local t = os.clock()
+        local items = Flow.Items
+        for index = #items, 1, -1 do
+            local item = items[index]
+            local gradient = item.Gradient
+            if gradient.Parent == nil or item.Control.Parent == nil then
+                table.remove(items, index)
+            elseif item.IsOn() and Fable.Shown(item.Control) then
+                -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
+                gradient.Offset = Vector2.new(math.sin(t * 1.25 + item.Phase) * 0.28, 0)
+            end
+        end
+    end)
+end
 
 local function toggleCommon(container, idx, info, style)
     info = info or {}
@@ -2917,6 +2959,20 @@ local function toggleCommon(container, idx, info, style)
     Corner(control, radius)
     local stroke = Stroke(control, "Border")
 
+    -- Soft accent halo just outside the control, faded in on hover.
+    local halo = Create("Frame", {
+        Name = "Halo",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(1, 4, 1, 4),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 0,
+        Parent = control,
+    })
+    Corner(halo, radius + 2)
+    local haloStroke = Stroke(halo, "Accent", 2, 1)
+
     -- Gradient fill for the on state: a white frame tinted by a UIGradient, faded in and out.
     local fill = Create("Frame", {
         Name = "Fill",
@@ -2929,6 +2985,12 @@ local function toggleCommon(container, idx, info, style)
     })
     Corner(fill, radius)
     local gradient = Create("UIGradient", { Rotation = 0, Parent = fill })
+    Flow.Add({
+        Gradient = gradient,
+        Control = control,
+        Phase = math.random() * 6.28,
+        IsOn = function() return toggle.Value and not toggle.Disabled end,
+    })
 
     if checkbox then
         -- Crisp 2 px check mark on whole-pixel centres, drawn above the gradient.
@@ -2940,6 +3002,8 @@ local function toggleCommon(container, idx, info, style)
             ZIndex = 2,
             Parent = control,
         })
+        check.Visible = false
+        toggle._checkParts = {}
         for _, seg in ipairs({ { 3, 7, 6, 45 }, { 8, 6, 10, -45 } }) do
             local part = Create("Frame", {
                 AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2952,7 +3016,9 @@ local function toggleCommon(container, idx, info, style)
             })
             Corner(part, 1)
             Theme.Bind(part, { BackgroundColor3 = "OnAccent" })
+            table.insert(toggle._checkParts, part)
         end
+        Create("UIScale", { Parent = check })
     else
         knob = Create("Frame", {
             Name = "Knob",
@@ -2970,6 +3036,7 @@ local function toggleCommon(container, idx, info, style)
     toggle.Label, toggle.Control = label, control
 
     local hovered, pressed = false, false
+    local lastOn, checkTicket, stretchTicket = nil, 0, 0
     local function paint(animate)
         local on = toggle.Value
         local disabled = toggle.Disabled
@@ -3005,24 +3072,77 @@ local function toggleCommon(container, idx, info, style)
             Tween(stroke, { Transparency = disabled and 0.5 or 0 }, tw)
         end
 
+        -- Accent halo: fades in on hover, a little stronger while pressed.
+        Theme.Bind(haloStroke, { Color = toggle.Risky and "Danger" or "Accent" })
+        local haloAlpha = 1
+        if hot then haloAlpha = pressed and 0.62 or (on and 0.72 or 0.82) end
+        Tween(haloStroke, { Transparency = haloAlpha }, animate and HOVER_EASE or tw)
+
+        local flipped = lastOn ~= nil and lastOn ~= on
+        lastOn = on
+
         if knob then
             Theme.Unbind(knob, "BackgroundColor3")
-            local w = KNOB + ((pressed and not disabled) and KNOB_PRESS or 0)
+            -- Pressed: the knob squashes (wider, shorter) toward the side it will travel to, its outer
+            -- edge pinned to the track padding.
+            local squash = pressed and not disabled
+            local w = KNOB + (squash and KNOB_PRESS or 0)
+            local h = KNOB - (squash and 2 or 0)
             local x = on and (SWITCH_W - KNOB_PAD - w) or KNOB_PAD
             Tween(knob, {
-                Position = UDim2.new(0, x, 0.5, 0),
-                Size = UDim2.fromOffset(w, KNOB),
                 BackgroundColor3 = Theme.Get((on and not disabled) and "Knob" or "KnobOff"),
                 BackgroundTransparency = disabled and 0.35 or 0,
             }, tw)
+            if flipped and animate then
+                -- Travel: slide with a quick stretch that settles back to a square as it lands.
+                stretchTicket = stretchTicket + 1
+                local ticket = stretchTicket
+                -- The outer edge stays pinned to the track padding while the knob stretches and settles.
+                local function edge(width) return on and (SWITCH_W - KNOB_PAD - width) or KNOB_PAD end
+                Tween(knob, { Position = UDim2.new(0, edge(KNOB + 4), 0.5, 0) }, KNOB_SLIDE)
+                Tween(knob, { Size = UDim2.fromOffset(KNOB + 4, KNOB - 2) }, KNOB_SQUASH)
+                task.delay(0.07, function()
+                    if ticket ~= stretchTicket or Library.Unloaded then return end
+                    Tween(knob, {
+                        Position = UDim2.new(0, edge(KNOB), 0.5, 0),
+                        Size = UDim2.fromOffset(KNOB, KNOB),
+                    }, TOGGLE_EASE)
+                end)
+            else
+                stretchTicket = stretchTicket + 1
+                Tween(knob, {
+                    Position = UDim2.new(0, x, 0.5, 0),
+                    Size = UDim2.fromOffset(w, h),
+                }, animate and KNOB_SQUASH or tw)
+            end
         end
         if check then
-            local wasVisible = check.Visible
-            check.Visible = on
-            if on and animate and not wasVisible then
-                local scale = check:FindFirstChildOfClass("UIScale") or Create("UIScale", { Parent = check })
-                scale.Scale = 0.6
+            local scale = check:FindFirstChildOfClass("UIScale")
+            local parts = toggle._checkParts
+            checkTicket = checkTicket + 1
+            local ticket = checkTicket
+            if not animate then
+                check.Visible = on
+                scale.Scale = 1
+                for _, part in ipairs(parts) do part.BackgroundTransparency = 0 end
+            elseif on and (flipped or not check.Visible) then
+                -- Check draws in: the short stroke first, then the long one, while the mark scales up.
+                check.Visible = true
+                scale.Scale = 0.55
+                for _, part in ipairs(parts) do part.BackgroundTransparency = 1 end
                 Tween(scale, { Scale = 1 }, TOGGLE_EASE)
+                Tween(parts[1], { BackgroundTransparency = 0 }, KNOB_SQUASH)
+                task.delay(0.05, function()
+                    if ticket ~= checkTicket or Library.Unloaded then return end
+                    Tween(parts[2], { BackgroundTransparency = 0 }, TOGGLE_EASE)
+                end)
+            elseif not on and check.Visible then
+                Tween(scale, { Scale = 0.7 }, HOVER_EASE)
+                for _, part in ipairs(parts) do Tween(part, { BackgroundTransparency = 1 }, HOVER_EASE) end
+                task.delay(0.12, function()
+                    if ticket ~= checkTicket or Library.Unloaded then return end
+                    check.Visible = false
+                end)
             end
         end
     end
