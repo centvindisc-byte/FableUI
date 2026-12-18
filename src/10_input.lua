@@ -1,9 +1,11 @@
 -------------------------------------------------------------------------------------------------------
 -- Input (text box)
 -------------------------------------------------------------------------------------------------------
-local IN_FADE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local IN_STATE = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local IN_SHAKE = TweenInfo.new(0.04, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+local IN = {
+    IN_FADE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    IN_STATE = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    IN_SHAKE = TweenInfo.new(0.04, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+}
 
 function Container:AddInput(idx, info)
     info = info or {}
@@ -70,11 +72,11 @@ function Container:AddInput(idx, info)
     local focused, hovered = false, false
     local function paintField()
         local hot = hovered and not input.Disabled
-        Fable.BindTween(field, { BackgroundColor3 = (hot and not focused) and "Hover" or "Elevated" }, IN_FADE)
-        Fable.BindTween(stroke, { Color = focused and "Accent" or (hot and "BorderStrong" or "Border") }, IN_STATE)
-        Tween(haloStroke, { Transparency = focused and 0.78 or 1 }, IN_STATE)
+        Fable.BindTween(field, { BackgroundColor3 = (hot and not focused) and "Hover" or "Elevated" }, IN.IN_FADE)
+        Fable.BindTween(stroke, { Color = focused and "Accent" or (hot and "BorderStrong" or "Border") }, IN.IN_STATE)
+        Tween(haloStroke, { Transparency = focused and 0.78 or 1 }, IN.IN_STATE)
         -- The placeholder dims while the box has focus, so the caret reads first.
-        Fable.BindTween(box, { PlaceholderColor3 = focused and "BorderStrong" or "TextFaint" }, IN_STATE)
+        Fable.BindTween(box, { PlaceholderColor3 = focused and "BorderStrong" or "TextFaint" }, IN.IN_STATE)
     end
     field.MouseEnter:Connect(function() hovered = true paintField() end)
     field.MouseLeave:Connect(function() hovered = false paintField() end)
@@ -87,7 +89,7 @@ function Container:AddInput(idx, info)
         local steps = { 3, -3, 2, -1, 0 }
         local function stepAt(i)
             if ticket ~= shakeTicket or Library.Unloaded then return end
-            Tween(field, { Position = UDim2.new(0, steps[i], 1, 0) }, IN_SHAKE)
+            Tween(field, { Position = UDim2.new(0, steps[i], 1, 0) }, IN.IN_SHAKE)
             if i < #steps then task.delay(0.04, function() stepAt(i + 1) end) end
         end
         stepAt(1)
@@ -97,7 +99,7 @@ function Container:AddInput(idx, info)
     local function playReset()
         box.TextTransparency = 1
         box.Position = UDim2.fromOffset(11, -4)
-        Tween(box, { TextTransparency = 0, Position = UDim2.fromOffset(11, 0) }, IN_STATE)
+        Tween(box, { TextTransparency = 0, Position = UDim2.fromOffset(11, 0) }, IN.IN_STATE)
     end
 
     local function clean(text)
@@ -184,8 +186,8 @@ function Container:AddInput(idx, info)
     function input:SetDisabled(disabled)
         self.Disabled = disabled == true
         box.TextEditable = not self.Disabled
-        Fable.BindTween(box, { TextColor3 = self.Disabled and "TextFaint" or "Text" }, IN_STATE)
-        if label then Fable.BindTween(label, { TextColor3 = self.Disabled and "TextFaint" or "Text" }, IN_STATE) end
+        Fable.BindTween(box, { TextColor3 = self.Disabled and "TextFaint" or "Text" }, IN.IN_STATE)
+        if label then Fable.BindTween(label, { TextColor3 = self.Disabled and "TextFaint" or "Text" }, IN.IN_STATE) end
         paintField()
         if self.Disabled and box:IsFocused() then box:ReleaseFocus() end
     end

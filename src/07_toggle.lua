@@ -4,9 +4,12 @@
 -- Switch: a squircle track (not a full pill) that matches the thick slider. Off it is an Elevated well
 -- with a hairline border and a muted knob; on it fills with the SliderStart -> SliderEnd gradient and a
 -- near-white rounded-square knob slides across. All offsets are whole pixels.
-local SWITCH_W, SWITCH_H, SWITCH_R = 42, 24, 8
-local KNOB, KNOB_R, KNOB_PAD, KNOB_PRESS = 18, 6, 3, 4
-local BOX, BOX_R = 18, 6
+-- Constants live in one table: the bundle shares a single scope capped at 200 locals.
+local TG = {
+    SWITCH_W = 42, SWITCH_H = 24, SWITCH_R = 8,
+    KNOB = 18, KNOB_R = 6, KNOB_PAD = 3, KNOB_PRESS = 4,
+    BOX = 18, BOX_R = 6,
+}
 
 -- Shared row geometry for every form control, so toggles, dropdowns, inputs, key pickers and colour
 -- swatches line up with each other and with the 28 px slider track (radius 9, about 32 %):
@@ -18,10 +21,11 @@ Fable.Metrics = {
     Row = 30, Caption = 18, CaptionGap = 6, Field = 28, FieldRadius = 9, FieldInset = 12,
     Accessory = 24, AccessoryRadius = 8,
 }
-local TOGGLE_EASE = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local KNOB_SLIDE = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-local KNOB_SQUASH = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local HOVER_EASE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+TG.TOGGLE_EASE = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+TG.KNOB_SLIDE = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+TG.KNOB_SQUASH = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+TG.HOVER_EASE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 -- True when a GuiObject and every ancestor are visible and its ScreenGui is enabled. Animated loops
 -- use it to skip work for elements on hidden tabs, collapsed groups or a closed window.
@@ -51,12 +55,12 @@ function Fable.BindTween(instance, map, info)
         entry[property] = token
         goals[property] = Theme.Tokens[token]
     end
-    return Tween(instance, goals, info or HOVER_EASE)
+    return Tween(instance, goals, info or TG.HOVER_EASE)
 end
 
 -- Like U.HoverFill (same tokens and return value), but the fill fades between states: 0.12 s for
 -- hover, 0.08 s for press.
-local PRESS_EASE = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+TG.PRESS_EASE = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 function Fable.HoverTween(target, hitbox, tokens, isEnabled)
     tokens = tokens or {}
     local rest, hover, pressedToken = tokens[1] or "Elevated", tokens[2] or "Hover", tokens[3] or "Pressed"
@@ -66,11 +70,11 @@ function Fable.HoverTween(target, hitbox, tokens, isEnabled)
         if not isEnabled or isEnabled() then
             if state.Pressed then token = pressedToken elseif state.Hovered then token = hover end
         end
-        Fable.BindTween(target, { BackgroundColor3 = token }, info or HOVER_EASE)
+        Fable.BindTween(target, { BackgroundColor3 = token }, info or TG.HOVER_EASE)
     end
     hitbox.MouseEnter:Connect(function() state.Hovered = true paint() end)
     hitbox.MouseLeave:Connect(function() state.Hovered = false state.Pressed = false paint() end)
-    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint(PRESS_EASE) end)
+    hitbox.MouseButton1Down:Connect(function() state.Pressed = true paint(TG.PRESS_EASE) end)
     hitbox.MouseButton1Up:Connect(function() state.Pressed = false paint() end)
     Theme.Bind(target, { BackgroundColor3 = rest })
     state.Paint = function() paint() end
@@ -79,15 +83,15 @@ end
 
 -- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
 -- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
-local Flow = { Items = {}, Conn = nil }
-Fable.ToggleFlow = Flow
-function Flow.Add(entry)
-    table.insert(Flow.Items, entry)
-    if Flow.Conn then return end
-    Flow.Conn = U.Connect(RunService.Heartbeat, function()
+TG.Flow = { Items = {}, Conn = nil }
+Fable.ToggleFlow = TG.Flow
+function TG.Flow.Add(entry)
+    table.insert(TG.Flow.Items, entry)
+    if TG.Flow.Conn then return end
+    TG.Flow.Conn = U.Connect(RunService.Heartbeat, function()
         if Library.Unloaded then return end
         local t = os.clock()
-        local items = Flow.Items
+        local items = TG.Flow.Items
         for index = #items, 1, -1 do
             local item = items[index]
             local gradient = item.Gradient
@@ -110,7 +114,7 @@ function Flow.Add(entry)
     end)
 end
 
-local function toggleCommon(container, idx, info, style)
+function TG.Common(container, idx, info, style)
     info = info or {}
     local toggle = Fable.Element("Toggle", {
         Text = tostring(info.Text or idx or "Toggle"),
@@ -129,42 +133,42 @@ local function toggleCommon(container, idx, info, style)
 
     local checkbox = style == "Checkbox"
     local control, knob, check, label
-    local radius = checkbox and BOX_R or SWITCH_R
+    local radius = checkbox and TG.BOX_R or TG.SWITCH_R
 
     if checkbox then
         control = Create("Frame", {
             Name = "Box",
             AnchorPoint = Vector2.new(0, 0.5),
             Position = UDim2.new(0, 0, 0.5, 0),
-            Size = UDim2.fromOffset(BOX, BOX),
+            Size = UDim2.fromOffset(TG.BOX, TG.BOX),
             BorderSizePixel = 0,
             Parent = row,
         })
         label = Text({
-            Position = UDim2.fromOffset(BOX + 10, 0),
-            Size = UDim2.new(1, -(BOX + 10), 1, 0),
+            Position = UDim2.fromOffset(TG.BOX + 10, 0),
+            Size = UDim2.new(1, -(TG.BOX + 10), 1, 0),
             Text = toggle.Text,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Parent = row,
         })
-        toggle._labelInset = BOX + 10
+        toggle._labelInset = TG.BOX + 10
         Fable.Accessories(toggle, row, label, 0)
     else
         control = Create("Frame", {
             Name = "Switch",
             AnchorPoint = Vector2.new(1, 0.5),
             Position = UDim2.new(1, 0, 0.5, 0),
-            Size = UDim2.fromOffset(SWITCH_W, SWITCH_H),
+            Size = UDim2.fromOffset(TG.SWITCH_W, TG.SWITCH_H),
             BorderSizePixel = 0,
             Parent = row,
         })
         label = Text({
-            Size = UDim2.new(1, -(SWITCH_W + 12), 1, 0),
+            Size = UDim2.new(1, -(TG.SWITCH_W + 12), 1, 0),
             Text = toggle.Text,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Parent = row,
         })
-        Fable.Accessories(toggle, row, label, SWITCH_W + 12)
+        Fable.Accessories(toggle, row, label, TG.SWITCH_W + 12)
     end
     Corner(control, radius)
     local stroke = Stroke(control, "Border")
@@ -195,7 +199,7 @@ local function toggleCommon(container, idx, info, style)
     })
     Corner(fill, radius)
     local gradient = Create("UIGradient", { Rotation = 0, Parent = fill })
-    Flow.Add({
+    TG.Flow.Add({
         Gradient = gradient,
         Control = control,
         Phase = math.random() * 6.28,
@@ -233,13 +237,13 @@ local function toggleCommon(container, idx, info, style)
         knob = Create("Frame", {
             Name = "Knob",
             AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, KNOB_PAD, 0.5, 0),
-            Size = UDim2.fromOffset(KNOB, KNOB),
+            Position = UDim2.new(0, TG.KNOB_PAD, 0.5, 0),
+            Size = UDim2.fromOffset(TG.KNOB, TG.KNOB),
             BorderSizePixel = 0,
             ZIndex = 2,
             Parent = control,
         })
-        Corner(knob, KNOB_R)
+        Corner(knob, TG.KNOB_R)
         -- A faint dark hairline keeps the knob crisp against the light end of the gradient.
         Stroke(knob, "Shadow", 1, 0.82)
     end
@@ -250,9 +254,9 @@ local function toggleCommon(container, idx, info, style)
     local function paint(animate)
         local on = toggle.Value
         local disabled = toggle.Disabled
-        local tw = animate and TOGGLE_EASE or TweenInfo.new(0)
+        local tw = animate and TG.TOGGLE_EASE or TweenInfo.new(0)
         local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
-        if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TOGGLE_EASE)
+        if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TG.TOGGLE_EASE)
         else Theme.Bind(label, { TextColor3 = labelToken }) end
 
         -- Track / box base.
@@ -287,7 +291,7 @@ local function toggleCommon(container, idx, info, style)
         Theme.Bind(haloStroke, { Color = toggle.Risky and "Danger" or "Accent" })
         local haloAlpha = 1
         if hot then haloAlpha = pressed and 0.62 or (on and 0.72 or 0.82) end
-        Tween(haloStroke, { Transparency = haloAlpha }, animate and HOVER_EASE or tw)
+        Tween(haloStroke, { Transparency = haloAlpha }, animate and TG.HOVER_EASE or tw)
 
         local flipped = lastOn ~= nil and lastOn ~= on
         lastOn = on
@@ -297,9 +301,9 @@ local function toggleCommon(container, idx, info, style)
             -- Pressed: the knob squashes (wider, shorter) toward the side it will travel to, its outer
             -- edge pinned to the track padding.
             local squash = pressed and not disabled
-            local w = KNOB + (squash and KNOB_PRESS or 0)
-            local h = KNOB - (squash and 2 or 0)
-            local x = on and (SWITCH_W - KNOB_PAD - w) or KNOB_PAD
+            local w = TG.KNOB + (squash and TG.KNOB_PRESS or 0)
+            local h = TG.KNOB - (squash and 2 or 0)
+            local x = on and (TG.SWITCH_W - TG.KNOB_PAD - w) or TG.KNOB_PAD
             Tween(knob, {
                 BackgroundColor3 = Theme.Get((on and not disabled) and "Knob" or "KnobOff"),
                 BackgroundTransparency = disabled and 0.35 or 0,
@@ -309,22 +313,22 @@ local function toggleCommon(container, idx, info, style)
                 stretchTicket = stretchTicket + 1
                 local ticket = stretchTicket
                 -- The outer edge stays pinned to the track padding while the knob stretches and settles.
-                local function edge(width) return on and (SWITCH_W - KNOB_PAD - width) or KNOB_PAD end
-                Tween(knob, { Position = UDim2.new(0, edge(KNOB + 4), 0.5, 0) }, KNOB_SLIDE)
-                Tween(knob, { Size = UDim2.fromOffset(KNOB + 4, KNOB - 2) }, KNOB_SQUASH)
+                local function edge(width) return on and (TG.SWITCH_W - TG.KNOB_PAD - width) or TG.KNOB_PAD end
+                Tween(knob, { Position = UDim2.new(0, edge(TG.KNOB + 4), 0.5, 0) }, TG.KNOB_SLIDE)
+                Tween(knob, { Size = UDim2.fromOffset(TG.KNOB + 4, TG.KNOB - 2) }, TG.KNOB_SQUASH)
                 task.delay(0.07, function()
                     if ticket ~= stretchTicket or Library.Unloaded then return end
                     Tween(knob, {
-                        Position = UDim2.new(0, edge(KNOB), 0.5, 0),
-                        Size = UDim2.fromOffset(KNOB, KNOB),
-                    }, TOGGLE_EASE)
+                        Position = UDim2.new(0, edge(TG.KNOB), 0.5, 0),
+                        Size = UDim2.fromOffset(TG.KNOB, TG.KNOB),
+                    }, TG.TOGGLE_EASE)
                 end)
             else
                 stretchTicket = stretchTicket + 1
                 Tween(knob, {
                     Position = UDim2.new(0, x, 0.5, 0),
                     Size = UDim2.fromOffset(w, h),
-                }, animate and KNOB_SQUASH or tw)
+                }, animate and TG.KNOB_SQUASH or tw)
             end
         end
         if check then
@@ -341,15 +345,15 @@ local function toggleCommon(container, idx, info, style)
                 check.Visible = true
                 scale.Scale = 0.55
                 for _, part in ipairs(parts) do part.BackgroundTransparency = 1 end
-                Tween(scale, { Scale = 1 }, TOGGLE_EASE)
-                Tween(parts[1], { BackgroundTransparency = 0 }, KNOB_SQUASH)
+                Tween(scale, { Scale = 1 }, TG.TOGGLE_EASE)
+                Tween(parts[1], { BackgroundTransparency = 0 }, TG.KNOB_SQUASH)
                 task.delay(0.05, function()
                     if ticket ~= checkTicket or Library.Unloaded then return end
-                    Tween(parts[2], { BackgroundTransparency = 0 }, TOGGLE_EASE)
+                    Tween(parts[2], { BackgroundTransparency = 0 }, TG.TOGGLE_EASE)
                 end)
             elseif not on and check.Visible then
-                Tween(scale, { Scale = 0.7 }, HOVER_EASE)
-                for _, part in ipairs(parts) do Tween(part, { BackgroundTransparency = 1 }, HOVER_EASE) end
+                Tween(scale, { Scale = 0.7 }, TG.HOVER_EASE)
+                for _, part in ipairs(parts) do Tween(part, { BackgroundTransparency = 1 }, TG.HOVER_EASE) end
                 task.delay(0.12, function()
                     if ticket ~= checkTicket or Library.Unloaded then return end
                     check.Visible = false
@@ -425,9 +429,9 @@ end
 
 function Container:AddToggle(idx, info)
     local style = (Library.ForceCheckbox or (info and info.Checkbox == true)) and "Checkbox" or "Switch"
-    return toggleCommon(self, idx, info, style)
+    return TG.Common(self, idx, info, style)
 end
 
 function Container:AddCheckbox(idx, info)
-    return toggleCommon(self, idx, info, "Checkbox")
+    return TG.Common(self, idx, info, "Checkbox")
 end

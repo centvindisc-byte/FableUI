@@ -1,13 +1,14 @@
 -------------------------------------------------------------------------------------------------------
 -- Key picker and the keybind list
 -------------------------------------------------------------------------------------------------------
-local MOUSE_KEYS = {
+local KP = {}
+KP.MOUSE_KEYS = {
     MB1 = Enum.UserInputType.MouseButton1,
     MB2 = Enum.UserInputType.MouseButton2,
     MB3 = Enum.UserInputType.MouseButton3,
 }
 
-local SHORT_NAMES = {
+KP.SHORT_NAMES = {
     LeftShift = "LShift", RightShift = "RShift", LeftControl = "LCtrl", RightControl = "RCtrl",
     LeftAlt = "LAlt", RightAlt = "RAlt", LeftSuper = "LSuper", RightSuper = "RSuper",
     Return = "Enter", Backspace = "Back", CapsLock = "Caps", PageUp = "PgUp", PageDown = "PgDn",
@@ -21,7 +22,7 @@ function Fable.KeyName(key)
     if key == nil or key == "" then return "None" end
     if typeof(key) == "EnumItem" then
         if key.EnumType == Enum.UserInputType then
-            for name, kind in pairs(MOUSE_KEYS) do
+            for name, kind in pairs(KP.MOUSE_KEYS) do
                 if kind == key then return name end
             end
             return "None"
@@ -32,26 +33,26 @@ function Fable.KeyName(key)
 end
 
 function Fable.KeyDisplay(name)
-    return SHORT_NAMES[name] or name
+    return KP.SHORT_NAMES[name] or name
 end
 
 function Fable.KeyMatches(input, name)
     if name == nil or name == "None" then return false end
-    local mouse = MOUSE_KEYS[name]
+    local mouse = KP.MOUSE_KEYS[name]
     if mouse then return input.UserInputType == mouse end
     return input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode.Name == name
 end
 
-local function keyFromInput(input)
-    for name, kind in pairs(MOUSE_KEYS) do
+function KP.keyFromInput(input)
+    for name, kind in pairs(KP.MOUSE_KEYS) do
         if input.UserInputType == kind then return name end
     end
     if input.UserInputType == Enum.UserInputType.Keyboard then return input.KeyCode.Name end
     return nil
 end
 
-local function isHeld(name)
-    local mouse = MOUSE_KEYS[name]
+function KP.isHeld(name)
+    local mouse = KP.MOUSE_KEYS[name]
     if mouse then return UserInputService:IsMouseButtonPressed(mouse) end
     local ok, code = pcall(function() return Enum.KeyCode[name] end)
     return ok and code ~= nil and UserInputService:IsKeyDown(code)
@@ -529,7 +530,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         if self.Mode == "Always" then return true end
         if self.Mode == "Hold" then
             if self.Value == "None" then return false end
-            return isHeld(self.Value)
+            return KP.isHeld(self.Value)
         end
         return self.Toggled
     end
@@ -584,7 +585,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
                     stopListening()
                     return
                 end
-                local name = keyFromInput(input)
+                local name = KP.keyFromInput(input)
                 if not name then return end
                 if name == "MB1" then
                     -- A left click elsewhere cancels; on the chip itself it binds MB1 once the

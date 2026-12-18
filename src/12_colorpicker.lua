@@ -1,15 +1,14 @@
 -------------------------------------------------------------------------------------------------------
 -- Colour picker: a swatch on the row, a popover with saturation/value field, hue and alpha bars, hex
 -------------------------------------------------------------------------------------------------------
-local PICKER_W = 236
-local FIELD_H = 150
-local CP_EASE = {
+local CP = { PICKER_W = 236, FIELD_H = 150 }
+CP.CP_EASE = {
     Move = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
     Fade = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 }
 
-local function hueSequence()
+function CP.hueSequence()
     local points = {}
     for index = 0, 6 do
         local alpha = index / 6
@@ -18,7 +17,7 @@ local function hueSequence()
     return ColorSequence.new(points)
 end
 
-local function toHex(color)
+function CP.toHex(color)
     return string.format("#%02X%02X%02X",
         math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5))
 end
@@ -57,9 +56,9 @@ function Fable.ColorPicker(parent, strip, idx, info)
     local panel
     local function paintSwatch()
         local scale = swatchDown and 0.92 or (swatchHot and 1.1 or 1)
-        Tween(swatchScale, { Scale = scale }, swatchDown and CP_EASE.Press or CP_EASE.Fade)
+        Tween(swatchScale, { Scale = scale }, swatchDown and CP.CP_EASE.Press or CP.CP_EASE.Fade)
         local openNow = Fable.Popup.IsOpen(panel)
-        Fable.BindTween(swatchStroke, { Color = (openNow or swatchHot) and "Accent" or "BorderStrong" }, CP_EASE.Fade)
+        Fable.BindTween(swatchStroke, { Color = (openNow or swatchHot) and "Accent" or "BorderStrong" }, CP.CP_EASE.Fade)
     end
     swatchHit.MouseEnter:Connect(function() swatchHot = true paintSwatch() end)
     swatchHit.MouseLeave:Connect(function() swatchHot = false swatchDown = false paintSwatch() end)
@@ -67,8 +66,8 @@ function Fable.ColorPicker(parent, strip, idx, info)
     swatchHit.MouseButton1Up:Connect(function() swatchDown = false paintSwatch() end)
 
     -- Popover ------------------------------------------------------------------------------------
-    local height = 12 + 18 + 8 + FIELD_H + 10 + 10 + (picker.HasAlpha and 20 or 0) + 10 + 30 + 12
-    panel = Fable.Panel({ Name = "ColorPicker", Size = UDim2.fromOffset(PICKER_W, height) })
+    local height = 12 + 18 + 8 + CP.FIELD_H + 10 + 10 + (picker.HasAlpha and 20 or 0) + 10 + 30 + 12
+    panel = Fable.Panel({ Name = "ColorPicker", Size = UDim2.fromOffset(CP.PICKER_W, height) })
     Theme.Bind(panel, { BackgroundColor3 = "Elevated" })
     Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99)
     Padding(panel, 12, 12, 12, 12)
@@ -84,7 +83,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
 
     local field = Create("Frame", {
         Position = UDim2.fromOffset(0, 26),
-        Size = UDim2.new(1, 0, 0, FIELD_H),
+        Size = UDim2.new(1, 0, 0, CP.FIELD_H),
         BorderSizePixel = 0,
         ZIndex = 101,
         Parent = panel,
@@ -151,9 +150,9 @@ function Fable.ColorPicker(parent, strip, idx, info)
         return frame, cursor, Hitbox(frame, 104)
     end
 
-    local hueY = 26 + FIELD_H + 10
+    local hueY = 26 + CP.FIELD_H + 10
     local hueBar, hueCursor, hueHit = bar(hueY, "Hue")
-    Create("UIGradient", { Color = hueSequence(), Parent = hueBar })
+    Create("UIGradient", { Color = CP.hueSequence(), Parent = hueBar })
 
     local alphaBar, alphaCursor, alphaHit, alphaGradient
     if picker.HasAlpha then
@@ -205,7 +204,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         picker.Value = color
         local function set(instance, goals)
             if animate then
-                Tween(instance, goals, CP_EASE.Move)
+                Tween(instance, goals, CP.CP_EASE.Move)
             else
                 for key, value in pairs(goals) do instance[key] = value end
             end
@@ -220,7 +219,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
             set(alphaCursor, { Position = UDim2.fromScale(picker.Transparency, 0.5) })
         end
         if not hexBox:IsFocused() then
-            local text = toHex(color)
+            local text = CP.toHex(color)
             if picker.HasAlpha then text = text .. "  " .. math.floor((1 - picker.Transparency) * 100 + 0.5) .. "%" end
             hexBox.Text = text
         end
@@ -266,9 +265,9 @@ function Fable.ColorPicker(parent, strip, idx, info)
         if U.IsPointer(input) then dragging = nil end
     end)
 
-    hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP_EASE.Fade) end)
+    hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP.CP_EASE.Fade) end)
     hexBox.FocusLost:Connect(function()
-        Fable.BindTween(hexStroke, { Color = "Border" }, CP_EASE.Fade)
+        Fable.BindTween(hexStroke, { Color = "Border" }, CP.CP_EASE.Fade)
         local code = string.match(hexBox.Text, "#?(%x%x%x%x%x%x)")
         if code then
             local ok, color = pcall(Color3.fromHex, code)
@@ -283,12 +282,12 @@ function Fable.ColorPicker(parent, strip, idx, info)
 
     local function open()
         if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
-        Fable.Popup.Place(panel, swatch, PICKER_W)
+        Fable.Popup.Place(panel, swatch, CP.PICKER_W)
         Fable.Popup.Open(panel, swatch, paintSwatch)
         paintSwatch()
     end
     swatchHit.MouseButton1Click:Connect(open)
-    Tooltip.Attach(swatchHit, function() return toHex(picker.Value) end)
+    Tooltip.Attach(swatchHit, function() return CP.toHex(picker.Value) end)
 
     -- API ----------------------------------------------------------------------------------------
     -- SetValue takes an HSV table { h, s, v } (Linoria/Obsidian) or a Color3, plus an optional transparency.

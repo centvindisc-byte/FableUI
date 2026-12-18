@@ -1,13 +1,38 @@
 -------------------------------------------------------------------------------------------------------
 -- Dropdown (single, multi, searchable, player and team lists)
 -------------------------------------------------------------------------------------------------------
-local ITEM_H, ITEM_GAP, MAX_ITEMS = 28, 2, 8
-local DD_FADE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local DD_STATE = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local DD_STAGGER, DD_STAGGER_COUNT = 0.018, 8
+-- One table for the constants and helpers: the bundle shares a single scope capped at 200 locals.
+local DD = {
+    ITEM_H = 28, ITEM_GAP = 2, MAX_ITEMS = 8,
+    DD_FADE = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    DD_STATE = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    DD_STAGGER = 0.018, DD_STAGGER_COUNT = 8,
+}
+
+-- Synchronous width of a line of bold UI text (Builder Sans Bold), for fitting text without yielding.
+-- Falls back to an estimate where TextService can't measure.
+function Fable.MeasureText(text, size)
+    local ok, bounds = pcall(function()
+        return TextService:GetTextSize(text, size, Enum.Font.BuilderSansBold, Vector2.new(10000, 200))
+    end)
+    if ok and typeof(bounds) == "Vector2" then return bounds.X end
+    return #text * size * 0.55
+end
+
+-- Keeps an open popup attached to its anchor: when the anchor moves (page scroll, window drag, DPI
+-- change) the popup is placed again; when the anchor leaves the screen the popup closes.
+function Fable.FollowAnchor(panel, anchor, place)
+    local function follow()
+        if Library.Unloaded or not Fable.Popup.IsOpen(panel) then return end
+        if not Fable.Shown(anchor) then Fable.Popup.Close() return end
+        place()
+    end
+    anchor:GetPropertyChangedSignal("AbsolutePosition"):Connect(follow)
+    anchor:GetPropertyChangedSignal("AbsoluteSize"):Connect(follow)
+end
 
 -- Player and team lists. Players show as "DisplayName (@Name)"; the value stays the user name.
-local function specialValues(kind, excludeLocal)
+function DD.specialValues(kind, excludeLocal)
     local values, names = {}, {}
     if kind == "Player" then
         for _, player in ipairs(Players:GetPlayers()) do
@@ -29,7 +54,7 @@ local function specialValues(kind, excludeLocal)
 end
 
 -- Values may be a list or a dictionary of value -> display text (sorted by its display text).
-local function normalizeValues(source)
+function DD.normalizeValues(source)
     local values, names = {}, {}
     if typeof(source) ~= "table" then return values, names end
     if #source > 0 or next(source) == nil then
@@ -62,45 +87,56 @@ function Container:AddDropdown(idx, info)
         DisabledTooltip = info.DisabledTooltip,
         Callback = info.Callback,
         FormatDisplayValue = info.FormatDisplayValue,
-        MaxVisibleDropdownItems = tonumber(info.MaxVisibleDropdownItems) or MAX_ITEMS,
+        MaxVisibleDropdownItems = tonumber(info.MaxVisibleDropdownItems) or DD.MAX_ITEMS,
         Visible = info.Visible,
     })
     if dropdown.SpecialType then
-        dropdown.Values, dropdown.DisplayNames = specialValues(dropdown.SpecialType, dropdown.ExcludeLocalPlayer)
+        dropdown.Values, dropdown.DisplayNames = DD.specialValues(dropdown.SpecialType, dropdown.ExcludeLocalPlayer)
     else
-        dropdown.Values, dropdown.DisplayNames = normalizeValues(info.Values)
+        dropdown.Values, dropdown.DisplayNames = DD.normalizeValues(info.Values)
     end
     for _, value in ipairs(info.DisabledValues or {}) do dropdown.DisabledValues[value] = true end
     dropdown.Value = dropdown.Multi and {} or nil
 
+    -- Same geometry as the slider: an 18 px caption, 6 px gap, then a 28 px field with radius 9.
+    -- Without a caption the field sits centred in a standard 30 px row.
+    local G = Fable.Metrics
     local hasLabel = dropdown.Text ~= nil and dropdown.Text ~= ""
-    local row = Fable.NewRow(self, hasLabel and 56 or 32, dropdown)
+    local row = Fable.NewRow(self, hasLabel and (G.Caption + G.CaptionGap + G.Field) or G.Row, dropdown)
 
     local label
     if hasLabel then
-        label = Text({ Size = UDim2.new(1, 0, 0, 20), Text = dropdown.Text, TextTruncate = Enum.TextTruncate.AtEnd, Parent = row })
+        label = Text({
+            Size = UDim2.new(1, 0, 0, G.Caption),
+            Text = dropdown.Text,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            RichText = false,
+            Parent = row,
+        })
     end
     local field = Create("Frame", {
         Name = "Field",
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.fromScale(0, 1),
-        Size = UDim2.new(1, 0, 0, 32),
+        AnchorPoint = Vector2.new(0, hasLabel and 1 or 0.5),
+        Position = UDim2.fromScale(0, hasLabel and 1 or 0.5),
+        Size = UDim2.new(1, 0, 0, G.Field),
         BorderSizePixel = 0,
         Parent = row,
     })
-    Corner(field, 7)
+    Corner(field, G.FieldRadius)
     local fieldStroke = Stroke(field, "Border")
+    -- Values are user data, so they render as plain text (an "&" or "<" never turns into markup).
     local display = Text({
-        Position = UDim2.fromOffset(11, 0),
-        Size = UDim2.new(1, -36, 1, 0),
+        Position = UDim2.fromOffset(G.FieldInset, 0),
+        Size = UDim2.new(1, -(G.FieldInset + 30), 1, 0),
         Text = "",
         TextSize = 13,
         TextTruncate = Enum.TextTruncate.AtEnd,
+        RichText = false,
         Parent = field,
     })
     local chevron = U.Chevron(field, 8, "TextMuted")
     chevron.AnchorPoint = Vector2.new(1, 0.5)
-    chevron.Position = UDim2.new(1, -10, 0.5, 1)
+    chevron.Position = UDim2.new(1, -12, 0.5, 0)
     local hit = Hitbox(field, 2)
     local fill = Fable.HoverTween(field, hit, { "Elevated", "Hover", "Hover" }, function() return not dropdown.Disabled end)
     dropdown.Label, dropdown.Field, dropdown.Display = label, field, display
@@ -109,51 +145,58 @@ function Container:AddDropdown(idx, info)
     local panel = Fable.Panel({ Name = "DropdownList", Clip = true })
     Theme.Bind(panel, { BackgroundColor3 = "Elevated" })
     Fable.TrackShadow(panel, Fable.OverlayLayer, 18, 99)
+    -- 4 px inside a radius 9 panel: rows and the search box use radius 5 so the corners stay concentric,
+    -- and their text starts 8 px in, landing exactly under the field's own text (4 + 8 = 12).
     Padding(panel, 4, 4, 4, 4)
     local searchBox
     local listTop = 0
     if dropdown.Searchable then
         local searchFrame = Create("Frame", {
-            Size = UDim2.new(1, 0, 0, 30),
+            Size = UDim2.new(1, 0, 0, DD.ITEM_H),
             BorderSizePixel = 0,
             ZIndex = 101,
             Parent = panel,
         })
         Theme.Bind(searchFrame, { BackgroundColor3 = "Surface" })
-        Corner(searchFrame, 6)
+        Corner(searchFrame, 5)
         local searchStroke = Stroke(searchFrame, "Border")
         searchBox = Text({
             Class = "TextBox",
-            Position = UDim2.fromOffset(9, 0),
-            Size = UDim2.new(1, -18, 1, 0),
+            Position = UDim2.fromOffset(8, 0),
+            Size = UDim2.new(1, -16, 1, 0),
             Text = "",
             PlaceholderText = "Search…",
             ClearTextOnFocus = false,
             TextSize = 13,
+            RichText = false,
+            ClipsDescendants = true,
             ZIndex = 102,
             Parent = searchFrame,
         })
         Theme.Bind(searchBox, { PlaceholderColor3 = "TextFaint" })
         -- Focus ring: the hairline eases to the accent while typing and back when focus leaves.
-        searchBox.Focused:Connect(function() Fable.BindTween(searchStroke, { Color = "Accent" }, DD_FADE) end)
-        searchBox.FocusLost:Connect(function() Fable.BindTween(searchStroke, { Color = "Border" }, DD_FADE) end)
-        listTop = 34
+        searchBox.Focused:Connect(function() Fable.BindTween(searchStroke, { Color = "Accent" }, DD.DD_FADE) end)
+        searchBox.FocusLost:Connect(function() Fable.BindTween(searchStroke, { Color = "Border" }, DD.DD_FADE) end)
+        listTop = DD.ITEM_H + 4
     end
     local list = Create("ScrollingFrame", {
         Position = UDim2.fromOffset(0, listTop),
         Size = UDim2.new(1, 0, 1, -listTop),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ScrollBarThickness = 2,
+        ScrollBarThickness = 3,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        -- The bar takes its own lane instead of painting over the rows' check marks.
+        VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ZIndex = 101,
         Parent = panel,
     })
     Theme.Bind(list, { ScrollBarImageColor3 = "BorderStrong" })
-    List(list, ITEM_GAP)
+    List(list, DD.ITEM_GAP)
     local empty = Text({
-        Size = UDim2.new(1, 0, 0, ITEM_H),
+        Size = UDim2.new(1, 0, 0, DD.ITEM_H),
         Text = "No results",
         TextSize = 13,
         Color = "TextFaint",
@@ -184,14 +227,14 @@ function Container:AddDropdown(idx, info)
         local token = disabled and "TextFaint" or (selected and "AccentText" or "Text")
         if item.Token ~= token then
             item.Token = token
-            Fable.BindTween(item.Label, { TextColor3 = token }, DD_FADE)
+            Fable.BindTween(item.Label, { TextColor3 = token }, DD.DD_FADE)
         end
         -- Hover: the highlight fades in and the label nudges 2 px right.
         if item.Hot ~= hot then
             item.Hot = hot
-            Tween(item.Frame, { BackgroundTransparency = hot and 0 or 1 }, DD_FADE)
+            Tween(item.Frame, { BackgroundTransparency = hot and 0 or 1 }, DD.DD_FADE)
             if not item.Revealing then
-                Tween(item.Label, { Position = UDim2.fromOffset(hot and 12 or 10, 0) }, DD_FADE)
+                Tween(item.Label, { Position = UDim2.fromOffset(hot and 10 or 8, 0) }, DD.DD_FADE)
             end
         end
         -- Selection: the check pops in (scale + fade) or fades out.
@@ -205,11 +248,11 @@ function Container:AddDropdown(idx, info)
                 check.Visible = true
                 scale.Scale = 0.5
                 for _, bar in ipairs(item.CheckBars) do bar.BackgroundTransparency = 1 end
-                Tween(scale, { Scale = 1 }, DD_STATE)
-                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 0 }, DD_FADE) end
+                Tween(scale, { Scale = 1 }, DD.DD_STATE)
+                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 0 }, DD.DD_FADE) end
             else
-                Tween(scale, { Scale = 0.6 }, DD_FADE)
-                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 1 }, DD_FADE) end
+                Tween(scale, { Scale = 0.6 }, DD.DD_FADE)
+                for _, bar in ipairs(item.CheckBars) do Tween(bar, { BackgroundTransparency = 1 }, DD.DD_FADE) end
                 task.delay(0.12, function()
                     if item.CheckTicket ~= ticket or Library.Unloaded then return end
                     check.Visible = false
@@ -230,19 +273,36 @@ function Container:AddDropdown(idx, info)
             local chosen = {}
             for _, value in ipairs(dropdown:GetActiveValues()) do table.insert(chosen, nameOf(value)) end
             if #chosen == 0 then return dropdown.Placeholder, false end
-            return table.concat(chosen, ", "), true
+            -- Too many to show: as many names as fit, then a count ("Trees, Water  +3").
+            local full = table.concat(chosen, ", ")
+            local width = display.AbsoluteSize.X / Library.DPIScale
+            if #chosen < 2 or width <= 0 then return full, true end
+            local size = display.TextSize
+            if Fable.MeasureText(full, size) <= width then return full, true end
+            for count = #chosen - 1, 1, -1 do
+                local text = table.concat(chosen, ", ", 1, count) .. "  +" .. (#chosen - count)
+                if count == 1 or Fable.MeasureText(text, size) <= width then return text, true end
+            end
+            return full, true
         end
         if dropdown.Value == nil then return dropdown.Placeholder, false end
         return nameOf(dropdown.Value), true
     end
 
-    local function paint()
+    local function paintDisplay()
         local text, chosen = displayText()
         display.Text = text
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
+    end
+
+    local function paint()
+        paintDisplay()
         if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
+        for _, bar in ipairs(chevron:GetChildren()) do
+            Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
+        end
         Fable.BindTween(fieldStroke, { Color = Fable.Popup.IsOpen(panel) and "Accent"
-            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD_FADE)
+            or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD.DD_FADE)
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -272,14 +332,51 @@ function Container:AddDropdown(idx, info)
             item.Frame.Visible = visible
             if visible then shown = shown + 1 end
         end
+        empty.Text = (query ~= "") and "No results" or "No options"
         empty.Visible = shown == 0
         return shown
     end
 
+    local shownCount = 0
     local function sizePanel()
-        local shown = math.max(1, math.min(filter(), dropdown.MaxVisibleDropdownItems))
-        local height = shown * (ITEM_H + ITEM_GAP) - ITEM_GAP + 8 + listTop
-        panel.Size = UDim2.fromOffset(field.AbsoluteSize.X / Library.DPIScale, height)
+        shownCount = filter()
+        local rows = math.max(1, math.min(shownCount, math.max(1, math.floor(dropdown.MaxVisibleDropdownItems))))
+        local height = rows * (DD.ITEM_H + DD.ITEM_GAP) - DD.ITEM_GAP + 8 + listTop
+        panel.Size = UDim2.fromOffset(math.floor(field.AbsoluteSize.X / Library.DPIScale + 0.5), height)
+        return rows
+    end
+
+    -- Opens scrolled so the chosen value sits in view (centred when the list is long), else at the top.
+    -- Returns the position of the first row in view, so the reveal staggers the rows actually seen.
+    local function scrollToSelection(rows)
+        local pitch = DD.ITEM_H + DD.ITEM_GAP
+        local target = 0
+        if not dropdown.Multi and dropdown.Value ~= nil and shownCount > rows then
+            local order = 0
+            for _, item in ipairs(items) do
+                if item.Frame.Visible then
+                    order = order + 1
+                    if item.Value == dropdown.Value then
+                        local first = U.Clamp(order - math.floor((rows - 1) / 2), 1, shownCount - rows + 1)
+                        target = (first - 1) * pitch
+                        break
+                    end
+                end
+            end
+        end
+        list.CanvasPosition = Vector2.new(0, target)
+        -- The canvas may only grow on the next layout pass, which would clamp the first assignment.
+        if target > 0 then
+            task.defer(function()
+                if Fable.Popup.IsOpen(panel) then list.CanvasPosition = Vector2.new(0, target) end
+            end)
+        end
+        return math.floor(target / pitch) + 1
+    end
+
+    local function place()
+        sizePanel()
+        Fable.Popup.Place(panel, field)
     end
 
     local function rebuild()
@@ -288,7 +385,7 @@ function Container:AddDropdown(idx, info)
         for index, value in ipairs(dropdown.Values) do
             local frame = Create("Frame", {
                 Name = tostring(value),
-                Size = UDim2.new(1, 0, 0, ITEM_H),
+                Size = UDim2.new(1, 0, 0, DD.ITEM_H),
                 BorderSizePixel = 0,
                 BackgroundTransparency = 1,
                 LayoutOrder = index,
@@ -298,17 +395,19 @@ function Container:AddDropdown(idx, info)
             Theme.Bind(frame, { BackgroundColor3 = "Hover" })
             Corner(frame, 5)
             local itemLabel = Text({
-                Position = UDim2.fromOffset(10, 0),
-                Size = UDim2.new(1, -36, 1, 0),
+                Position = UDim2.fromOffset(8, 0),
+                Size = UDim2.new(1, -38, 1, 0),
                 Text = nameOf(value),
                 TextSize = 13,
                 TextTruncate = Enum.TextTruncate.AtEnd,
+                RichText = false,
                 ZIndex = 103,
                 Parent = frame,
             })
+            -- The check's centre lines up with the field's chevron above it.
             local checkHolder = Box({
                 AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -8, 0.5, 0),
+                Position = UDim2.new(1, -6, 0.5, 0),
                 Size = UDim2.fromOffset(14, 14),
                 ZIndex = 103,
                 Parent = frame,
@@ -329,32 +428,33 @@ function Container:AddDropdown(idx, info)
             table.insert(items, item)
         end
         paint()
-        if Fable.Popup.IsOpen(panel) then sizePanel() end
+        if Fable.Popup.IsOpen(panel) then place() end
     end
 
     -- Staggered reveal: the first rows fade in and rise 4 px, about 18 ms apart.
     local revealTicket = 0
-    local function reveal()
+    local function reveal(firstInView)
         revealTicket = revealTicket + 1
         local ticket = revealTicket
         local order = 0
+        local skip = (firstInView or 1) - 1
         for _, item in ipairs(items) do
             if item.Frame.Visible then
                 order = order + 1
-                local labelGoal = UDim2.fromOffset(item.Hovered and 12 or 10, 0)
-                if order > DD_STAGGER_COUNT then
+                local labelGoal = UDim2.fromOffset(item.Hovered and 10 or 8, 0)
+                if order <= skip or order > skip + DD.DD_STAGGER_COUNT then
                     item.Revealing = false
                     item.Label.TextTransparency = 0
                     item.Label.Position = labelGoal
                 else
                     item.Revealing = true
                     item.Label.TextTransparency = 1
-                    item.Label.Position = UDim2.fromOffset(10, 4)
-                    local delay = (order - 1) * DD_STAGGER
+                    item.Label.Position = UDim2.fromOffset(8, 4)
+                    local delay = (order - skip - 1) * DD.DD_STAGGER
                     local function run()
                         if ticket ~= revealTicket or Library.Unloaded then return end
                         item.Revealing = false
-                        Tween(item.Label, { TextTransparency = 0, Position = UDim2.fromOffset(item.Hovered and 12 or 10, 0) }, DD_STATE)
+                        Tween(item.Label, { TextTransparency = 0, Position = UDim2.fromOffset(item.Hovered and 10 or 8, 0) }, DD.DD_STATE)
                     end
                     if delay <= 0 then run() else task.delay(delay, run) end
                 end
@@ -366,14 +466,14 @@ function Container:AddDropdown(idx, info)
         if dropdown.Disabled then return end
         if Fable.Popup.IsOpen(panel) then Fable.Popup.Close() return end
         if searchBox then searchBox.Text = "" end
-        sizePanel()
+        local rows = sizePanel()
         Fable.Popup.Place(panel, field)
         Fable.Popup.Open(panel, field, function()
-            Tween(chevron, { Rotation = 0 }, DD_STATE)
+            Tween(chevron, { Rotation = 0 }, DD.DD_STATE)
             paint()
         end)
-        Tween(chevron, { Rotation = 180 }, DD_STATE)
-        reveal()
+        Tween(chevron, { Rotation = 180 }, DD.DD_STATE)
+        reveal(scrollToSelection(rows))
         paint()
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
@@ -381,9 +481,19 @@ function Container:AddDropdown(idx, info)
     hit.MouseEnter:Connect(function() fieldHovered = true paint() end)
     hit.MouseLeave:Connect(function() fieldHovered = false paint() end)
     Fable.AttachTooltip(dropdown, hit)
+    Fable.FollowAnchor(panel, field, place)
+    -- A narrower or wider field refits the multi-select summary.
+    display:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if dropdown.Multi then paintDisplay() end
+    end)
     if searchBox then
+        -- Filtering changes the list's height; placing it again keeps a list that opened upward
+        -- pinned to the field instead of leaving a gap.
         searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-            if Fable.Popup.IsOpen(panel) then sizePanel() end
+            if Fable.Popup.IsOpen(panel) then
+                place()
+                list.CanvasPosition = Vector2.new(0, 0)
+            end
         end)
     end
 
@@ -417,7 +527,7 @@ function Container:AddDropdown(idx, info)
     end
 
     function dropdown:SetValues(values)
-        self.Values, self.DisplayNames = normalizeValues(values)
+        self.Values, self.DisplayNames = DD.normalizeValues(values)
         if self.Multi then
             for key in pairs(self.Value) do
                 if not U.Find(self.Values, key) then self.Value[key] = nil end
@@ -430,7 +540,7 @@ function Container:AddDropdown(idx, info)
 
     function dropdown:AddValues(values)
         if typeof(values) ~= "table" then values = { values } end
-        local list, names = normalizeValues(values)
+        local list, names = DD.normalizeValues(values)
         for _, value in ipairs(list) do
             if not U.Find(self.Values, value) then table.insert(self.Values, value) end
             if names[value] then self.DisplayNames[value] = names[value] end
@@ -473,10 +583,16 @@ function Container:AddDropdown(idx, info)
     end
 
     function dropdown:Refresh()
-        if not self.SpecialType then return end
-        local values, names = specialValues(self.SpecialType, self.ExcludeLocalPlayer)
-        self:SetValues(values)
-        self.DisplayNames = names
+        if not self.SpecialType or Library.Unloaded then return end
+        local values, names = DD.specialValues(self.SpecialType, self.ExcludeLocalPlayer)
+        self.Values, self.DisplayNames = values, names
+        if self.Multi then
+            for key in pairs(self.Value) do
+                if not U.Find(values, key) then self.Value[key] = nil end
+            end
+        elseif self.Value ~= nil and not U.Find(values, self.Value) then
+            self.Value = nil
+        end
         rebuild()
     end
 
@@ -508,9 +624,15 @@ function Container:AddDropdown(idx, info)
     paint()
     Theme.OnRefresh(function() paint() end)
 
-    if dropdown.SpecialType then
+    if dropdown.SpecialType == "Player" then
         U.Connect(Players.PlayerAdded, function() dropdown:Refresh() end)
         U.Connect(Players.PlayerRemoving, function() task.defer(function() dropdown:Refresh() end) end)
+    elseif dropdown.SpecialType == "Team" then
+        -- Teams list themselves as they are added and removed, like players do.
+        pcall(function()
+            U.Connect(Teams.ChildAdded, function() task.defer(function() dropdown:Refresh() end) end)
+            U.Connect(Teams.ChildRemoved, function() task.defer(function() dropdown:Refresh() end) end)
+        end)
     end
 
     if dropdown.Disabled then dropdown:SetDisabled(true) end
