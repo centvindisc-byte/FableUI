@@ -952,10 +952,35 @@ test("BUG: SaveManager lists a config named 'autoload'", function()
     finish(L)
 end)
 
+-- Regression: deleting the config that autoload points at clears autoload; "../" names stay inside
+-- the config folder and keep their exact name in the list.
+test("SaveManager: delete clears a matching autoload, '../' names stay in the folder", function()
+    local L, W = fresh()
+    local SM = addon("addons/SaveManager.lua")
+    SM:SetLibrary(L)
+    SM:SetFolder("EdgeHub4")
+    W:AddTab("Del"):AddLeftGroupbox("Del"):AddToggle("DL", { Text = "t" })
+    check(SM:Save("keep"), "Save('keep')")
+    check(SM:Save("gone"), "Save('gone')")
+    check(SM:SetAutoloadConfig("keep"), "SetAutoloadConfig")
+    check(SM:Delete("gone"), "Delete('gone')")
+    eq(SM:GetAutoloadConfig(), "keep", "autoload kept when another config is deleted")
+    check(SM:Delete("keep"), "Delete('keep')")
+    eq(SM:GetAutoloadConfig(), nil, "autoload cleared with its config")
+    check(SM:Save("../escape"), "Save('../escape')")
+    check(not isfile("EdgeHub4/escape.json"), "'../escape' was written outside the config folder")
+    check(table.find(SM:RefreshConfigList(), "../escape"), "'../escape' listed under its own name")
+    check(SM:Load("../escape"), "Load('../escape')")
+    check(SM:Delete("../escape"), "Delete('../escape')")
+    finish(L)
+end)
+
 -- BUG: a multi dropdown with number values is saved as its raw set { [10] = true, [30] = true }.
 -- JSONEncode refuses a sparse number-keyed table ("Cannot convert mixed or non-array tables"), so
 -- SaveManager:Save fails with "encode failed" for the WHOLE config. With consecutive keys
 -- ({ [1] = true, [2] = true }) it encodes as [true, true] and loads back as the set { [true] = true }.
+-- SaveManager now saves the list of chosen values (fixed). Still open: src/09_dropdown.lua SetValue
+-- reads { [1] = true, [2] = true } as a list and stores { [true] = true } before anything is saved.
 test("BUG: SaveManager saves a multi dropdown with number values", function()
     local L, W = fresh()
     local SM = addon("addons/SaveManager.lua")
