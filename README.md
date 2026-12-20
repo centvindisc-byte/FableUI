@@ -69,7 +69,7 @@ the part before `|` shows as a small badge.
 
 Every window shows a "join our Discord" screen when it first opens: it covers the whole window with
 the Fable logo, a short headline, the invite (click it to copy) and a password box. It closes with
-its X and comes back every 3 minutes while locked; if the window is hidden or minimised by then, it
+its X and comes back every 2 minutes while locked; if the window is hidden or minimised by then, it
 opens the window first. While it shows, the script is paused: every toggle that was on is switched
 off (its callback runs) and key binds are ignored, and closing or unlocking switches back on exactly
 what was on. The password from the Discord's password channel unlocks it for 24 hours, saved to
@@ -77,7 +77,7 @@ what was on. The password from the Discord's password channel unlocks it for 24 
 
 ```lua
 Library:CreateWindow({ Title = "My Hub", JoinGate = {
-    Invite = "discord.gg/fablehub", Password = "Fable2027", Interval = 180, UnlockHours = 24,
+    Invite = "discord.gg/fablehub", Password = "Fable2027", Interval = 120, UnlockHours = 24,
 } })
 Library:CreateWindow({ Title = "My Hub", JoinGate = false })   -- no popup
 -- Library.JoinGate:Show(), :Close(), :Unlock(text), :IsUnlocked(), :Lock(), :Destroy()
