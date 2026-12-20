@@ -114,6 +114,8 @@ Fable.Tooltip = Tooltip
 
 -- Motion presets shared by the structural pieces (popups, tabs, buttons, toasts).
 Fable.Motion = {
+    -- Zero length: takes over from any tween still running on the same property. Shared, not made per paint.
+    Instant = TweenInfo.new(0),
     Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),

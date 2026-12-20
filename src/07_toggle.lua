@@ -245,7 +245,7 @@ function TG.Common(container, idx, info, style)
     local function paint(animate)
         local on = toggle.Value
         local disabled = toggle.Disabled
-        local tw = animate and TG.TOGGLE_EASE or TweenInfo.new(0)
+        local tw = animate and TG.TOGGLE_EASE or Fable.Motion.Instant
         local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
         if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TG.TOGGLE_EASE)
         else Theme.Bind(label, { TextColor3 = labelToken }) end

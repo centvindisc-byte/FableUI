@@ -332,12 +332,8 @@ function Container:AddDropdown(idx, info)
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
     end
 
-    local function paint()
-        paintDisplay()
-        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
-        for _, bar in ipairs(chevron:GetChildren()) do
-            Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
-        end
+    -- The field alone (its border and dimming): all a hover changes, so the rows are left alone.
+    local function paintField()
         local isOpen = Fable.Popup.IsOpen(panel)
         Fable.BindTween(fieldStroke, { Color = isOpen and "Accent"
             or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD.DD_FADE)
@@ -345,6 +341,15 @@ function Container:AddDropdown(idx, info)
         -- Disabled fields dim like a disabled toggle's track.
         Tween(field, { BackgroundTransparency = dropdown.Disabled and 0.45 or 0 }, DD.DD_FADE)
         Tween(fieldStroke, { Transparency = dropdown.Disabled and 0.5 or 0 }, DD.DD_FADE)
+    end
+
+    local function paint()
+        paintDisplay()
+        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
+        for _, bar in ipairs(chevron:GetChildren()) do
+            Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
+        end
+        paintField()
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -520,8 +525,8 @@ function Container:AddDropdown(idx, info)
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
-    hit.MouseEnter:Connect(function() fieldHovered = true paint() end)
-    hit.MouseLeave:Connect(function() fieldHovered = false paint() end)
+    hit.MouseEnter:Connect(function() fieldHovered = true paintField() end)
+    hit.MouseLeave:Connect(function() fieldHovered = false paintField() end)
     Fable.AttachTooltip(dropdown, hit)
     Fable.FollowAnchor(panel, field, place)
     -- A narrower or wider field refits the multi-select summary.

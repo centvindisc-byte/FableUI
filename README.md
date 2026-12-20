@@ -10,7 +10,7 @@ SaveManager and ThemeManager work the same way.
 
 ```lua
 local repo = "https://raw.githubusercontent.com/centvindisc-byte/FableUI/main/"
--- "?t=" skips GitHub's five-minute cache so you always get the newest version.
+-- GitHub can serve a copy up to five minutes old right after an update; wait a few minutes or rejoin.
 local function fetch(path) return game:HttpGet(repo .. path .. "?t=" .. os.time()) end
 local Library = loadstring(fetch("Library.lua"))()
 local ThemeManager = loadstring(fetch("addons/ThemeManager.lua"))()

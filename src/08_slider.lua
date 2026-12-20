@@ -90,7 +90,6 @@ function SliderFX.Group(props)
 end
 
 local SLIDE = TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local INSTANT = TweenInfo.new(0)
 
 -- A rounded fill that clips its children to its corners. Falls back to a clipping frame where
 -- CanvasGroup is unavailable; the hatching then squares off at the very ends, nothing worse.
@@ -500,8 +499,10 @@ function Container:AddSlider(idx, info)
         if sweep <= 1 then
             local eased = sweep * sweep * (3 - 2 * sweep)
             shineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
-        else
+            fx.ShineIdle = false
+        elseif not fx.ShineIdle then
             shineGradient.Offset = Vector2.new(-1, 0)
+            fx.ShineIdle = true
         end
         -- Leading-edge glow: eases toward the hover/drag level (about 0.12 s) and breathes gently.
         local dt = fx.Last and math.min(math.max(t - fx.Last, 0), 0.1) or 0
@@ -544,6 +545,7 @@ function Container:AddSlider(idx, info)
 
     -- Places the fill and the grip. The fill runs from FILL_MIN to the full width; the grip's centre
     -- sits GRIP_INSET in from the fill's end, so it travels from GRIP_INSET to width - GRIP_INSET.
+    local placeTweens = {}
     place = function(animate)
         local range = slider.Max - slider.Min
         local alpha = range == 0 and 0 or (slider.Value - slider.Min) / range
@@ -557,19 +559,22 @@ function Container:AddSlider(idx, info)
             fillSize = UDim2.new(alpha, offset, 1, 0)
             gripPos = UDim2.new(alpha, offset - GRIP_INSET, 0.5, 0)
         end
-        local tweenInfo = (animate and not instant) and SLIDE or INSTANT
-        Tween(fill, { Size = fillSize }, tweenInfo)
-        Tween(thumb, { Position = gripPos }, tweenInfo)
-        if tweenInfo == INSTANT then
+        -- While dragging the grip follows the pointer directly: any slide still running is stopped
+        -- and the parts are set in place, with no tween made per move.
+        if placeTweens[1] then placeTweens[1]:Cancel() placeTweens[2]:Cancel() placeTweens[1], placeTweens[2] = nil, nil end
+        if animate and not instant then
+            placeTweens[1] = Tween(fill, { Size = fillSize }, SLIDE)
+            placeTweens[2] = Tween(thumb, { Position = gripPos }, SLIDE)
+        else
             fill.Size = fillSize
             thumb.Position = gripPos
         end
     end
 
+    -- The fill's colours only change with the theme or Disabled, so a value change leaves them alone.
     local function paint(animate)
         place(animate)
         if not valueBox:IsFocused() then valueBox.Text = displayValue() end
-        paintFill()
         paintText()
     end
 
@@ -620,6 +625,7 @@ function Container:AddSlider(idx, info)
         if self.Disabled and valueBox:IsFocused() then valueBox:ReleaseFocus() end
         if self.Disabled then dragging = false end
         paint(false)
+        paintFill()
         paintState(false)
     end
 
@@ -686,9 +692,11 @@ function Container:AddSlider(idx, info)
 
     Theme.OnRefresh(function()
         paint(false)
+        paintFill()
         paintState(false)
     end)
     paint(false)
+    paintFill()
     paintState(false)
     if slider.Disabled then slider:SetDisabled(true) end
 

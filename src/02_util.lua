@@ -146,7 +146,25 @@ function U.Tween(instance, goals, info)
     return tween
 end
 
+-- Measured widths are kept (GetTextBoundsAsync can yield), keyed by text, size and font; the cache
+-- starts over once it holds a few hundred entries.
+local widthCache, widthCount = {}, 0
 function U.TextWidth(text, size, font)
+    font = font or Fable.Fonts.Medium
+    local key
+    pcall(function() key = tostring(text) .. "\0" .. tostring(size) .. "\0" .. font.Family .. "\0" .. tostring(font.Weight) .. "\0" .. tostring(font.Style) end)
+    if key and widthCache[key] then return widthCache[key] end
+    local width, measured = U.MeasureText(text, size, font)
+    -- Only a real measurement is kept, never the rough fallback.
+    if key and measured then
+        if widthCount >= 400 then widthCache, widthCount = {}, 0 end
+        widthCache[key] = width
+        widthCount = widthCount + 1
+    end
+    return width
+end
+
+function U.MeasureText(text, size, font)
     local ok, bounds = pcall(function()
         local params = Instance.new("GetTextBoundsParams")
         params.Text = text
@@ -155,8 +173,8 @@ function U.TextWidth(text, size, font)
         params.Width = 10000
         return TextService:GetTextBoundsAsync(params)
     end)
-    if ok and bounds then return bounds.X end
-    return #tostring(text) * size * 0.52
+    if ok and bounds then return bounds.X, true end
+    return #tostring(text) * size * 0.52, false
 end
 
 function U.Round(value, places)

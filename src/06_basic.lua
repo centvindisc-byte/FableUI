@@ -264,7 +264,7 @@ local function buildButton(row, info, element)
 
     local function paint(animate)
         local live = not element.Disabled
-        local info = animate and motion.Hover or TweenInfo.new(0)
+        local info = animate and motion.Hover or motion.Instant
         local strokeToken = primary and "SliderEnd" or "Border"
         local strokeAlpha = primary and 0.55 or 0
         -- A disabled Primary drops its violet edge with its gradient, so it reads as plainly off.

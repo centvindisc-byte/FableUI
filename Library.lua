@@ -448,7 +448,25 @@ function U.Tween(instance, goals, info)
     return tween
 end
 
+-- Measured widths are kept (GetTextBoundsAsync can yield), keyed by text, size and font; the cache
+-- starts over once it holds a few hundred entries.
+local widthCache, widthCount = {}, 0
 function U.TextWidth(text, size, font)
+    font = font or Fable.Fonts.Medium
+    local key
+    pcall(function() key = tostring(text) .. "\0" .. tostring(size) .. "\0" .. font.Family .. "\0" .. tostring(font.Weight) .. "\0" .. tostring(font.Style) end)
+    if key and widthCache[key] then return widthCache[key] end
+    local width, measured = U.MeasureText(text, size, font)
+    -- Only a real measurement is kept, never the rough fallback.
+    if key and measured then
+        if widthCount >= 400 then widthCache, widthCount = {}, 0 end
+        widthCache[key] = width
+        widthCount = widthCount + 1
+    end
+    return width
+end
+
+function U.MeasureText(text, size, font)
     local ok, bounds = pcall(function()
         local params = Instance.new("GetTextBoundsParams")
         params.Text = text
@@ -457,8 +475,8 @@ function U.TextWidth(text, size, font)
         params.Width = 10000
         return TextService:GetTextBoundsAsync(params)
     end)
-    if ok and bounds then return bounds.X end
-    return #tostring(text) * size * 0.52
+    if ok and bounds then return bounds.X, true end
+    return #tostring(text) * size * 0.52, false
 end
 
 function U.Round(value, places)
@@ -772,6 +790,8 @@ Fable.Tooltip = Tooltip
 
 -- Motion presets shared by the structural pieces (popups, tabs, buttons, toasts).
 Fable.Motion = {
+    -- Zero length: takes over from any tween still running on the same property. Shared, not made per paint.
+    Instant = TweenInfo.new(0),
     Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -3649,7 +3669,7 @@ function Fable.NewTab(window, name, icon, description)
     local function paint(animate)
         local active = window.ActiveTab == tab
         local motion = Fable.Motion
-        local info = animate and motion.State or TweenInfo.new(0)
+        local info = animate and motion.State or motion.Instant
         local textToken = (active or hovered) and "Text" or "TextMuted"
         local iconToken = active and "AccentText" or (hovered and "Text" or "TextMuted")
         local iconProp = iconLabel:IsA("ImageLabel") and "ImageColor3" or "TextColor3"
@@ -4554,7 +4574,7 @@ local function buildButton(row, info, element)
 
     local function paint(animate)
         local live = not element.Disabled
-        local info = animate and motion.Hover or TweenInfo.new(0)
+        local info = animate and motion.Hover or motion.Instant
         local strokeToken = primary and "SliderEnd" or "Border"
         local strokeAlpha = primary and 0.55 or 0
         -- A disabled Primary drops its violet edge with its gradient, so it reads as plainly off.
@@ -5000,7 +5020,7 @@ function TG.Common(container, idx, info, style)
     local function paint(animate)
         local on = toggle.Value
         local disabled = toggle.Disabled
-        local tw = animate and TG.TOGGLE_EASE or TweenInfo.new(0)
+        local tw = animate and TG.TOGGLE_EASE or Fable.Motion.Instant
         local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
         if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TG.TOGGLE_EASE)
         else Theme.Bind(label, { TextColor3 = labelToken }) end
@@ -5283,7 +5303,6 @@ function SliderFX.Group(props)
 end
 
 local SLIDE = TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local INSTANT = TweenInfo.new(0)
 
 -- A rounded fill that clips its children to its corners. Falls back to a clipping frame where
 -- CanvasGroup is unavailable; the hatching then squares off at the very ends, nothing worse.
@@ -5693,8 +5712,10 @@ function Container:AddSlider(idx, info)
         if sweep <= 1 then
             local eased = sweep * sweep * (3 - 2 * sweep)
             shineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
-        else
+            fx.ShineIdle = false
+        elseif not fx.ShineIdle then
             shineGradient.Offset = Vector2.new(-1, 0)
+            fx.ShineIdle = true
         end
         -- Leading-edge glow: eases toward the hover/drag level (about 0.12 s) and breathes gently.
         local dt = fx.Last and math.min(math.max(t - fx.Last, 0), 0.1) or 0
@@ -5737,6 +5758,7 @@ function Container:AddSlider(idx, info)
 
     -- Places the fill and the grip. The fill runs from FILL_MIN to the full width; the grip's centre
     -- sits GRIP_INSET in from the fill's end, so it travels from GRIP_INSET to width - GRIP_INSET.
+    local placeTweens = {}
     place = function(animate)
         local range = slider.Max - slider.Min
         local alpha = range == 0 and 0 or (slider.Value - slider.Min) / range
@@ -5750,19 +5772,22 @@ function Container:AddSlider(idx, info)
             fillSize = UDim2.new(alpha, offset, 1, 0)
             gripPos = UDim2.new(alpha, offset - GRIP_INSET, 0.5, 0)
         end
-        local tweenInfo = (animate and not instant) and SLIDE or INSTANT
-        Tween(fill, { Size = fillSize }, tweenInfo)
-        Tween(thumb, { Position = gripPos }, tweenInfo)
-        if tweenInfo == INSTANT then
+        -- While dragging the grip follows the pointer directly: any slide still running is stopped
+        -- and the parts are set in place, with no tween made per move.
+        if placeTweens[1] then placeTweens[1]:Cancel() placeTweens[2]:Cancel() placeTweens[1], placeTweens[2] = nil, nil end
+        if animate and not instant then
+            placeTweens[1] = Tween(fill, { Size = fillSize }, SLIDE)
+            placeTweens[2] = Tween(thumb, { Position = gripPos }, SLIDE)
+        else
             fill.Size = fillSize
             thumb.Position = gripPos
         end
     end
 
+    -- The fill's colours only change with the theme or Disabled, so a value change leaves them alone.
     local function paint(animate)
         place(animate)
         if not valueBox:IsFocused() then valueBox.Text = displayValue() end
-        paintFill()
         paintText()
     end
 
@@ -5813,6 +5838,7 @@ function Container:AddSlider(idx, info)
         if self.Disabled and valueBox:IsFocused() then valueBox:ReleaseFocus() end
         if self.Disabled then dragging = false end
         paint(false)
+        paintFill()
         paintState(false)
     end
 
@@ -5879,9 +5905,11 @@ function Container:AddSlider(idx, info)
 
     Theme.OnRefresh(function()
         paint(false)
+        paintFill()
         paintState(false)
     end)
     paint(false)
+    paintFill()
     paintState(false)
     if slider.Disabled then slider:SetDisabled(true) end
 
@@ -6225,12 +6253,8 @@ function Container:AddDropdown(idx, info)
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
     end
 
-    local function paint()
-        paintDisplay()
-        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
-        for _, bar in ipairs(chevron:GetChildren()) do
-            Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
-        end
+    -- The field alone (its border and dimming): all a hover changes, so the rows are left alone.
+    local function paintField()
         local isOpen = Fable.Popup.IsOpen(panel)
         Fable.BindTween(fieldStroke, { Color = isOpen and "Accent"
             or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD.DD_FADE)
@@ -6238,6 +6262,15 @@ function Container:AddDropdown(idx, info)
         -- Disabled fields dim like a disabled toggle's track.
         Tween(field, { BackgroundTransparency = dropdown.Disabled and 0.45 or 0 }, DD.DD_FADE)
         Tween(fieldStroke, { Transparency = dropdown.Disabled and 0.5 or 0 }, DD.DD_FADE)
+    end
+
+    local function paint()
+        paintDisplay()
+        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
+        for _, bar in ipairs(chevron:GetChildren()) do
+            Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
+        end
+        paintField()
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -6413,8 +6446,8 @@ function Container:AddDropdown(idx, info)
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
-    hit.MouseEnter:Connect(function() fieldHovered = true paint() end)
-    hit.MouseLeave:Connect(function() fieldHovered = false paint() end)
+    hit.MouseEnter:Connect(function() fieldHovered = true paintField() end)
+    hit.MouseLeave:Connect(function() fieldHovered = false paintField() end)
     Fable.AttachTooltip(dropdown, hit)
     Fable.FollowAnchor(panel, field, place)
     -- A narrower or wider field refits the multi-select summary.

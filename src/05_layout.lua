@@ -221,7 +221,7 @@ function Fable.NewTab(window, name, icon, description)
     local function paint(animate)
         local active = window.ActiveTab == tab
         local motion = Fable.Motion
-        local info = animate and motion.State or TweenInfo.new(0)
+        local info = animate and motion.State or motion.Instant
         local textToken = (active or hovered) and "Text" or "TextMuted"
         local iconToken = active and "AccentText" or (hovered and "Text" or "TextMuted")
         local iconProp = iconLabel:IsA("ImageLabel") and "ImageColor3" or "TextColor3"
