@@ -320,3 +320,11 @@ do
         Library.Scheme = Theme.SchemeFromTokens()
     end
 end
+
+-- True while the join popup shows (src/15_gate.lua): the script's toggles are off and key binds are
+-- ignored until it closes. fn(paused) runs each time that changes, for loops a script runs itself.
+Library.Paused = false
+function Library:OnPauseChanged(fn)
+    self._PauseListeners = self._PauseListeners or {}
+    table.insert(self._PauseListeners, fn)
+end

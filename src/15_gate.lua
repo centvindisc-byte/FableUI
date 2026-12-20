@@ -1,8 +1,9 @@
 -------------------------------------------------------------------------------------------------------
 -- Join gate: the "join our Discord" popup
 --
--- Shown Delay seconds after the window first opens, and again every Interval seconds while it is
--- locked. It sits on the window: a dim layer that eats clicks over the whole window, and a card in
+-- Shown Delay seconds after the window first opens, and again every Interval seconds (3 minutes)
+-- while it is locked. While it shows, the script is paused: its toggles are switched off and key
+-- binds ignored, and everything that was on comes back on when it closes. It sits on the window: a dim layer that eats clicks over the whole window, and a card in
 -- the pill's dark style with the Fable logo, the invite (with a Copy button) and a password box. The
 -- password from the Discord's password channel unlocks it for UnlockHours; the unlock is saved to File
 -- (with a signature, so editing the expiry by hand voids it) and read back on the next load, so
@@ -22,19 +23,20 @@ Fable.Gate = Gate
 Gate.Defaults = {
     Invite = "discord.gg/fablehub",
     Password = "Fable2027",
-    Interval = 300,
+    Interval = 180,
     UnlockHours = 24,
     Delay = 0.8,
     File = "FableUI/unlock.json",
     Title = "Want more keyless scripts?",
-    Text = "Use this script without this popup: join our Discord and enter the password from the password channel.",
+    Text = "Join our Discord and grab the password.",
 }
 
 local GATE_W, GATE_PAD = 344, 20
 local GATE_SHOW = TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 local GATE_FADE = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local GATE_HIDE = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-local GATE_DIM = 0.42
+-- The overlay's fill: nearly solid, so the window underneath is only a shadow of itself.
+local GATE_DIM = 0.04
 
 -- A small string hash (no bit library needed): signs the saved expiry so a hand edit voids it.
 local function gateHash(text)
@@ -74,7 +76,7 @@ function Fable.SetupGate(Window, info)
     for key, value in pairs(Gate.Defaults) do
         if options[key] ~= nil then self[key] = options[key] else self[key] = value end
     end
-    self.Interval = math.max(5, tonumber(self.Interval) or 300)
+    self.Interval = math.max(5, tonumber(self.Interval) or 180)
     self.UnlockHours = math.max(0, tonumber(self.UnlockHours) or 24)
     self.Delay = math.max(0, tonumber(self.Delay) or 0.8)
     self._now = function() return os.time() end
@@ -115,7 +117,9 @@ function Fable.SetupGate(Window, info)
         return self.Unlocked == true and self.UnlockedUntil ~= nil and self._now() < self.UnlockedUntil
     end
 
-    -- The dim: covers the window, eats its clicks, fades to a soft black ----------------------------
+    -- The overlay: covers the whole window edge to edge (its own rounded corners), eats its clicks.
+    -- A deep, nearly solid fill in the pill's dark tone, with the slider's violet as a soft glow that
+    -- drifts down from the top.
     local dim = Create("TextButton", {
         Name = "JoinGateDim",
         Size = UDim2.fromScale(1, 1),
@@ -128,52 +132,31 @@ function Fable.SetupGate(Window, info)
         Visible = false,
         Parent = root,
     })
+    Theme.Bind(dim, { BackgroundColor3 = "PillBase" })
     local dimCorner = Corner(dim, Window._Corner and Window._Corner.CornerRadius.Offset or 14)
     self.Dim = dim
-
-    -- The card ---------------------------------------------------------------------------------------
-    local okGroup, card = pcall(Instance.new, "CanvasGroup")
-    local isGroup = okGroup and card ~= nil
-    if not isGroup then card = Instance.new("Frame") end
-    card.Name = "JoinGate"
-    card.AnchorPoint = Vector2.new(0.5, 0.5)
-    card.Position = UDim2.fromScale(0.5, 0.5)
-    card.BorderSizePixel = 0
-    card.ZIndex = 82
-    card.Visible = false
-    card.Parent = root
-    Theme.Bind(card, { BackgroundColor3 = "PillBase" })
-    Corner(card, 16)
-    local cardStroke = Create("UIStroke", {
-        Color = Color3.new(1, 1, 1), Transparency = 0.86, Thickness = 1,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = card,
-    })
-    local cardScale = Create("UIScale", { Scale = 1, Parent = card })
-    self.Frame = card
-
-    -- The slider glow: the pill's flowing violet, faint over the whole card and brighter in a 2 px
-    -- band along the top edge.
     local glow = Create("Frame", {
         Name = "Glow", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1),
-        BackgroundTransparency = 0.8, BorderSizePixel = 0, ZIndex = 83, Parent = card,
+        BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = 81, Parent = dim,
     })
-    Corner(glow, 16)
+    local glowCorner = Corner(glow, dimCorner.CornerRadius.Offset)
     local glowGradient = Create("UIGradient", {
         Rotation = 90,
         Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.55, 0.75), NumberSequenceKeypoint.new(1, 1),
+            NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(0.45, 0.85), NumberSequenceKeypoint.new(1, 1),
         }),
         Parent = glow,
     })
+    -- The slider's band along the overlay's top edge.
     local band = Create("Frame", {
         Name = "Band", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 0),
-        Size = UDim2.new(1, -32, 0, 2), BackgroundColor3 = Color3.new(1, 1, 1),
-        BorderSizePixel = 0, ZIndex = 84, Parent = card,
+        Size = UDim2.new(1, -48, 0, 2), BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0, ZIndex = 82, Parent = dim,
     })
     Corner(band, 1)
     local bandGradient = Create("UIGradient", {
         Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.2, 0.2), NumberSequenceKeypoint.new(0.8, 0.2), NumberSequenceKeypoint.new(1, 1),
+            NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.2, 0.15), NumberSequenceKeypoint.new(0.8, 0.15), NumberSequenceKeypoint.new(1, 1),
         }),
         Parent = band,
     })
@@ -183,39 +166,22 @@ function Fable.SetupGate(Window, info)
             ColorSequenceKeypoint.new(0, a), ColorSequenceKeypoint.new(0.25, b), ColorSequenceKeypoint.new(0.5, a),
             ColorSequenceKeypoint.new(0.75, b), ColorSequenceKeypoint.new(1, a),
         })
-        glow.BackgroundColor3 = a
+        glowGradient.Color = ColorSequence.new(a, b)
         bandGradient.Color = seq
-        band.BackgroundColor3 = Color3.new(1, 1, 1)
     end
     paintGlow()
     Theme.OnRefresh(paintGlow)
 
-    local y = GATE_PAD
-    -- Logo (or the title) and the close X.
-    local mark
-    if Window.Logo then
-        mark = Create("ImageLabel", {
-            Name = "Logo", Position = UDim2.fromOffset(GATE_PAD, y), Size = UDim2.fromOffset(102, 22),
-            BackgroundTransparency = 1, Image = Window.Logo, ScaleType = Enum.ScaleType.Fit,
-            ImageTransparency = 0, ZIndex = 85, Parent = card,
-        })
-        mark.Size = UDim2.fromOffset(math.floor(22 * 640 / 139 + 0.5), 22)
-    else
-        mark = Text({
-            Name = "Logo", Position = UDim2.fromOffset(GATE_PAD, y), Size = UDim2.fromOffset(200, 22),
-            Text = Window.Title, TextSize = 15, Weight = "Bold", Color = "OnGradient", RichText = false,
-            ZIndex = 85, Parent = card,
-        })
-    end
+    -- Close: a bare X in the overlay's top-right corner.
     local close = Box({
-        Name = "Close", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -GATE_PAD + 6, 0, y - 3),
-        Size = UDim2.fromOffset(28, 28), ZIndex = 85, Parent = card,
+        Name = "Close", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
+        Size = UDim2.fromOffset(32, 32), ZIndex = 85, Parent = dim,
     })
     local closeBars = {}
     for index, rotation in ipairs({ 45, -45 }) do
         local bar = Create("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(12, 2),
-            Rotation = rotation, BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.35,
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(14, 2),
+            Rotation = rotation, BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.4,
             BorderSizePixel = 0, ZIndex = 86, Parent = close,
         })
         Corner(bar, 1)
@@ -227,116 +193,181 @@ function Fable.SetupGate(Window, info)
         for _, bar in ipairs(closeBars) do Tween(bar, { BackgroundTransparency = 0 }, GATE_FADE) end
     end)
     closeHit.MouseLeave:Connect(function()
-        for _, bar in ipairs(closeBars) do Tween(bar, { BackgroundTransparency = 0.35 }, GATE_FADE) end
+        for _, bar in ipairs(closeBars) do Tween(bar, { BackgroundTransparency = 0.4 }, GATE_FADE) end
     end)
     Tooltip.Attach(closeHit, function() return "Close (it comes back in " .. math.floor(self.Interval / 60 + 0.5) .. " min)" end)
     self._CloseHit = closeHit
-    y = y + 22 + 16
 
-    -- Title and text.
-    Text({
-        Name = "Title", Position = UDim2.fromOffset(GATE_PAD, y), Size = UDim2.new(1, -GATE_PAD * 2, 0, 24),
-        Text = tostring(self.Title), TextSize = 17, Weight = "Bold", Color = "OnGradient", RichText = false,
-        ZIndex = 85, Parent = card,
-    })
-    y = y + 24 + 6
-    local body = Text({
-        Name = "Body", Position = UDim2.fromOffset(GATE_PAD, y), Size = UDim2.new(1, -GATE_PAD * 2, 0, 40),
-        Text = tostring(self.Text), TextSize = 12, Weight = "Medium", Color = "OnGradient", RichText = false,
-        TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 85, Parent = card,
-    })
-    body.TextTransparency = 0.3
-    y = y + 40 + 12
+    -- The content: one centred column (logo, headline, Discord button, password), no card behind it.
+    local okGroup, card = pcall(Instance.new, "CanvasGroup")
+    local isGroup = okGroup and card ~= nil
+    if not isGroup then card = Instance.new("Frame") end
+    card.Name = "JoinGate"
+    card.AnchorPoint = Vector2.new(0.5, 0.5)
+    card.Position = UDim2.fromScale(0.5, 0.5)
+    card.BackgroundTransparency = 1
+    card.BorderSizePixel = 0
+    card.ZIndex = 83
+    card.Visible = false
+    card.Parent = root
+    local cardScale = Create("UIScale", { Scale = 1, Parent = card })
+    self.Frame = card
 
-    -- A field-like row: a frosted strip with its content, and an accent button on the right.
-    local ROW_H = 36
-    local function row(name, rowY)
-        local frame = Create("Frame", {
-            Name = name, Position = UDim2.fromOffset(GATE_PAD, rowY), Size = UDim2.new(1, -GATE_PAD * 2, 0, ROW_H),
-            BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.93, BorderSizePixel = 0,
+    local COL_W, ROW_H = 290, 42
+    local pieces = {} -- { instance, resting Y } for the staggered rise on show
+    local y = 0
+    local function place(instance, height, gap)
+        instance.Position = UDim2.new(0.5, 0, 0, y)
+        instance.AnchorPoint = Vector2.new(0.5, 0)
+        table.insert(pieces, { instance, y })
+        y = y + height + (gap or 0)
+    end
+
+    -- The logo, big.
+    local LOGO_H = 58
+    local mark
+    if Window.Logo then
+        mark = Create("ImageLabel", {
+            Name = "Logo", Size = UDim2.fromOffset(math.floor(LOGO_H * 640 / 139 + 0.5), LOGO_H),
+            BackgroundTransparency = 1, Image = Window.Logo, ScaleType = Enum.ScaleType.Fit,
             ZIndex = 85, Parent = card,
         })
-        Corner(frame, 10)
-        local stroke = Create("UIStroke", {
-            Color = Color3.new(1, 1, 1), Transparency = 0.88, Thickness = 1,
-            ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = frame,
+    else
+        mark = Text({
+            Name = "Logo", Size = UDim2.fromOffset(COL_W, LOGO_H), Text = Window.Title, TextSize = 34,
+            Weight = "Bold", Color = "OnGradient", RichText = false,
+            TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 85, Parent = card,
         })
-        return frame, stroke
     end
-    local function button(parent, name, label, width, accent)
-        local face = Create("Frame", {
-            Name = name, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0),
-            Size = UDim2.fromOffset(width, ROW_H - 8), BorderSizePixel = 0, ZIndex = 86, Parent = parent,
-            BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = accent and 0 or 0.88,
-        })
-        Corner(face, 7)
-        if accent then
-            local gradient = Create("UIGradient", { Parent = face })
-            local function paint()
-                gradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd"))
-            end
-            paint()
-            Theme.OnRefresh(paint)
-        end
-        Text({
-            Size = UDim2.fromScale(1, 1), Text = label, TextSize = 12, Weight = "Bold", Color = "OnGradient",
-            TextXAlignment = Enum.TextXAlignment.Center, RichText = false, ZIndex = 87, Parent = face,
-        })
+    place(mark, LOGO_H, 18)
+
+    -- Headline and one short line.
+    place(Text({
+        Name = "Title", Size = UDim2.fromOffset(COL_W + 60, 26), Text = tostring(self.Title), TextSize = 19,
+        Weight = "Bold", Color = "OnGradient", RichText = false, TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 85, Parent = card,
+    }), 26, 4)
+    local sub = Text({
+        Name = "Body", Size = UDim2.fromOffset(COL_W + 60, 18), Text = tostring(self.Text), TextSize = 12,
+        Weight = "Medium", Color = "OnGradient", RichText = false, TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 85, Parent = card,
+    })
+    sub.TextTransparency = 0.4
+    place(sub, 18, 22)
+
+    local function pressable(face, hit, restTransparency, hoverTransparency)
         local scale = Create("UIScale", { Scale = 1, Parent = face })
-        local hit = Hitbox(face, 88)
-        hit.Name = name .. "Hit"
-        local rest = face.BackgroundTransparency
-        hit.MouseEnter:Connect(function() Tween(face, { BackgroundTransparency = accent and 0 or 0.8 }, GATE_FADE) end)
+        hit.MouseEnter:Connect(function() Tween(face, { BackgroundTransparency = hoverTransparency }, GATE_FADE) end)
         hit.MouseLeave:Connect(function()
-            Tween(face, { BackgroundTransparency = rest }, GATE_FADE)
+            Tween(face, { BackgroundTransparency = restTransparency }, GATE_FADE)
             Tween(scale, { Scale = 1 }, GATE_FADE)
         end)
-        hit.MouseButton1Down:Connect(function() Tween(scale, { Scale = 0.95 }, GATE_FADE) end)
+        hit.MouseButton1Down:Connect(function() Tween(scale, { Scale = 0.97 }, GATE_FADE) end)
         hit.MouseButton1Up:Connect(function() Tween(scale, { Scale = 1 }, GATE_FADE) end)
-        return hit, face
+    end
+    local function accent(face)
+        local gradient = Create("UIGradient", { Parent = face })
+        local function paint() gradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
+        paint()
+        Theme.OnRefresh(paint)
     end
 
-    -- Invite row.
-    local inviteRow = row("Invite", y)
-    Text({
-        Name = "InviteText", Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -90, 1, 0),
-        Text = tostring(self.Invite), TextSize = 13, Weight = "Bold", Color = "OnGradient", RichText = false,
-        TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 86, Parent = inviteRow,
+    -- The Discord button: the invite on the slider's gradient; a click copies it.
+    local discord = Create("Frame", {
+        Name = "Invite", Size = UDim2.fromOffset(COL_W, ROW_H), BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0, BorderSizePixel = 0, ZIndex = 85, Parent = card,
     })
-    local copyHit, copyFace = button(inviteRow, "Copy", "Copy", 64, false)
+    Corner(discord, ROW_H / 2)
+    accent(discord)
+    Text({
+        Name = "InviteText", Position = UDim2.fromOffset(20, 0), Size = UDim2.new(1, -70, 1, 0),
+        Text = tostring(self.Invite), TextSize = 14, Weight = "Bold", Color = "OnGradient", RichText = false,
+        TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 86, Parent = discord,
+    })
+    -- A copy glyph: two overlapping rounded squares.
+    local glyph = Box({
+        Name = "CopyGlyph", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -18, 0.5, 0),
+        Size = UDim2.fromOffset(16, 16), ZIndex = 86, Parent = discord,
+    })
+    for index, offset in ipairs({ { 0, 0 }, { 5, 5 } }) do
+        local square = Create("Frame", {
+            Position = UDim2.fromOffset(offset[1], offset[2]), Size = UDim2.fromOffset(11, 11),
+            BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = index == 1 and 1 or 0.75,
+            BorderSizePixel = 0, ZIndex = 86 + index, Parent = glyph,
+        })
+        Corner(square, 3)
+        Create("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 0, Parent = square })
+    end
+    local copyHit = Hitbox(discord, 88)
+    copyHit.Name = "CopyHit"
+    pressable(discord, copyHit, 0, 0.08)
+    Tooltip.Attach(copyHit, function() return "Copy the invite" end)
     self._CopyHit = copyHit
-    y = y + ROW_H + 10
+    place(discord, ROW_H, 10)
 
-    -- Password row.
-    local passRow, passStroke = row("Password", y)
+    -- The password field, with a round go button inside its right end.
+    local passRow = Create("Frame", {
+        Name = "Password", Size = UDim2.fromOffset(COL_W, ROW_H), BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0.93, BorderSizePixel = 0, ZIndex = 85, Parent = card,
+    })
+    Corner(passRow, ROW_H / 2)
+    local passStroke = Create("UIStroke", {
+        Color = Color3.new(1, 1, 1), Transparency = 0.86, Thickness = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = passRow,
+    })
     local box = Text({
-        Class = "TextBox", Name = "PasswordBox", Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -100, 1, 0),
+        Class = "TextBox", Name = "PasswordBox", Position = UDim2.fromOffset(20, 0), Size = UDim2.new(1, -66, 1, 0),
         Text = "", PlaceholderText = "Enter password", ClearTextOnFocus = false,
-        TextSize = 13, Weight = "Bold", Color = "OnGradient", RichText = false, ClipsDescendants = true,
+        TextSize = 14, Weight = "Bold", Color = "OnGradient", RichText = false, ClipsDescendants = true,
         ZIndex = 86, Parent = passRow,
     })
-    box.PlaceholderColor3 = Color3.fromRGB(170, 166, 190)
+    box.PlaceholderColor3 = Color3.fromRGB(150, 146, 170)
     self._Box = box
-    local unlockHit = button(passRow, "Unlock", "Unlock", 76, true)
+    local go = Create("Frame", {
+        Name = "Unlock", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -5, 0.5, 0),
+        Size = UDim2.fromOffset(ROW_H - 10, ROW_H - 10), BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = 0, BorderSizePixel = 0, ZIndex = 86, Parent = passRow,
+    })
+    Corner(go, (ROW_H - 10) / 2)
+    accent(go)
+    -- An arrow: a shaft and two short strokes for the head.
+    for _, part in ipairs({
+        { UDim2.new(0.5, -1, 0.5, 0), UDim2.fromOffset(11, 2), 0 },
+        { UDim2.new(0.5, 2, 0.5, -2), UDim2.fromOffset(7, 2), 45 },
+        { UDim2.new(0.5, 2, 0.5, 2), UDim2.fromOffset(7, 2), -45 },
+    }) do
+        local stroke = Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = part[1], Size = part[2], Rotation = part[3],
+            BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 87, Parent = go,
+        })
+        Corner(stroke, 1)
+    end
+    local unlockHit = Hitbox(go, 88)
+    unlockHit.Name = "UnlockHit"
+    pressable(go, unlockHit, 0, 0.1)
+    Tooltip.Attach(unlockHit, function() return "Unlock" end)
     self._UnlockHit = unlockHit
-    y = y + ROW_H + 8
+    place(passRow, ROW_H, 10)
 
-    -- A note under the rows: how long the unlock lasts, or what went wrong.
-    local note = Text({
-        Name = "Note", Position = UDim2.fromOffset(GATE_PAD, y), Size = UDim2.new(1, -GATE_PAD * 2, 0, 16),
-        Text = "", TextSize = 11, Weight = "Medium", Color = "OnGradient", RichText = false, ZIndex = 85, Parent = card,
-    })
+    -- A faint note under the field: how long the unlock lasts; an error takes its place.
     local hours = self.UnlockHours
-    note.Text = "Unlocks this script for " .. (hours == 1 and "1 hour" or (tostring(hours) .. " hours")) .. "."
-    note.TextTransparency = 0.45
-    -- What went wrong, in the note's place (empty while nothing has).
-    local errorLabel = Text({
-        Name = "Error", Position = note.Position, Size = note.Size, Text = "", TextSize = 11, Weight = "Bold",
-        Color = "OnGradientDanger", RichText = false, ZIndex = 85, Parent = card,
+    local note = Text({
+        Name = "Note", Size = UDim2.fromOffset(COL_W, 16),
+        Text = "Unlocks for " .. (hours == 1 and "1 hour" or (tostring(hours) .. " hours")),
+        TextSize = 11, Weight = "Medium", Color = "OnGradient", RichText = false,
+        TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 85, Parent = card,
     })
+    note.TextTransparency = 0.55
+    local errorLabel = Text({
+        Name = "Error", Size = UDim2.fromOffset(COL_W, 16), Text = "", TextSize = 11, Weight = "Bold",
+        Color = "OnGradientDanger", RichText = false, TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 85, Parent = card,
+    })
+    errorLabel.AnchorPoint = Vector2.new(0.5, 0)
+    errorLabel.Position = UDim2.new(0.5, 0, 0, y)
     self._Error = errorLabel
-    y = y + 16 + GATE_PAD - 4
-    card.Size = UDim2.fromOffset(GATE_W, y)
+    place(note, 16, 0)
+    card.Size = UDim2.fromOffset(COL_W + 60, y)
 
     -- The error state: the note turns red, the field's outline too, and the card shakes once.
     local errorText = ""
@@ -364,34 +395,91 @@ function Fable.SetupGate(Window, info)
     end
     box:GetPropertyChangedSignal("Text"):Connect(function() if errorText ~= "" then clearError() end end)
 
+    -- Pausing the script while it shows ---------------------------------------------------------------
+    -- Every toggle that is on is switched off (its callback runs, so the feature behind it stops), and
+    -- so is every key picker toggled on by its own key; key binds are ignored while paused (see
+    -- Library.Paused in the key picker). Closing or unlocking switches back on exactly what was on.
+    -- Loops a script runs on its own can check Library.Paused or use Library:OnPauseChanged(fn).
+    local held = nil
+    local function setPaused(paused)
+        if paused == (held ~= nil) then return end
+        if paused then
+            held = { Toggles = {}, Pickers = {} }
+            Library.Paused = true
+            for idx, toggle in pairs(Library.Toggles) do
+                local own = type(idx) == "string" and (idx:find("^ThemeManager_") or idx:find("^SaveManager_"))
+                if toggle.Value == true and not own then
+                    table.insert(held.Toggles, toggle)
+                    pcall(function() toggle:SetValue(false) end)
+                end
+            end
+            for _, picker in ipairs(Fable.KeyPickers or {}) do
+                if picker.Mode == "Toggle" and not picker.SyncToggleState and picker.Toggled then
+                    table.insert(held.Pickers, picker)
+                    picker.Toggled = false
+                    Library:SafeCallback(picker.Callback, false)
+                    Library:SafeCallback(picker.Clicked, false)
+                end
+            end
+        else
+            local was = held
+            held = nil
+            Library.Paused = false
+            if not Library.Unloaded then
+                for _, toggle in ipairs(was.Toggles) do
+                    if toggle.Value ~= true then pcall(function() toggle:SetValue(true) end) end
+                end
+                for _, picker in ipairs(was.Pickers) do
+                    if not picker.Toggled then
+                        picker.Toggled = true
+                        Library:SafeCallback(picker.Callback, true)
+                        Library:SafeCallback(picker.Clicked, true)
+                    end
+                end
+            end
+        end
+        pcall(function() Library:UpdateKeybindFrame() end)
+        for _, fn in ipairs(Library._PauseListeners or {}) do Library:SafeCallback(fn, paused) end
+    end
+    self._setPaused = setPaused
+
     -- Showing and hiding ------------------------------------------------------------------------------
     local motion = 0
     local function present()
         motion = motion + 1
         clearError()
+        setPaused(true)
+        local radius = Window._Corner and Window._Corner.CornerRadius or dimCorner.CornerRadius
+        dimCorner.CornerRadius, glowCorner.CornerRadius = radius, radius
         dim.Visible = true
         dim.BackgroundTransparency = 1
         Tween(dim, { BackgroundTransparency = GATE_DIM }, GATE_FADE)
-        dimCorner.CornerRadius = Window._Corner and Window._Corner.CornerRadius or dimCorner.CornerRadius
         card.Position = UDim2.fromScale(0.5, 0.5)
         card.Visible = true
-        cardScale.Scale = 0.94
+        cardScale.Scale = 0.97
         Tween(cardScale, { Scale = 1 }, GATE_SHOW)
         if isGroup then
             card.GroupTransparency = 1
             Tween(card, { GroupTransparency = 0 }, GATE_FADE)
+        end
+        -- Each piece rises into place a beat after the one above it.
+        for index, piece in ipairs(pieces) do
+            piece[1].Position = UDim2.new(0.5, 0, 0, piece[2] + 10)
+            Tween(piece[1], { Position = UDim2.new(0.5, 0, 0, piece[2]) },
+                TweenInfo.new(0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.04 + index * 0.035))
         end
     end
     local function dismiss(instant)
         motion = motion + 1
         local ticket = motion
         pcall(function() box:ReleaseFocus() end)
+        setPaused(false)
         if instant then
             dim.Visible, card.Visible = false, false
             return
         end
         Tween(dim, { BackgroundTransparency = 1 }, GATE_HIDE)
-        Tween(cardScale, { Scale = 0.96 }, GATE_HIDE)
+        Tween(cardScale, { Scale = 0.98 }, GATE_HIDE)
         local last = isGroup and Tween(card, { GroupTransparency = 1 }, GATE_HIDE) or Tween(dim, { BackgroundTransparency = 1 }, GATE_HIDE)
         last.Completed:Connect(function()
             if ticket ~= motion then return end
@@ -468,6 +556,7 @@ function Fable.SetupGate(Window, info)
     -- Takes the gate away for this run (no popup, no reminders). The saved unlock is left as it is.
     function self:Destroy()
         if self.Destroyed then return end
+        if held then setPaused(false) end
         self.Destroyed = true
         self.Visible = false
         pcall(function() dim:Destroy() end)

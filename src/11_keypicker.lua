@@ -687,6 +687,8 @@ function Fable.KeyPicker(parent, strip, idx, info)
     -- Global input: run the bound behaviour.
     U.Connect(UserInputService.InputBegan, function(input, processed)
         if Library.Unloaded or listening or input == boundInput then return end
+        -- The join popup pauses the script: key binds wait until it closes.
+        if Library.Paused then return end
         if not Fable.KeyMatches(input, picker.Value) then return end
         if processed and UserInputService:GetFocusedTextBox() then return end
         if picker.Mode == "Toggle" then
