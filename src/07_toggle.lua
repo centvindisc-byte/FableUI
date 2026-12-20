@@ -42,20 +42,9 @@ function Fable.Shown(gui)
     return false
 end
 
--- Theme.Bind, but the instance eases to the token's colour instead of snapping. The binding is
--- recorded first, so a later theme switch still repaints it.
+-- Fable.TweenBind with the hover easing as its default.
 function Fable.BindTween(instance, map, info)
-    local entry = Theme.Registry[instance]
-    if not entry then
-        entry = {}
-        Theme.Registry[instance] = entry
-    end
-    local goals = {}
-    for property, token in pairs(map) do
-        entry[property] = token
-        goals[property] = Theme.Tokens[token]
-    end
-    return Tween(instance, goals, info or TG.HOVER_EASE)
+    return Fable.TweenBind(instance, map, info or TG.HOVER_EASE)
 end
 
 -- Like U.HoverFill (same tokens and return value), but the fill fades between states: 0.12 s for
@@ -84,7 +73,6 @@ end
 -- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
 -- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
 TG.Flow = { Items = {}, Conn = nil }
-Fable.ToggleFlow = TG.Flow
 function TG.Flow.Add(entry)
     table.insert(TG.Flow.Items, entry)
     if TG.Flow.Conn then return end

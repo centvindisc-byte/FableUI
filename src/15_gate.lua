@@ -18,7 +18,6 @@
 --     Library.JoinGate:Show() / :Close() / :Unlock(text) / :IsUnlocked() / :Lock() / :Destroy()
 -------------------------------------------------------------------------------------------------------
 local Gate = {}
-Fable.Gate = Gate
 
 Gate.Defaults = {
     Invite = "discord.gg/fablehub",

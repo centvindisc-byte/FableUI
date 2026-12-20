@@ -6,7 +6,6 @@
 -- (AddToggle, AddSlider, ...) are added to it by the element files that follow.
 local Container = {}
 Container.__index = Container
-Fable.Container = Container
 
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the

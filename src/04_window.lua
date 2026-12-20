@@ -147,10 +147,7 @@ end
 
 -- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
 function Fable.TweenToken(instance, property, token, tweenInfo)
-    local before = instance[property]
-    Theme.Bind(instance, { [property] = token })
-    instance[property] = before
-    return U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or U.Ease.Fast)
+    return Fable.TweenBind(instance, { [property] = token }, tweenInfo or U.Ease.Fast)
 end
 
 function Library:CreateWindow(info)
@@ -953,10 +950,10 @@ function Library:CreateWindow(info)
     if info.Resizable == false then grip.Visible = false end
 
     -- Minimise: the window folds into a floating gradient pill ---------------------------------------
-    -- The pill wears the slider's fill: a flowing violet gradient under a crisp pixel grid, a soft
-    -- highlight sweeping through it and a faint light from above. On top, left to right: the Fable logo,
-    -- a hairline, live ping, a hairline, then the pill text ("KEYLESS | discord.gg/fablehub" by default,
-    -- CreateWindow{ PillText = ... } to change), all in white.
+    -- A dark capsule with the slider's violet as a soft moving glow, a faint pixel grid, a highlight
+    -- sweeping through it and a light from above. On top, left to right: the Fable logo, a hairline,
+    -- the pill text ("KEYLESS | discord.gg/fablehub" by default, CreateWindow{ PillText = ... } to
+    -- change), then the search and hide buttons.
     -- Sequence: a veil in the window's own colour fades the content out, a plain capsule morphs from the
     -- window's rectangle into the pill (size, corner, fill and shadow together), then the pill's
     -- contents fade and slide in one column after another. Restoring plays it backwards.
@@ -999,15 +996,6 @@ function Library:CreateWindow(info)
         local corner = Corner(face, PILL_H / 2)
         local stroke = Stroke(face, "Border")
         return holder, face, shadow, corner, stroke
-    end
-
-    local function hexOf(token)
-        local c = Theme.Get(token) or Color3.new(1, 1, 1)
-        return string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-    end
-
-    local function escapeRich(text)
-        return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
     end
 
     -- The pill itself. Anchored at its centre so it pops in and out around its middle.
@@ -1073,15 +1061,14 @@ function Library:CreateWindow(info)
     -- pill's width and repeats every pill width, so sliding its Offset by half a turn loops seamlessly.
     local PillFX = {
         -- Calm by default: a deep, near-black capsule with the slider's violet as a soft moving glow
-        -- (the gradient layer is mostly see-through), a barely-there pixel grid, no twinkles and a
-        -- quiet rim. GlowRest is the gradient layer's transparency; PixelsRest / PixelsHover the grid's.
-        Pitch = 4, GroupRows = 7, Cycle = 5.5, Sweep = 0.45, SparkCount = 0,
+        -- (the gradient layer is mostly see-through), a barely-there pixel grid and a quiet rim.
+        -- GlowRest is the gradient layer's transparency; PixelsRest / PixelsHover the grid's.
+        Pitch = 4, GroupRows = 7, Cycle = 5.5, Sweep = 0.45,
         StrokeRest = 0.88, StrokeHover = 0.76, ShineRest = 0.94, ShineHover = 0.88,
         SheenRest = 0.95, SheenHover = 0.92, Scrim = 1, GlowRest = 0.72,
         PixelsRest = 0.95, PixelsHover = 0.92,
-        Groups = {}, Sparks = {}, Width = -1, Hovered = false,
+        Groups = {}, Width = -1, Hovered = false,
     }
-    PillFX.Rest = { Stroke = PillFX.StrokeRest }
     function PillFX.Canvas(props)
         local ok, group = pcall(Instance.new, "CanvasGroup")
         local isGroup = ok and group ~= nil
@@ -1134,19 +1121,6 @@ function Library:CreateWindow(info)
         })
         pixels.Visible = isGroup and pixelsIsGroup
         PillFX.Pixels = pixels
-        -- Twinkling cells on the same grid (positioned by the loop).
-        for index = 1, PillFX.SparkCount do
-            local spark = Create("Frame", {
-                Name = "Spark",
-                Size = UDim2.fromOffset(PillFX.Pitch - 1, PillFX.Pitch - 1),
-                BorderSizePixel = 0,
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BackgroundTransparency = 1,
-                ZIndex = 4,
-                Parent = fill,
-            })
-            PillFX.Sparks[index] = { Frame = spark, Start = 0, Length = 1, Column = -1, Row = 0 }
-        end
         -- The highlight band: a soft white slash that sweeps across once per cycle.
         PillFX.Shine = PillFX.Layer("Shine", 5, PillFX.ShineRest, fill)
         PillFX.ShineGradient = Create("UIGradient", {
@@ -1247,7 +1221,8 @@ function Library:CreateWindow(info)
         for index = stack, #PillFX.Groups do PillFX.Groups[index].Frame.Visible = false end
     end
 
-    -- One animation frame: colours flow, the highlight sweeps, a few cells twinkle.
+    -- One animation frame: colours flow and the highlight sweeps (it rests off to the side between
+    -- sweeps, written once rather than every frame).
     function PillFX.Step(t)
         local phase = (t % PillFX.Cycle) / PillFX.Cycle
         if PillFX.Base then PillFX.Gradient.Offset = Vector2.new(phase * 0.5 - 0.5, 0) end
@@ -1256,26 +1231,10 @@ function Library:CreateWindow(info)
         if sweep <= 1 then
             local eased = sweep * sweep * (3 - 2 * sweep)
             PillFX.ShineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
-        else
+            PillFX.ShineIdle = false
+        elseif not PillFX.ShineIdle then
             PillFX.ShineGradient.Offset = Vector2.new(-1, 0)
-        end
-        local columns, rows = PillFX.ColumnCount or 0, PillFX.RowCount or 0
-        if columns < 12 or rows <= 0 or not PillFX.Pixels.Visible then return end
-        local pitch = PillFX.Pitch
-        for _, spark in ipairs(PillFX.Sparks) do
-            local age = (t - spark.Start) / spark.Length
-            if age >= 1 or age < 0 or spark.Column < 0 then
-                local first = spark.Column < 0
-                -- Keep clear of the rounded ends, where the corner would clip a cell.
-                spark.Column = math.random(5, columns - 6)
-                spark.Row = math.random(0, rows - 1)
-                spark.Length = 0.8 + math.random() * 0.9
-                spark.Start = first and (t - math.random() * spark.Length) or t
-                spark.Frame.Position = UDim2.fromOffset(spark.Column * pitch, PillFX.Top + spark.Row * pitch)
-                age = (t - spark.Start) / spark.Length
-            end
-            local pulse = math.sin(math.pi * U.Clamp(age, 0, 1))
-            spark.Frame.BackgroundTransparency = 1 - 0.5 * pulse * pulse
+            PillFX.ShineIdle = true
         end
     end
 

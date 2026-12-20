@@ -33,22 +33,6 @@ local SliderFX = {
     Edge = { Rest = 0.86, Hover = 0.78, Drag = 0.72 },   -- leading-edge glow (transparency)
     EdgeWidth = 30,
 }
-Fable.SliderFX = SliderFX
-
-function SliderFX.Shown(gui)
-    if Fable.Shown then return Fable.Shown(gui) end
-    local node = gui
-    while node do
-        if node:IsA("GuiObject") then
-            if not node.Visible then return false end
-        elseif node:IsA("LayerCollector") then
-            return node.Enabled
-        end
-        node = node.Parent
-    end
-    return false
-end
-
 -- One shared Heartbeat drives every slider: it flows the gradient, sweeps the highlight and twinkles
 -- the edge pixels. Disabled sliders and sliders off screen are skipped; Unload disconnects it.
 function SliderFX.Add(entry)
@@ -68,7 +52,7 @@ function SliderFX.Add(entry)
                 if now >= item.NextCheck then
                     item.NextCheck = now + 0.25
                     local size = item.Track.AbsoluteSize
-                    item.OnScreen = size.X > 0 and size.Y > 0 and SliderFX.Shown(item.Track)
+                    item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
                 end
                 if item.OnScreen then item.Step(now + item.Phase) end
             end
@@ -391,7 +375,7 @@ function Container:AddSlider(idx, info)
         if pitch ~= grid.Pitch then
             for _, spark in ipairs(sparks) do spark.Frame.Size = UDim2.fromOffset(cell, cell) end
         end
-        grid.Pitch, grid.Rows, grid.Top, grid.Columns, grid.Width = pitch, rows, top, needed, width
+        grid.Pitch, grid.Rows, grid.Top, grid.Width = pitch, rows, top, width
     end
 
     local function layout()

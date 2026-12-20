@@ -136,8 +136,6 @@ end
 local EASE = {
     Fast = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Base = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Slow = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Spring = TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
 U.Ease = EASE
 
@@ -210,30 +208,6 @@ function U.Once(signal, fn)
     end)
     table.insert(Library.Signals, connection)
     return connection
-end
-
--- A tiny signal so elements can expose OnChanged handlers without leaking BindableEvents.
-function U.Signal()
-    local handlers = {}
-    return {
-        Connect = function(_, fn)
-            table.insert(handlers, fn)
-            return {
-                Disconnect = function()
-                    local index = U.Find(handlers, fn)
-                    if index then table.remove(handlers, index) end
-                end,
-            }
-        end,
-        Fire = function(_, ...)
-            -- A copy, so a handler that disconnects itself (or another) never makes the loop skip one.
-            local snapshot = {}
-            for index, fn in ipairs(handlers) do snapshot[index] = fn end
-            for _, fn in ipairs(snapshot) do
-                Library:SafeCallback(fn, ...)
-            end
-        end,
-    }
 end
 
 function U.MouseLocation()

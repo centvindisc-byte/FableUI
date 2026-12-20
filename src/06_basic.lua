@@ -28,11 +28,10 @@ function Fable.Accessories(element, row, label, reserve, top)
         label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
     end
     strip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-    element._fitLabel = fit
 
     function element:AddKeyPicker(idx, info)
         self._accessoryCount = self._accessoryCount + 1
-        local picker = Fable.KeyPicker(self, strip, idx, info)
+        Fable.KeyPicker(self, strip, idx, info)
         fit()
         return self
     end

@@ -132,7 +132,6 @@ Theme.Tokens = {}
 local function luminance(color)
     return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
 end
-Theme.Luminance = luminance
 
 -- Fills in the derived tokens from the seven base colours.
 function Theme.Derive(base)
@@ -140,7 +139,6 @@ function Theme.Derive(base)
     for key, value in pairs(base) do t[key] = value end
 
     local light = luminance(t.Surface) > 0.5
-    t.IsLight = light
     -- Three text steps. Faint stays near 4:1 on the surface so 12 px captions remain readable.
     t.TextMuted = t.Text:Lerp(t.Surface, 0.26)
     t.TextFaint = t.Text:Lerp(t.Surface, 0.42)
@@ -184,7 +182,6 @@ function Theme.Derive(base)
     t.GlassRim = t.Border:Lerp(Color3.new(1, 1, 1), light and 0.6 or 0.2)
     t.GlassShadowTransparency = light and 0.9 or 0.74
     t.GlassBlurSize = 12
-    t.Glow = t.SliderEnd
     t.Shadow = Color3.new(0, 0, 0)
     t.ShadowTransparency = light and 0.86 or 0.55
     return t
@@ -441,8 +438,6 @@ end
 local EASE = {
     Fast = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Base = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Slow = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Spring = TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
 U.Ease = EASE
 
@@ -515,30 +510,6 @@ function U.Once(signal, fn)
     end)
     table.insert(Library.Signals, connection)
     return connection
-end
-
--- A tiny signal so elements can expose OnChanged handlers without leaking BindableEvents.
-function U.Signal()
-    local handlers = {}
-    return {
-        Connect = function(_, fn)
-            table.insert(handlers, fn)
-            return {
-                Disconnect = function()
-                    local index = U.Find(handlers, fn)
-                    if index then table.remove(handlers, index) end
-                end,
-            }
-        end,
-        Fire = function(_, ...)
-            -- A copy, so a handler that disconnects itself (or another) never makes the loop skip one.
-            local snapshot = {}
-            for index, fn in ipairs(handlers) do snapshot[index] = fn end
-            for _, fn in ipairs(snapshot) do
-                Library:SafeCallback(fn, ...)
-            end
-        end,
-    }
 end
 
 function U.MouseLocation()
@@ -950,7 +921,6 @@ local function animateIn(panel, anchor)
     local state = motionOf(panel)
     state.Ticket = state.Ticket + 1
     local target = panel.Position
-    state.Target = target
     local below = true
     if anchor and anchor.Parent then
         local top = Fable.ToOverlay(anchor.AbsolutePosition)
@@ -1053,7 +1023,6 @@ function Popup.Place(panel, anchor, width, gap)
         y = math.max(6, topLeft.Y - h - gap)
     end
     panel.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
-    if state then state.Target = panel.Position end
     if width then panel.Size = UDim2.fromOffset(math.floor(w + 0.5), panel.Size.Y.Offset) end
 end
 
@@ -1239,10 +1208,7 @@ end
 
 -- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
 function Fable.TweenToken(instance, property, token, tweenInfo)
-    local before = instance[property]
-    Theme.Bind(instance, { [property] = token })
-    instance[property] = before
-    return U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or U.Ease.Fast)
+    return Fable.TweenBind(instance, { [property] = token }, tweenInfo or U.Ease.Fast)
 end
 
 function Library:CreateWindow(info)
@@ -2045,10 +2011,10 @@ function Library:CreateWindow(info)
     if info.Resizable == false then grip.Visible = false end
 
     -- Minimise: the window folds into a floating gradient pill ---------------------------------------
-    -- The pill wears the slider's fill: a flowing violet gradient under a crisp pixel grid, a soft
-    -- highlight sweeping through it and a faint light from above. On top, left to right: the Fable logo,
-    -- a hairline, live ping, a hairline, then the pill text ("KEYLESS | discord.gg/fablehub" by default,
-    -- CreateWindow{ PillText = ... } to change), all in white.
+    -- A dark capsule with the slider's violet as a soft moving glow, a faint pixel grid, a highlight
+    -- sweeping through it and a light from above. On top, left to right: the Fable logo, a hairline,
+    -- the pill text ("KEYLESS | discord.gg/fablehub" by default, CreateWindow{ PillText = ... } to
+    -- change), then the search and hide buttons.
     -- Sequence: a veil in the window's own colour fades the content out, a plain capsule morphs from the
     -- window's rectangle into the pill (size, corner, fill and shadow together), then the pill's
     -- contents fade and slide in one column after another. Restoring plays it backwards.
@@ -2091,15 +2057,6 @@ function Library:CreateWindow(info)
         local corner = Corner(face, PILL_H / 2)
         local stroke = Stroke(face, "Border")
         return holder, face, shadow, corner, stroke
-    end
-
-    local function hexOf(token)
-        local c = Theme.Get(token) or Color3.new(1, 1, 1)
-        return string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-    end
-
-    local function escapeRich(text)
-        return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
     end
 
     -- The pill itself. Anchored at its centre so it pops in and out around its middle.
@@ -2165,15 +2122,14 @@ function Library:CreateWindow(info)
     -- pill's width and repeats every pill width, so sliding its Offset by half a turn loops seamlessly.
     local PillFX = {
         -- Calm by default: a deep, near-black capsule with the slider's violet as a soft moving glow
-        -- (the gradient layer is mostly see-through), a barely-there pixel grid, no twinkles and a
-        -- quiet rim. GlowRest is the gradient layer's transparency; PixelsRest / PixelsHover the grid's.
-        Pitch = 4, GroupRows = 7, Cycle = 5.5, Sweep = 0.45, SparkCount = 0,
+        -- (the gradient layer is mostly see-through), a barely-there pixel grid and a quiet rim.
+        -- GlowRest is the gradient layer's transparency; PixelsRest / PixelsHover the grid's.
+        Pitch = 4, GroupRows = 7, Cycle = 5.5, Sweep = 0.45,
         StrokeRest = 0.88, StrokeHover = 0.76, ShineRest = 0.94, ShineHover = 0.88,
         SheenRest = 0.95, SheenHover = 0.92, Scrim = 1, GlowRest = 0.72,
         PixelsRest = 0.95, PixelsHover = 0.92,
-        Groups = {}, Sparks = {}, Width = -1, Hovered = false,
+        Groups = {}, Width = -1, Hovered = false,
     }
-    PillFX.Rest = { Stroke = PillFX.StrokeRest }
     function PillFX.Canvas(props)
         local ok, group = pcall(Instance.new, "CanvasGroup")
         local isGroup = ok and group ~= nil
@@ -2226,19 +2182,6 @@ function Library:CreateWindow(info)
         })
         pixels.Visible = isGroup and pixelsIsGroup
         PillFX.Pixels = pixels
-        -- Twinkling cells on the same grid (positioned by the loop).
-        for index = 1, PillFX.SparkCount do
-            local spark = Create("Frame", {
-                Name = "Spark",
-                Size = UDim2.fromOffset(PillFX.Pitch - 1, PillFX.Pitch - 1),
-                BorderSizePixel = 0,
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BackgroundTransparency = 1,
-                ZIndex = 4,
-                Parent = fill,
-            })
-            PillFX.Sparks[index] = { Frame = spark, Start = 0, Length = 1, Column = -1, Row = 0 }
-        end
         -- The highlight band: a soft white slash that sweeps across once per cycle.
         PillFX.Shine = PillFX.Layer("Shine", 5, PillFX.ShineRest, fill)
         PillFX.ShineGradient = Create("UIGradient", {
@@ -2339,7 +2282,8 @@ function Library:CreateWindow(info)
         for index = stack, #PillFX.Groups do PillFX.Groups[index].Frame.Visible = false end
     end
 
-    -- One animation frame: colours flow, the highlight sweeps, a few cells twinkle.
+    -- One animation frame: colours flow and the highlight sweeps (it rests off to the side between
+    -- sweeps, written once rather than every frame).
     function PillFX.Step(t)
         local phase = (t % PillFX.Cycle) / PillFX.Cycle
         if PillFX.Base then PillFX.Gradient.Offset = Vector2.new(phase * 0.5 - 0.5, 0) end
@@ -2348,26 +2292,10 @@ function Library:CreateWindow(info)
         if sweep <= 1 then
             local eased = sweep * sweep * (3 - 2 * sweep)
             PillFX.ShineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
-        else
+            PillFX.ShineIdle = false
+        elseif not PillFX.ShineIdle then
             PillFX.ShineGradient.Offset = Vector2.new(-1, 0)
-        end
-        local columns, rows = PillFX.ColumnCount or 0, PillFX.RowCount or 0
-        if columns < 12 or rows <= 0 or not PillFX.Pixels.Visible then return end
-        local pitch = PillFX.Pitch
-        for _, spark in ipairs(PillFX.Sparks) do
-            local age = (t - spark.Start) / spark.Length
-            if age >= 1 or age < 0 or spark.Column < 0 then
-                local first = spark.Column < 0
-                -- Keep clear of the rounded ends, where the corner would clip a cell.
-                spark.Column = math.random(5, columns - 6)
-                spark.Row = math.random(0, rows - 1)
-                spark.Length = 0.8 + math.random() * 0.9
-                spark.Start = first and (t - math.random() * spark.Length) or t
-                spark.Frame.Position = UDim2.fromOffset(spark.Column * pitch, PillFX.Top + spark.Row * pitch)
-                age = (t - spark.Start) / spark.Length
-            end
-            local pulse = math.sin(math.pi * U.Clamp(age, 0, 1))
-            spark.Frame.BackgroundTransparency = 1 - 0.5 * pulse * pulse
+            PillFX.ShineIdle = true
         end
     end
 
@@ -3506,7 +3434,6 @@ end
 -- (AddToggle, AddSlider, ...) are added to it by the element files that follow.
 local Container = {}
 Container.__index = Container
-Fable.Container = Container
 
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the
@@ -4391,11 +4318,10 @@ function Fable.Accessories(element, row, label, reserve, top)
         label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
     end
     strip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-    element._fitLabel = fit
 
     function element:AddKeyPicker(idx, info)
         self._accessoryCount = self._accessoryCount + 1
-        local picker = Fable.KeyPicker(self, strip, idx, info)
+        Fable.KeyPicker(self, strip, idx, info)
         fit()
         return self
     end
@@ -4871,20 +4797,9 @@ function Fable.Shown(gui)
     return false
 end
 
--- Theme.Bind, but the instance eases to the token's colour instead of snapping. The binding is
--- recorded first, so a later theme switch still repaints it.
+-- Fable.TweenBind with the hover easing as its default.
 function Fable.BindTween(instance, map, info)
-    local entry = Theme.Registry[instance]
-    if not entry then
-        entry = {}
-        Theme.Registry[instance] = entry
-    end
-    local goals = {}
-    for property, token in pairs(map) do
-        entry[property] = token
-        goals[property] = Theme.Tokens[token]
-    end
-    return Tween(instance, goals, info or TG.HOVER_EASE)
+    return Fable.TweenBind(instance, map, info or TG.HOVER_EASE)
 end
 
 -- Like U.HoverFill (same tokens and return value), but the fill fades between states: 0.12 s for
@@ -4913,7 +4828,6 @@ end
 -- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
 -- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
 TG.Flow = { Items = {}, Conn = nil }
-Fable.ToggleFlow = TG.Flow
 function TG.Flow.Add(entry)
     table.insert(TG.Flow.Items, entry)
     if TG.Flow.Conn then return end
@@ -5312,22 +5226,6 @@ local SliderFX = {
     Edge = { Rest = 0.86, Hover = 0.78, Drag = 0.72 },   -- leading-edge glow (transparency)
     EdgeWidth = 30,
 }
-Fable.SliderFX = SliderFX
-
-function SliderFX.Shown(gui)
-    if Fable.Shown then return Fable.Shown(gui) end
-    local node = gui
-    while node do
-        if node:IsA("GuiObject") then
-            if not node.Visible then return false end
-        elseif node:IsA("LayerCollector") then
-            return node.Enabled
-        end
-        node = node.Parent
-    end
-    return false
-end
-
 -- One shared Heartbeat drives every slider: it flows the gradient, sweeps the highlight and twinkles
 -- the edge pixels. Disabled sliders and sliders off screen are skipped; Unload disconnects it.
 function SliderFX.Add(entry)
@@ -5347,7 +5245,7 @@ function SliderFX.Add(entry)
                 if now >= item.NextCheck then
                     item.NextCheck = now + 0.25
                     local size = item.Track.AbsoluteSize
-                    item.OnScreen = size.X > 0 and size.Y > 0 and SliderFX.Shown(item.Track)
+                    item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
                 end
                 if item.OnScreen then item.Step(now + item.Phase) end
             end
@@ -5670,7 +5568,7 @@ function Container:AddSlider(idx, info)
         if pitch ~= grid.Pitch then
             for _, spark in ipairs(sparks) do spark.Frame.Size = UDim2.fromOffset(cell, cell) end
         end
-        grid.Pitch, grid.Rows, grid.Top, grid.Columns, grid.Width = pitch, rows, top, needed, width
+        grid.Pitch, grid.Rows, grid.Top, grid.Width = pitch, rows, top, width
     end
 
     local function layout()
@@ -7848,10 +7746,10 @@ function Fable.ColorPicker(parent, strip, idx, info)
     local hueBar, hueCursor, hueHit = bar(hueY, "Hue")
     Create("UIGradient", { Color = CP.hueSequence(), Parent = hueBar })
 
-    local alphaBar, alphaCursor, alphaHit, alphaGradient
+    local alphaBar, alphaCursor, alphaHit
     if picker.HasAlpha then
         alphaBar, alphaCursor, alphaHit = bar(hueY + CP.BAR_H + 8, "Alpha")
-        alphaGradient = Create("UIGradient", {
+        Create("UIGradient", {
             Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
             Parent = alphaBar,
         })
@@ -8072,12 +7970,10 @@ function Container:AddPalette(idx, info)
     local layout = List(strip, 6, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right)
     layout.VerticalAlignment = Enum.VerticalAlignment.Center
 
-    local syncing = false
     local picker = Fable.ColorPicker(palette, strip, nil, {
         Title = info.Title or palette.Text,
         Default = Theme.Tokens.Accent,
         Callback = function(color)
-            if syncing then return end
             palette.Value = color
             Library:SetAccent(color)
             Library:SafeCallback(palette.Callback, color)
@@ -8093,9 +7989,8 @@ function Container:AddPalette(idx, info)
         palette.Value = accent
         local current = picker.Value
         if math.abs(current.R - accent.R) + math.abs(current.G - accent.G) + math.abs(current.B - accent.B) > 3 / 255 then
-            syncing = true
+            -- _sync only repaints; it does not run the callback.
             picker:_sync(accent)
-            syncing = false
         end
     end)
 
@@ -8710,7 +8605,6 @@ end
 --     Library.JoinGate:Show() / :Close() / :Unlock(text) / :IsUnlocked() / :Lock() / :Destroy()
 -------------------------------------------------------------------------------------------------------
 local Gate = {}
-Fable.Gate = Gate
 
 Gate.Defaults = {
     Invite = "discord.gg/fablehub",

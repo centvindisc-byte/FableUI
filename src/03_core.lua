@@ -263,7 +263,6 @@ local function animateIn(panel, anchor)
     local state = motionOf(panel)
     state.Ticket = state.Ticket + 1
     local target = panel.Position
-    state.Target = target
     local below = true
     if anchor and anchor.Parent then
         local top = Fable.ToOverlay(anchor.AbsolutePosition)
@@ -366,7 +365,6 @@ function Popup.Place(panel, anchor, width, gap)
         y = math.max(6, topLeft.Y - h - gap)
     end
     panel.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
-    if state then state.Target = panel.Position end
     if width then panel.Size = UDim2.fromOffset(math.floor(w + 0.5), panel.Size.Y.Offset) end
 end
 
