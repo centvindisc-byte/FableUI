@@ -1,7 +1,7 @@
 -------------------------------------------------------------------------------------------------------
 -- Join gate: the "join our Discord" popup
 --
--- Shown Delay seconds after the window first opens, and again every Interval seconds (3 minutes)
+-- Shown Delay seconds after the window first opens, and again every Interval seconds (2 minutes)
 -- while it is locked. While it shows, the script is paused: its toggles are switched off and key
 -- binds ignored, and everything that was on comes back on when it closes. It sits on the window: a dim layer that eats clicks over the whole window, and a card in
 -- the pill's dark style with the Fable logo, the invite (with a Copy button) and a password box. The
@@ -23,7 +23,7 @@ Fable.Gate = Gate
 Gate.Defaults = {
     Invite = "discord.gg/fablehub",
     Password = "Fable2027",
-    Interval = 180,
+    Interval = 120,
     UnlockHours = 24,
     Delay = 0.8,
     File = "FableUI/unlock.json",
@@ -76,7 +76,7 @@ function Fable.SetupGate(Window, info)
     for key, value in pairs(Gate.Defaults) do
         if options[key] ~= nil then self[key] = options[key] else self[key] = value end
     end
-    self.Interval = math.max(5, tonumber(self.Interval) or 180)
+    self.Interval = math.max(5, tonumber(self.Interval) or 120)
     self.UnlockHours = math.max(0, tonumber(self.UnlockHours) or 24)
     self.Delay = math.max(0, tonumber(self.Delay) or 0.8)
     self._now = function() return os.time() end
@@ -241,19 +241,61 @@ function Fable.SetupGate(Window, info)
     end
     place(mark, LOGO_H, 18)
 
-    -- Headline and one short line.
-    place(Text({
-        Name = "Title", Size = UDim2.fromOffset(COL_W + 60, 26), Text = tostring(self.Title), TextSize = 19,
+    -- Headline: large, white lit from the top (fading to a pale violet at the bottom of the letters),
+    -- over a faint shadow so it reads on any part of the glow. Then a short accent rule and one line
+    -- of text in near-white, with "Discord" picked out in the accent's light end.
+    local headline = Text({
+        Name = "Title", Size = UDim2.fromOffset(COL_W + 120, 34), Text = tostring(self.Title), TextSize = 25,
         Weight = "Bold", Color = "OnGradient", RichText = false, TextXAlignment = Enum.TextXAlignment.Center,
         ZIndex = 85, Parent = card,
-    }), 26, 4)
+    })
+    local headlineShadow = Text({
+        Name = "TitleShadow", Size = headline.Size, Text = headline.Text, TextSize = 25, Weight = "Bold",
+        Color = "OnGradientShadow", RichText = false, TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 84, Parent = card,
+    })
+    headlineShadow.TextTransparency = 0.35
+    local headlineTint = Create("UIGradient", { Rotation = 90, Parent = headline })
+    local function paintHeadline()
+        headlineTint.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
+        })
+    end
+    paintHeadline()
+    Theme.OnRefresh(paintHeadline)
+    place(headline, 34, 0)
+    -- The shadow sits 2 px under the headline and rises with it.
+    headlineShadow.AnchorPoint = Vector2.new(0.5, 0)
+    headlineShadow.Position = UDim2.new(0.5, 0, 0, headline.Position.Y.Offset + 2)
+    table.insert(pieces, { headlineShadow, headline.Position.Y.Offset + 2 })
+    y = y + 10
+    local rule = Create("Frame", {
+        Name = "Rule", Size = UDim2.fromOffset(44, 3), BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0, ZIndex = 85, Parent = card,
+    })
+    Corner(rule, 2)
+    local ruleGradient = Create("UIGradient", { Parent = rule })
+    local function paintRule() ruleGradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
+    paintRule()
+    Theme.OnRefresh(paintRule)
+    place(rule, 3, 12)
     local sub = Text({
-        Name = "Body", Size = UDim2.fromOffset(COL_W + 60, 18), Text = tostring(self.Text), TextSize = 12,
-        Weight = "Medium", Color = "OnGradient", RichText = false, TextXAlignment = Enum.TextXAlignment.Center,
+        Name = "Body", Size = UDim2.fromOffset(COL_W + 120, 20), Text = "", TextSize = 14,
+        Weight = "Bold", Color = "OnGradient", RichText = true, TextXAlignment = Enum.TextXAlignment.Center,
         ZIndex = 85, Parent = card,
     })
-    sub.TextTransparency = 0.4
-    place(sub, 18, 22)
+    sub.TextTransparency = 0.12
+    local function paintBody()
+        local text = tostring(self.Text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+        local c = Theme.Get("SliderEnd"):Lerp(Color3.new(1, 1, 1), 0.35)
+        local hex = string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+        sub.Text = (text:gsub("Discord", '<font color="' .. hex .. '">Discord</font>', 1))
+    end
+    paintBody()
+    Theme.OnRefresh(paintBody)
+    place(sub, 20, 22)
 
     local function pressable(face, hit, restTransparency, hoverTransparency)
         local scale = Create("UIScale", { Scale = 1, Parent = face })
@@ -297,6 +339,23 @@ function Fable.SetupGate(Window, info)
         })
         Corner(square, 3)
         Create("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 0, Parent = square })
+    end
+    -- "Copied" takes the glyph's place for a moment after the invite goes on the clipboard.
+    local copied = Text({
+        Name = "Copied", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -18, 0.5, 0),
+        Size = UDim2.fromOffset(70, 20), Text = "Copied", TextSize = 12, Weight = "Bold", Color = "OnGradient",
+        RichText = false, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 87, Parent = discord,
+    })
+    copied.Visible = false
+    local copiedTicket = 0
+    local function flashCopied()
+        copiedTicket = copiedTicket + 1
+        local ticket = copiedTicket
+        copied.Visible, glyph.Visible = true, false
+        task.delay(2.5, function()
+            if ticket ~= copiedTicket or self.Destroyed then return end
+            copied.Visible, glyph.Visible = false, true
+        end)
     end
     local copyHit = Hitbox(discord, 88)
     copyHit.Name = "CopyHit"
@@ -449,6 +508,8 @@ function Fable.SetupGate(Window, info)
         motion = motion + 1
         clearError()
         setPaused(true)
+        -- The invite goes straight on the clipboard each time the popup shows.
+        if self._copy then self:_copy() end
         local radius = Window._Corner and Window._Corner.CornerRadius or dimCorner.CornerRadius
         dimCorner.CornerRadius, glowCorner.CornerRadius = radius, radius
         dim.Visible = true
@@ -570,9 +631,15 @@ function Fable.SetupGate(Window, info)
     box.FocusLost:Connect(function(enterPressed)
         if enterPressed and self.Visible and gateTrim(box.Text) ~= "" then self:Unlock(box.Text) end
     end)
-    copyHit.MouseButton1Click:Connect(function()
+    -- Puts the invite on the clipboard (when the executor can) and says so on the button.
+    function self:_copy()
         local copy = (typeof(setclipboard) == "function" and setclipboard) or (typeof(toclipboard) == "function" and toclipboard)
-        if copy and pcall(copy, tostring(self.Invite)) then
+        local ok = typeof(copy) == "function" and pcall(copy, tostring(self.Invite)) or false
+        if ok then flashCopied() end
+        return ok
+    end
+    copyHit.MouseButton1Click:Connect(function()
+        if self:_copy() then
             Library:Notify({ Title = "Copied", Description = tostring(self.Invite) .. " is on your clipboard.", Time = 3 })
         else
             Library:Notify({ Title = "Discord", Description = "Join at " .. tostring(self.Invite), Time = 5 })
