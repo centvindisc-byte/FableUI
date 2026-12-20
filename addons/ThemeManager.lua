@@ -173,6 +173,10 @@ function ThemeManager:SaveCustomTheme(name)
     if not fileSupport or not name or name == "" then return false, "no file access" end
     local library = self.Library
     if not library then return false, "no library" end
+    -- A custom theme named like a built-in one would replace it whenever that name is loaded.
+    for _, builtIn in ipairs(library.ThemeOrder or {}) do
+        if string.lower(builtIn) == string.lower(name) then return false, "that name is a built-in theme" end
+    end
     local scheme = library:GetScheme()
     local encoded = {}
     for key, value in pairs(scheme) do encoded[key] = encodeValue(value) end

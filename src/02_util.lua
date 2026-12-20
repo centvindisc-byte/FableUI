@@ -17,6 +17,8 @@ Fable.Fonts = {
 }
 -- Every label records which weight it uses so Library:SetFont can re-skin the whole interface.
 Fable.FontRegistry = setmetatable({}, { __mode = "k" })
+-- Called after Library:SetFont, for layouts that depend on text width.
+Fable.FontListeners = {}
 
 function U.SetFamily(family)
     local fonts = Fable.Fonts
@@ -192,12 +194,18 @@ end
 
 -- Connects fn for a single firing. The connection is tracked (so Unload still cuts it if it never
 -- fires) and drops out of Library.Signals once it has run, so repeated use never piles up.
+-- Disconnects a tracked connection and takes it out of Library.Signals.
+function U.Drop(connection)
+    if not connection then return end
+    connection:Disconnect()
+    local index = U.Find(Library.Signals, connection)
+    if index then table.remove(Library.Signals, index) end
+end
+
 function U.Once(signal, fn)
     local connection
     connection = signal:Connect(function(...)
-        connection:Disconnect()
-        local index = U.Find(Library.Signals, connection)
-        if index then table.remove(Library.Signals, index) end
+        U.Drop(connection)
         fn(...)
     end)
     table.insert(Library.Signals, connection)

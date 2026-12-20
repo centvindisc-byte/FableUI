@@ -1439,5 +1439,94 @@ test("pill: Toggle(true) while shown does nothing, clicks while it slides shut a
     finish(L)
 end)
 
+-- Regression (cleanup pass): each rebind left its two key-listening connections in Library.Signals.
+test("rebinding a key picker many times does not pile up connections", function()
+    local L, W = fresh()
+    local tab = W:AddTab("Keys")
+    local t = tab:AddLeftGroupbox("K"):AddToggle("RebindT", { Text = "t" })
+    t:AddKeyPicker("RebindK", { Default = "F", Mode = "Toggle" })
+    local picker = L.Options.RebindK
+    show(W, tab)
+    local base
+    for i = 1, 6 do
+        M.click(picker._ChipHit)
+        M.flush()
+        M.tapKey(i % 2 == 0 and "G" or "H")
+        M.flush()
+        if i == 2 then base = #L.Signals end
+    end
+    eq(picker.Value, "G", "last key bound")
+    eq(#L.Signals, base, "Library.Signals after more rebinds")
+    finish(L)
+end)
+
+-- Regression (cleanup pass): every title change added one more theme refresher for the pill title.
+test("changing the title does not add theme refreshers", function()
+    local L, W, F = fresh()
+    W:SetTitle("One")
+    local base = #F.Theme.Refreshers
+    for i = 1, 5 do W:SetTitle("Title " .. i) end
+    eq(#F.Theme.Refreshers, base, "theme refreshers after five title changes")
+    L:SetTheme("Jade")
+    M.advance(0.5)
+    finish(L)
+end)
+
+-- Regression (cleanup pass): Toggle(true) on a window already open replayed its opening animation.
+test("Toggle(true) on an open window changes nothing", function()
+    local L, W = fresh()
+    M.advance(1)
+    local root = W._PopScale.Parent
+    local before = root.Position
+    local places = {}
+    for _, child in ipairs(root:GetChildren()) do
+        if child:IsA("GuiObject") then places[child] = child.Position end
+    end
+    L:Toggle(true)
+    for child, place in pairs(places) do
+        eq(child.Position, place, "contents of the window (" .. child.Name .. ") stay put")
+    end
+    eq(root.Position, before, "window stays put")
+    eq(W._PopScale.Scale, 1, "no pop-in replayed")
+    check(root.Visible and L.Toggled, "still open")
+    finish(L)
+end)
+
+-- Regression (cleanup pass): a custom theme named like a built-in one replaced it on the next load.
+test("ThemeManager will not save a custom theme under a built-in name", function()
+    local L, W = fresh()
+    local TM = addon("addons/ThemeManager.lua")
+    TM:SetLibrary(L)
+    TM:SetFolder("EdgeBuiltIn")
+    local ok, err = TM:SaveCustomTheme("jade")
+    eq(ok, false, "saving as 'jade'")
+    check(tostring(err):find("built%-in"), "says why: %s", tostring(err))
+    check(not table.find(TM:GetCustomThemeList(), "jade"), "nothing written")
+    finish(L)
+end)
+
+-- Regression (cleanup pass): MaxLength cut by bytes, so it could split a letter like "é" in half.
+test("input MaxLength counts characters, not bytes", function()
+    local L, W = fresh()
+    local i = W:AddTab("In"):AddLeftGroupbox("In"):AddInput("U8", { Text = "u", MaxLength = 3, Default = "ééé✓x" })
+    eq(i.Value, "ééé", "three letters kept whole")
+    i:SetValue("a✓bc")
+    eq(i.Value, "a✓b", "an emoji-size character counts as one")
+    finish(L)
+end)
+
+-- SetFont refits the pill (the mock measures every font alike, so this only checks it stays laid out).
+test("SetFont with the pill showing keeps it laid out", function()
+    local L, W = fresh({ PillText = "KEYLESS | Fable Hub" })
+    W:Minimize()
+    M.advance(1)
+    local function width() return W._PillLabel.Size.X.Offset end
+    local before = width()
+    check(L:SetFont("Arcade"), "SetFont")
+    eq(width(), before, "pill text width")
+    check(W.Pill.Visible, "pill still showing")
+    finish(L)
+end)
+
 return T
 end

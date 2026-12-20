@@ -114,6 +114,9 @@ function TG.Flow.Add(entry)
     end)
 end
 
+-- Every toggle, named or not, so the join popup can pause them all.
+Fable.AllToggles = setmetatable({}, { __mode = "k" })
+
 function TG.Common(container, idx, info, style)
     info = info or {}
     local toggle = Fable.Element("Toggle", {
@@ -390,6 +393,12 @@ function TG.Common(container, idx, info, style)
 
     function toggle:SetValue(value)
         value = value == true
+        -- While the join popup pauses the script, a change from outside (a script, a config load)
+        -- becomes what the toggle goes back to when the pause ends.
+        if self._HeldValue ~= nil and not Fable.PauseApplying then
+            self._HeldValue = value
+            return
+        end
         if self.Value == value then
             paint(true)
             return
@@ -425,6 +434,7 @@ function TG.Common(container, idx, info, style)
     paint(false)
     if idx then Library.Toggles[idx] = toggle end
     toggle.Idx = idx
+    Fable.AllToggles[toggle] = true
     return toggle
 end
 

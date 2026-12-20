@@ -288,14 +288,15 @@ function Fable.ColorPicker(parent, strip, idx, info)
         return function(input)
             if not U.IsPointer(input) then return end
             dragging = kind
-            update(Vector2.new(input.Position.X, input.Position.Y))
+            -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
+            update(Fable.PointerPoint(input))
         end
     end
     fieldHit.InputBegan:Connect(begin("field"))
     hueHit.InputBegan:Connect(begin("hue"))
     if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then update(Vector2.new(input.Position.X, input.Position.Y)) end
+        if dragging and U.IsMove(input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if U.IsPointer(input) then dragging = nil end

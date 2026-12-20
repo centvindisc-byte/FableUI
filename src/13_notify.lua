@@ -153,7 +153,7 @@ function Library:Notify(a, b)
     function notification:Destroy()
         if closed then return end
         closed = true
-        if watch then watch:Disconnect() watch = nil end
+        U.Drop(watch) watch = nil
         if holder.Parent == nil or Library.Unloaded then
             if holder.Parent then holder:Destroy() end
             return

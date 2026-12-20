@@ -322,6 +322,8 @@ Fable.Fonts = {
 }
 -- Every label records which weight it uses so Library:SetFont can re-skin the whole interface.
 Fable.FontRegistry = setmetatable({}, { __mode = "k" })
+-- Called after Library:SetFont, for layouts that depend on text width.
+Fable.FontListeners = {}
 
 function U.SetFamily(family)
     local fonts = Fable.Fonts
@@ -497,12 +499,18 @@ end
 
 -- Connects fn for a single firing. The connection is tracked (so Unload still cuts it if it never
 -- fires) and drops out of Library.Signals once it has run, so repeated use never piles up.
+-- Disconnects a tracked connection and takes it out of Library.Signals.
+function U.Drop(connection)
+    if not connection then return end
+    connection:Disconnect()
+    local index = U.Find(Library.Signals, connection)
+    if index then table.remove(Library.Signals, index) end
+end
+
 function U.Once(signal, fn)
     local connection
     connection = signal:Connect(function(...)
-        connection:Disconnect()
-        local index = U.Find(Library.Signals, connection)
-        if index then table.remove(Library.Signals, index) end
+        U.Drop(connection)
         fn(...)
     end)
     table.insert(Library.Signals, connection)
@@ -2385,7 +2393,20 @@ function Library:CreateWindow(info)
     -- light end) over a faint drop shadow in a deep shade of the gradient, which keeps it crisp on the
     -- bright parts of the fill. PillUI holds the pill's newer parts (CreateWindow is near Luau's local
     -- limit, so they live in one table).
-    local PillUI = { Token = 0, Hinted = false }
+    local PillUI = { Token = 0, Hinted = false, Tints = setmetatable({}, { __mode = "k" }) }
+    -- One theme refresher repaints every lettering tint; a rebuilt title drops out with its label.
+    function PillUI.PaintTint(tint)
+        tint.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
+        })
+    end
+    Theme.OnRefresh(function()
+        for tint in pairs(PillUI.Tints) do
+            if tint.Parent and tint.Parent.Parent then PillUI.PaintTint(tint) else PillUI.Tints[tint] = nil end
+        end
+    end)
     function PillUI.Lettering(props, fades, rest)
         local shadow = Text({
             Name = (props.Name or "Text") .. "Shadow",
@@ -2404,16 +2425,8 @@ function Library:CreateWindow(info)
         })
         local label = Text(props)
         local tint = Create("UIGradient", { Rotation = 90, Parent = label })
-        local function paintTint()
-            if label.Parent == nil then return end
-            tint.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
-            })
-        end
-        paintTint()
-        Theme.OnRefresh(paintTint)
+        PillUI.Tints[tint] = true
+        PillUI.PaintTint(tint)
         table.insert(fades, { label, "TextTransparency", rest or 0 })
         table.insert(fades, { shadow, "TextTransparency", 0.5 })
         return label, shadow
@@ -2555,7 +2568,6 @@ function Library:CreateWindow(info)
         local shown = text ~= ""
         textColumn.Shown, textDivider.Shown = shown, shown
     end
-    Theme.OnRefresh(paintPillText)
 
     -- 3. Two icon buttons on the right end, bare glyphs with no backing: search (opens the window with
     -- the search box ready) and hide (slides the pill shut; the menu key or the mobile button brings it
@@ -3226,6 +3238,14 @@ function Library:CreateWindow(info)
         clampPill()
     end
 
+    -- A new font changes how wide the pill text is.
+    table.insert(Fable.FontListeners, function()
+        buildPillMark()
+        paintPillText()
+        layoutPill()
+        clampPill()
+    end)
+
     Window.Pill = pillHolder
     Window._PillHit = pillHit
     Window._PillLabel = pillLabel
@@ -3332,6 +3352,11 @@ function Library:CreateWindow(info)
         Fable.Tooltip.Frame.Visible = false
         -- Already showing and at rest: nothing to replay.
         local pillAtRest = pillHolder.Visible and pillHolder.AnchorPoint.X == 0.5 and pillHit.Interactable
+        if visible and not self.Minimized and root.Visible and motion.Rest == nil and popScale.Scale == 1 then
+            -- The window is already open and still: showing it again changes nothing.
+            Glass.SetBlur(true)
+            return
+        end
         settleHidden()
         if self.Minimized and visible and pillAtRest then
             Glass.SetBlur(false)
@@ -4918,6 +4943,9 @@ function TG.Flow.Add(entry)
     end)
 end
 
+-- Every toggle, named or not, so the join popup can pause them all.
+Fable.AllToggles = setmetatable({}, { __mode = "k" })
+
 function TG.Common(container, idx, info, style)
     info = info or {}
     local toggle = Fable.Element("Toggle", {
@@ -5194,6 +5222,12 @@ function TG.Common(container, idx, info, style)
 
     function toggle:SetValue(value)
         value = value == true
+        -- While the join popup pauses the script, a change from outside (a script, a config load)
+        -- becomes what the toggle goes back to when the pause ends.
+        if self._HeldValue ~= nil and not Fable.PauseApplying then
+            self._HeldValue = value
+            return
+        end
         if self.Value == value then
             paint(true)
             return
@@ -5229,6 +5263,7 @@ function TG.Common(container, idx, info, style)
     paint(false)
     if idx then Library.Toggles[idx] = toggle end
     toggle.Idx = idx
+    Fable.AllToggles[toggle] = true
     return toggle
 end
 
@@ -6790,7 +6825,16 @@ function Container:AddInput(idx, info)
             text = sign .. digits
         end
         if input.MaxLength and #text > input.MaxLength then
-            text = string.sub(text, 1, input.MaxLength)
+            -- Count characters, not bytes, so a letter like "é" or an emoji is never cut in half.
+            local count, cut = 0, #text
+            for index = 1, #text do
+                local byte = string.byte(text, index)
+                if byte < 0x80 or byte >= 0xC0 then
+                    count = count + 1
+                    if count > input.MaxLength then cut = index - 1 break end
+                end
+            end
+            text = string.sub(text, 1, cut)
         end
         return text
     end
@@ -7258,6 +7302,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Parent = strip,
     })
     local chipHit = Hitbox(chip, 3)
+    picker._ChipHit = chipHit
     local hovered, pressed = false, false
 
     -- Mode menu (right click) -------------------------------------------------------------------
@@ -7447,13 +7492,15 @@ function Fable.KeyPicker(parent, strip, idx, info)
 
     local function stopListening()
         listening = false
-        if listenConn then listenConn:Disconnect() listenConn = nil end
-        if pulseConn then pulseConn:Disconnect() pulseConn = nil end
+        U.Drop(listenConn) listenConn = nil
+        U.Drop(pulseConn) pulseConn = nil
         chipLabel.TextTransparency = 0
         paint()
     end
 
     function picker:GetState()
+        -- Nothing runs while the join popup pauses the script.
+        if Library.Paused then return false end
         if self.Mode == "Always" then return true end
         if self.Mode == "Hold" then
             if self.Value == "None" then return false end
@@ -7593,7 +7640,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Library:UpdateKeybindFrame()
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if Library.Unloaded or picker.Mode ~= "Hold" or input == boundInput then return end
+        if Library.Unloaded or Library.Paused or picker.Mode ~= "Hold" or input == boundInput then return end
         if Fable.KeyMatches(input, picker.Value) then
             Library:SafeCallback(picker.Callback, false)
             Library:SafeCallback(picker.Clicked, false)
@@ -7899,14 +7946,15 @@ function Fable.ColorPicker(parent, strip, idx, info)
         return function(input)
             if not U.IsPointer(input) then return end
             dragging = kind
-            update(Vector2.new(input.Position.X, input.Position.Y))
+            -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
+            update(Fable.PointerPoint(input))
         end
     end
     fieldHit.InputBegan:Connect(begin("field"))
     hueHit.InputBegan:Connect(begin("hue"))
     if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then update(Vector2.new(input.Position.X, input.Position.Y)) end
+        if dragging and U.IsMove(input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if U.IsPointer(input) then dragging = nil end
@@ -8221,7 +8269,7 @@ function Library:Notify(a, b)
     function notification:Destroy()
         if closed then return end
         closed = true
-        if watch then watch:Disconnect() watch = nil end
+        U.Drop(watch) watch = nil
         if holder.Parent == nil or Library.Unloaded then
             if holder.Parent then holder:Destroy() end
             return
@@ -8471,6 +8519,7 @@ function Library:SetFont(font)
     self.FontFamily = typeof(font) == "string" and font or tostring(family)
     if family == "rbxasset://fonts/families/BuilderSans.json" then self.FontFamily = "BuilderSans" end
     self.Scheme.Font = Fable.Fonts.Regular
+    for _, fn in ipairs(Fable.FontListeners) do pcall(fn) end
     return true
 end
 
@@ -8656,7 +8705,7 @@ end
 -- is minimised to the pill it restores it. Closing the card (X), hiding or minimising the window while
 -- it shows all count as dismissing it; the next reminder comes Interval seconds later.
 --
---     Library:CreateWindow({ ..., JoinGate = { Invite = "discord.gg/you", Password = "...", Interval = 300 } })
+--     Library:CreateWindow({ ..., JoinGate = { Invite = "discord.gg/you", Password = "...", Interval = 120 } })
 --     Library:CreateWindow({ ..., JoinGate = false })      -- no gate
 --     Library.JoinGate:Show() / :Close() / :Unlock(text) / :IsUnlocked() / :Lock() / :Destroy()
 -------------------------------------------------------------------------------------------------------
@@ -9103,16 +9152,26 @@ function Fable.SetupGate(Window, info)
     -- Library.Paused in the key picker). Closing or unlocking switches back on exactly what was on.
     -- Loops a script runs on its own can check Library.Paused or use Library:OnPauseChanged(fn).
     local held = nil
+    local function exempt(toggle)
+        local idx = toggle.Idx
+        return type(idx) == "string" and (idx:find("^ThemeManager_") ~= nil or idx:find("^SaveManager_") ~= nil)
+    end
+    local function apply(toggle, value)
+        Fable.PauseApplying = true
+        pcall(function() toggle:SetValue(value) end)
+        Fable.PauseApplying = false
+    end
     local function setPaused(paused)
         if paused == (held ~= nil) then return end
         if paused then
             held = { Toggles = {}, Pickers = {} }
             Library.Paused = true
-            for idx, toggle in pairs(Library.Toggles) do
-                local own = type(idx) == "string" and (idx:find("^ThemeManager_") or idx:find("^SaveManager_"))
-                if toggle.Value == true and not own then
+            for toggle in pairs(Fable.AllToggles or {}) do
+                if not exempt(toggle) then
+                    -- _HeldValue is what the toggle goes back to; changes made while paused land there.
+                    toggle._HeldValue = toggle.Value == true
                     table.insert(held.Toggles, toggle)
-                    pcall(function() toggle:SetValue(false) end)
+                    if toggle.Value == true then apply(toggle, false) end
                 end
             end
             for _, picker in ipairs(Fable.KeyPickers or {}) do
@@ -9121,16 +9180,22 @@ function Fable.SetupGate(Window, info)
                     picker.Toggled = false
                     Library:SafeCallback(picker.Callback, false)
                     Library:SafeCallback(picker.Clicked, false)
+                elseif picker.Mode == "Hold" and picker.Value ~= "None" and KP.isHeld(picker.Value) then
+                    -- A key held down when the popup shows is let go.
+                    Library:SafeCallback(picker.Callback, false)
+                    Library:SafeCallback(picker.Clicked, false)
                 end
             end
         else
             local was = held
             held = nil
             Library.Paused = false
+            for _, toggle in ipairs(was.Toggles) do
+                local value = toggle._HeldValue
+                toggle._HeldValue = nil
+                if value == true and toggle.Value ~= true and not Library.Unloaded then apply(toggle, true) end
+            end
             if not Library.Unloaded then
-                for _, toggle in ipairs(was.Toggles) do
-                    if toggle.Value ~= true then pcall(function() toggle:SetValue(true) end) end
-                end
                 for _, picker in ipairs(was.Pickers) do
                     if not picker.Toggled then
                         picker.Toggled = true
@@ -9143,7 +9208,6 @@ function Fable.SetupGate(Window, info)
         pcall(function() Library:UpdateKeybindFrame() end)
         for _, fn in ipairs(Library._PauseListeners or {}) do Library:SafeCallback(fn, paused) end
     end
-    self._setPaused = setPaused
 
     -- Showing and hiding ------------------------------------------------------------------------------
     local motion = 0
@@ -9314,7 +9378,11 @@ function Fable.SetupGate(Window, info)
         end
         if clock >= self.NextAt then self:Show() end
     end)
-    Library:OnUnload(function() self.Destroyed = true end)
+    Library:OnUnload(function()
+        -- Unloading while paused still tells listeners the pause is over.
+        if held then setPaused(false) end
+        self.Destroyed = true
+    end)
 
     self:_load()
     return self

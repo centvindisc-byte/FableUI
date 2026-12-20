@@ -13,7 +13,7 @@
 -- is minimised to the pill it restores it. Closing the card (X), hiding or minimising the window while
 -- it shows all count as dismissing it; the next reminder comes Interval seconds later.
 --
---     Library:CreateWindow({ ..., JoinGate = { Invite = "discord.gg/you", Password = "...", Interval = 300 } })
+--     Library:CreateWindow({ ..., JoinGate = { Invite = "discord.gg/you", Password = "...", Interval = 120 } })
 --     Library:CreateWindow({ ..., JoinGate = false })      -- no gate
 --     Library.JoinGate:Show() / :Close() / :Unlock(text) / :IsUnlocked() / :Lock() / :Destroy()
 -------------------------------------------------------------------------------------------------------
@@ -460,16 +460,26 @@ function Fable.SetupGate(Window, info)
     -- Library.Paused in the key picker). Closing or unlocking switches back on exactly what was on.
     -- Loops a script runs on its own can check Library.Paused or use Library:OnPauseChanged(fn).
     local held = nil
+    local function exempt(toggle)
+        local idx = toggle.Idx
+        return type(idx) == "string" and (idx:find("^ThemeManager_") ~= nil or idx:find("^SaveManager_") ~= nil)
+    end
+    local function apply(toggle, value)
+        Fable.PauseApplying = true
+        pcall(function() toggle:SetValue(value) end)
+        Fable.PauseApplying = false
+    end
     local function setPaused(paused)
         if paused == (held ~= nil) then return end
         if paused then
             held = { Toggles = {}, Pickers = {} }
             Library.Paused = true
-            for idx, toggle in pairs(Library.Toggles) do
-                local own = type(idx) == "string" and (idx:find("^ThemeManager_") or idx:find("^SaveManager_"))
-                if toggle.Value == true and not own then
+            for toggle in pairs(Fable.AllToggles or {}) do
+                if not exempt(toggle) then
+                    -- _HeldValue is what the toggle goes back to; changes made while paused land there.
+                    toggle._HeldValue = toggle.Value == true
                     table.insert(held.Toggles, toggle)
-                    pcall(function() toggle:SetValue(false) end)
+                    if toggle.Value == true then apply(toggle, false) end
                 end
             end
             for _, picker in ipairs(Fable.KeyPickers or {}) do
@@ -478,16 +488,22 @@ function Fable.SetupGate(Window, info)
                     picker.Toggled = false
                     Library:SafeCallback(picker.Callback, false)
                     Library:SafeCallback(picker.Clicked, false)
+                elseif picker.Mode == "Hold" and picker.Value ~= "None" and KP.isHeld(picker.Value) then
+                    -- A key held down when the popup shows is let go.
+                    Library:SafeCallback(picker.Callback, false)
+                    Library:SafeCallback(picker.Clicked, false)
                 end
             end
         else
             local was = held
             held = nil
             Library.Paused = false
+            for _, toggle in ipairs(was.Toggles) do
+                local value = toggle._HeldValue
+                toggle._HeldValue = nil
+                if value == true and toggle.Value ~= true and not Library.Unloaded then apply(toggle, true) end
+            end
             if not Library.Unloaded then
-                for _, toggle in ipairs(was.Toggles) do
-                    if toggle.Value ~= true then pcall(function() toggle:SetValue(true) end) end
-                end
                 for _, picker in ipairs(was.Pickers) do
                     if not picker.Toggled then
                         picker.Toggled = true
@@ -500,7 +516,6 @@ function Fable.SetupGate(Window, info)
         pcall(function() Library:UpdateKeybindFrame() end)
         for _, fn in ipairs(Library._PauseListeners or {}) do Library:SafeCallback(fn, paused) end
     end
-    self._setPaused = setPaused
 
     -- Showing and hiding ------------------------------------------------------------------------------
     local motion = 0
@@ -671,7 +686,11 @@ function Fable.SetupGate(Window, info)
         end
         if clock >= self.NextAt then self:Show() end
     end)
-    Library:OnUnload(function() self.Destroyed = true end)
+    Library:OnUnload(function()
+        -- Unloading while paused still tells listeners the pause is over.
+        if held then setPaused(false) end
+        self.Destroyed = true
+    end)
 
     self:_load()
     return self

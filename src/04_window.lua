@@ -1301,7 +1301,20 @@ function Library:CreateWindow(info)
     -- light end) over a faint drop shadow in a deep shade of the gradient, which keeps it crisp on the
     -- bright parts of the fill. PillUI holds the pill's newer parts (CreateWindow is near Luau's local
     -- limit, so they live in one table).
-    local PillUI = { Token = 0, Hinted = false }
+    local PillUI = { Token = 0, Hinted = false, Tints = setmetatable({}, { __mode = "k" }) }
+    -- One theme refresher repaints every lettering tint; a rebuilt title drops out with its label.
+    function PillUI.PaintTint(tint)
+        tint.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
+        })
+    end
+    Theme.OnRefresh(function()
+        for tint in pairs(PillUI.Tints) do
+            if tint.Parent and tint.Parent.Parent then PillUI.PaintTint(tint) else PillUI.Tints[tint] = nil end
+        end
+    end)
     function PillUI.Lettering(props, fades, rest)
         local shadow = Text({
             Name = (props.Name or "Text") .. "Shadow",
@@ -1320,16 +1333,8 @@ function Library:CreateWindow(info)
         })
         local label = Text(props)
         local tint = Create("UIGradient", { Rotation = 90, Parent = label })
-        local function paintTint()
-            if label.Parent == nil then return end
-            tint.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
-            })
-        end
-        paintTint()
-        Theme.OnRefresh(paintTint)
+        PillUI.Tints[tint] = true
+        PillUI.PaintTint(tint)
         table.insert(fades, { label, "TextTransparency", rest or 0 })
         table.insert(fades, { shadow, "TextTransparency", 0.5 })
         return label, shadow
@@ -1471,7 +1476,6 @@ function Library:CreateWindow(info)
         local shown = text ~= ""
         textColumn.Shown, textDivider.Shown = shown, shown
     end
-    Theme.OnRefresh(paintPillText)
 
     -- 3. Two icon buttons on the right end, bare glyphs with no backing: search (opens the window with
     -- the search box ready) and hide (slides the pill shut; the menu key or the mobile button brings it
@@ -2142,6 +2146,14 @@ function Library:CreateWindow(info)
         clampPill()
     end
 
+    -- A new font changes how wide the pill text is.
+    table.insert(Fable.FontListeners, function()
+        buildPillMark()
+        paintPillText()
+        layoutPill()
+        clampPill()
+    end)
+
     Window.Pill = pillHolder
     Window._PillHit = pillHit
     Window._PillLabel = pillLabel
@@ -2248,6 +2260,11 @@ function Library:CreateWindow(info)
         Fable.Tooltip.Frame.Visible = false
         -- Already showing and at rest: nothing to replay.
         local pillAtRest = pillHolder.Visible and pillHolder.AnchorPoint.X == 0.5 and pillHit.Interactable
+        if visible and not self.Minimized and root.Visible and motion.Rest == nil and popScale.Scale == 1 then
+            -- The window is already open and still: showing it again changes nothing.
+            Glass.SetBlur(true)
+            return
+        end
         settleHidden()
         if self.Minimized and visible and pillAtRest then
             Glass.SetBlur(false)
