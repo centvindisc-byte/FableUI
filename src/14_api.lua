@@ -105,6 +105,32 @@ local function applyAccent(accent, sliderStart, sliderEnd)
     return true
 end
 
+-- Re-theming walks every themed instance, so a colour picker dragged across the screen applies its
+-- accent at most every 0.08 s; the last colour always lands. apply(color) defaults to SetAccent.
+local accentQueue = { Last = -1, Pending = nil, Scheduled = false }
+function Fable.QueueAccent(color, apply)
+    apply = apply or function(c) Library:SetAccent(c) end
+    local now = os.clock()
+    if not accentQueue.Scheduled and now - accentQueue.Last >= 0.08 then
+        accentQueue.Last = now
+        apply(color)
+        return
+    end
+    accentQueue.Pending, accentQueue.Apply = color, apply
+    if accentQueue.Scheduled then return end
+    accentQueue.Scheduled = true
+    task.delay(math.max(0.01, 0.08 - (now - accentQueue.Last)), function()
+        accentQueue.Scheduled = false
+        local pending, run = accentQueue.Pending, accentQueue.Apply
+        accentQueue.Pending, accentQueue.Apply = nil, nil
+        if pending and not Library.Unloaded then
+            accentQueue.Last = os.clock()
+            run(pending)
+        end
+    end)
+end
+Library._QueueAccent = function(_, color, apply) return Fable.QueueAccent(color, apply) end
+
 -- Accent only, keeping the rest of the theme. The slider gradient follows the new accent.
 function Library:SetAccent(color)
     if typeof(color) ~= "Color3" or self.Unloaded then return false end

@@ -288,6 +288,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         return function(input)
             if not U.IsPointer(input) then return end
             dragging, dragInput = kind, input
+            picker.Dragging = true
             -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
             update(Fable.PointerPoint(input))
         end
@@ -299,7 +300,10 @@ function Fable.ColorPicker(parent, strip, idx, info)
         if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) and U.SameTouch(dragInput, input) then dragging, dragInput = nil, nil end
+        if U.IsPointer(input) and U.SameTouch(dragInput, input) then
+            dragging, dragInput = nil, nil
+            picker.Dragging = false
+        end
     end)
 
     hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP.CP_EASE.Fade) end)
@@ -419,7 +423,7 @@ function Container:AddPalette(idx, info)
         Default = Theme.Tokens.Accent,
         Callback = function(color)
             palette.Value = color
-            Library:SetAccent(color)
+            Fable.QueueAccent(color)
             Library:SafeCallback(palette.Callback, color)
             Library:SafeCallback(palette.Changed, color)
         end,
@@ -429,6 +433,8 @@ function Container:AddPalette(idx, info)
 
     -- Follows the accent when a theme or another call changes it.
     Theme.OnRefresh(function()
+        -- Mid-drag the picker leads; a re-theme catching up must not pull it back.
+        if picker.Dragging then return end
         local accent = Theme.Tokens.Accent
         palette.Value = accent
         local current = picker.Value

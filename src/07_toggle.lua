@@ -397,7 +397,7 @@ function TG.Common(container, idx, info, style)
         for _, addon in ipairs(self.Addons) do
             if addon.Type == "KeyPicker" and addon.SyncToggleState then
                 addon.Toggled = value
-                Library:UpdateKeybindFrame()
+                Library:UpdateKeybindFrame(addon)
             end
         end
         Fable.Fire(self, value)

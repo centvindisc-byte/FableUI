@@ -374,8 +374,16 @@ function Container:AddDropdown(idx, info)
         local query = searchBox and string.lower(searchBox.Text) or ""
         local shown = 0
         for _, item in ipairs(items) do
-            local visible = query == "" or string.find(string.lower(nameOf(item.Value)), query, 1, true) ~= nil
-                or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
+            local visible = query == ""
+            if not visible then
+                -- The lowered names are kept on the row and redone only when its name changes.
+                local name = nameOf(item.Value)
+                if item.SearchName ~= name then
+                    item.SearchName = name
+                    item.SearchText = string.lower(name) .. "\0" .. string.lower(tostring(item.Value))
+                end
+                visible = string.find(item.SearchText, query, 1, true) ~= nil
+            end
             item.Frame.Visible = visible
             if visible then shown = shown + 1 end
         end
@@ -426,53 +434,73 @@ function Container:AddDropdown(idx, info)
         Fable.Popup.Place(panel, field)
     end
 
+    -- Rows are kept by value: a new list reuses the rows of values it still has (renamed and
+    -- reordered), makes rows only for new values and removes the rest, so refreshing a long list
+    -- (players joining, a config saved) doesn't rebuild every row.
     local function rebuild()
-        for _, item in ipairs(items) do item.Frame:Destroy() end
+        local spare = {}
+        for _, item in ipairs(items) do
+            local pool = spare[item.Value]
+            if not pool then pool = {} spare[item.Value] = pool end
+            table.insert(pool, item)
+        end
         table.clear(items)
         for index, value in ipairs(dropdown.Values) do
-            local frame = Create("Frame", {
-                Name = tostring(value),
-                Size = UDim2.new(1, 0, 0, DD.ITEM_H),
-                BorderSizePixel = 0,
-                BackgroundTransparency = 1,
-                LayoutOrder = index,
-                ZIndex = 102,
-                Parent = list,
-            })
-            Theme.Bind(frame, { BackgroundColor3 = "Hover" })
-            Corner(frame, 5)
-            local itemLabel = Text({
-                Position = UDim2.fromOffset(8, 0),
-                Size = UDim2.new(1, -38, 1, 0),
-                Text = nameOf(value),
-                TextSize = 13,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                RichText = false,
-                ZIndex = 103,
-                Parent = frame,
-            })
-            -- The check's centre lines up with the field's chevron above it.
-            local checkHolder = Box({
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -6, 0.5, 0),
-                Size = UDim2.fromOffset(14, 14),
-                ZIndex = 103,
-                Parent = frame,
-            })
-            local check = U.Check(checkHolder, "AccentText")
-            local bars = {}
-            for _, bar in ipairs(check:GetChildren()) do
-                bar.ZIndex = 104
-                table.insert(bars, bar)
+            local pool = spare[value]
+            local reused = pool and table.remove(pool, 1)
+            if reused then
+                reused.Frame.Name = tostring(value)
+                reused.Frame.LayoutOrder = index
+                reused.Label.Text = nameOf(value)
+                table.insert(items, reused)
+            else
+                local frame = Create("Frame", {
+                    Name = tostring(value),
+                    Size = UDim2.new(1, 0, 0, DD.ITEM_H),
+                    BorderSizePixel = 0,
+                    BackgroundTransparency = 1,
+                    LayoutOrder = index,
+                    ZIndex = 102,
+                    Parent = list,
+                })
+                Theme.Bind(frame, { BackgroundColor3 = "Hover" })
+                Corner(frame, 5)
+                local itemLabel = Text({
+                    Position = UDim2.fromOffset(8, 0),
+                    Size = UDim2.new(1, -38, 1, 0),
+                    Text = nameOf(value),
+                    TextSize = 13,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    RichText = false,
+                    ZIndex = 103,
+                    Parent = frame,
+                })
+                -- The check's centre lines up with the field's chevron above it.
+                local checkHolder = Box({
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -6, 0.5, 0),
+                    Size = UDim2.fromOffset(14, 14),
+                    ZIndex = 103,
+                    Parent = frame,
+                })
+                local check = U.Check(checkHolder, "AccentText")
+                local bars = {}
+                for _, bar in ipairs(check:GetChildren()) do
+                    bar.ZIndex = 104
+                    table.insert(bars, bar)
+                end
+                local checkScale = Create("UIScale", { Parent = check })
+                local itemHit = Hitbox(frame, 105)
+                local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
+                    CheckBars = bars, CheckScale = checkScale }
+                itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
+                itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
+                itemHit.MouseButton1Click:Connect(function() select(value) end)
+                table.insert(items, item)
             end
-            local checkScale = Create("UIScale", { Parent = check })
-            local itemHit = Hitbox(frame, 105)
-            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
-                CheckBars = bars, CheckScale = checkScale }
-            itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
-            itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
-            itemHit.MouseButton1Click:Connect(function() select(value) end)
-            table.insert(items, item)
+        end
+        for _, pool in pairs(spare) do
+            for _, item in ipairs(pool) do item.Frame:Destroy() end
         end
         paint()
         if Fable.Popup.IsOpen(panel) then place() end
@@ -532,8 +560,16 @@ function Container:AddDropdown(idx, info)
     Fable.AttachTooltip(dropdown, hit)
     Fable.FollowAnchor(panel, field, place)
     -- A narrower or wider field refits the multi-select summary.
+    -- The window's open and minimise animations scale it, changing this size every frame; measuring
+    -- once it settles keeps the "+N" count from flickering and saves a text measure per frame.
+    local sizeTicket = 0
     display:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-        if dropdown.Multi then paintDisplay() end
+        if not dropdown.Multi then return end
+        sizeTicket = sizeTicket + 1
+        local ticket = sizeTicket
+        task.delay(0.05, function()
+            if ticket == sizeTicket and not Library.Unloaded then paintDisplay() end
+        end)
     end)
     if searchBox then
         -- Filtering changes the list's height; placing it again keeps a list that opened upward
@@ -606,14 +642,15 @@ function Container:AddDropdown(idx, info)
 
     function dropdown:GetActiveValues()
         if not self.Multi then return self.Value ~= nil and 1 or 0 end
-        local active = {}
+        local active, listed = {}, {}
         for _, value in ipairs(self.Values) do
+            listed[value] = true
             if self.Value[value] then table.insert(active, value) end
         end
         -- Chosen values the list doesn't hold yet come last.
         local extra = {}
         for value, flag in pairs(self.Value) do
-            if flag == true and not U.Find(self.Values, value) then table.insert(extra, value) end
+            if flag == true and not listed[value] then table.insert(extra, value) end
         end
         table.sort(extra, function(a, b) return tostring(a) < tostring(b) end)
         for _, value in ipairs(extra) do table.insert(active, value) end

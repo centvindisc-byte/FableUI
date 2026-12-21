@@ -306,34 +306,53 @@ function Fable.KeyRowShow(picker, show)
     end
 end
 
-function Library:UpdateKeybindFrame()
+local function keyRowShown(picker)
+    if not picker._listRow or picker.NoUI or picker.Value == "None" or picker.Value == nil then return false end
+    if picker.Mode == "Toggle" and picker.SyncToggleState and not Library.ShowToggleFrameInKeybinds then return false end
+    return true
+end
+
+-- One picker: its chip and its row in the keybind list.
+function Fable.UpdateKeyRow(picker)
+    if picker._paint then picker._paint() end
+    local row = picker._listRow
+    if not row then return end
+    local show = keyRowShown(picker)
+    Fable.KeyRowShow(picker, show)
+    if not show then return end
+    local on = picker:GetState()
+    row.Name = picker.Text
+    picker._listName.Text = picker.Text
+    picker._listKey.Text = Fable.KeyDisplay(picker.Value)
+    picker._listMode.Text = picker.Mode
+    Fable.KeyShade(picker._listName, "TextColor3", on and "Text" or "TextMuted")
+    Fable.KeyShade(picker._listKey, "TextColor3", on and "AccentText" or "TextMuted")
+    Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
+    Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
+    if not picker._listBound then
+        picker._listBound = true
+        Theme.Bind(row, { BackgroundColor3 = "Hover" })
+    end
+    -- Active rows ease their highlight in and out.
+    if picker._listOn ~= on then
+        picker._listOn = on
+        Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
+    end
+end
+
+-- Repaints the keybind list. With a picker, only that picker's chip and row are repainted (a key
+-- press or a rebind changes nothing else); the header count and the empty note always follow.
+function Library:UpdateKeybindFrame(only)
+    if only then
+        Fable.UpdateKeyRow(only)
+    else
+        for _, picker in ipairs(Fable.KeyPickers) do Fable.UpdateKeyRow(picker) end
+    end
     local any, active = false, 0
     for _, picker in ipairs(Fable.KeyPickers) do
-        if picker._paint then picker._paint() end
-        local row = picker._listRow
-        if row then
-            local show = not picker.NoUI and picker.Value ~= "None" and picker.Value ~= nil
-            if picker.Mode == "Toggle" and picker.SyncToggleState and not self.ShowToggleFrameInKeybinds then show = false end
-            Fable.KeyRowShow(picker, show)
-            if show then
-                any = true
-                local on = picker:GetState()
-                if on then active = active + 1 end
-                row.Name = picker.Text
-                picker._listName.Text = picker.Text
-                picker._listKey.Text = Fable.KeyDisplay(picker.Value)
-                picker._listMode.Text = picker.Mode
-                Fable.KeyShade(picker._listName, "TextColor3", on and "Text" or "TextMuted")
-                Fable.KeyShade(picker._listKey, "TextColor3", on and "AccentText" or "TextMuted")
-                Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
-                Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
-                Theme.Bind(row, { BackgroundColor3 = "Hover" })
-                -- Active rows ease their highlight in and out.
-                if picker._listOn ~= on then
-                    picker._listOn = on
-                    Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
-                end
-            end
+        if keyRowShown(picker) then
+            any = true
+            if picker:GetState() then active = active + 1 end
         end
     end
     Fable.KeybindNone.Visible = not any
@@ -594,8 +613,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
             -- A new mode starts from a clean state (a synced toggle keeps following its toggle).
             if self.SyncToggleState then self.Toggled = parent.Value == true else self.Toggled = false end
         end
-        paint()
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(self)
         if changed then
             Library:SafeCallback(self.ChangedCallback, name)
             Library:SafeCallback(self.Changed, name)
@@ -606,7 +624,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
     function picker:OnChanged(fn) self.Changed = fn end
     function picker:SetText(value)
         self.Text = tostring(value)
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(self)
     end
 
     local function startListening()
@@ -723,20 +741,19 @@ function Fable.KeyPicker(parent, strip, idx, info)
         else
             Library:SafeCallback(picker.Clicked, picker.Toggled)
         end
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(picker)
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if Library.Unloaded or Library.Paused or picker.Mode ~= "Hold" or input == boundInput then return end
         if Fable.KeyMatches(input, picker.Value) then
             Library:SafeCallback(picker.Callback, false)
             Library:SafeCallback(picker.Clicked, false)
-            Library:UpdateKeybindFrame()
+            Library:UpdateKeybindFrame(picker)
         end
     end)
 
     table.insert(Fable.KeyPickers, picker)
-    paint()
-    Library:UpdateKeybindFrame()
+    Library:UpdateKeybindFrame(picker)
     if idx then Library.Options[idx] = picker end
     return picker
 end

@@ -334,9 +334,13 @@ function ThemeManager:CreateThemeManager(groupbox)
         Callback = function(color)
             if self.Syncing or typeof(color) ~= "Color3" then return end
             -- The picker already shows this colour; syncing it back mid-drag would fight the user.
-            self.Syncing = true
-            pcall(library.SetAccent, library, color)
-            self.Syncing = false
+            local function apply(c)
+                self.Syncing = true
+                pcall(library.SetAccent, library, c)
+                self.Syncing = false
+            end
+            -- Dragging re-themes at most every 0.08 s (the last colour always lands).
+            if library._QueueAccent then library:_QueueAccent(color, apply) else apply(color) end
         end,
     })
 

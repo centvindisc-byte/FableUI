@@ -5198,7 +5198,7 @@ function TG.Common(container, idx, info, style)
         for _, addon in ipairs(self.Addons) do
             if addon.Type == "KeyPicker" and addon.SyncToggleState then
                 addon.Toggled = value
-                Library:UpdateKeybindFrame()
+                Library:UpdateKeybindFrame(addon)
             end
         end
         Fable.Fire(self, value)
@@ -6329,8 +6329,16 @@ function Container:AddDropdown(idx, info)
         local query = searchBox and string.lower(searchBox.Text) or ""
         local shown = 0
         for _, item in ipairs(items) do
-            local visible = query == "" or string.find(string.lower(nameOf(item.Value)), query, 1, true) ~= nil
-                or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
+            local visible = query == ""
+            if not visible then
+                -- The lowered names are kept on the row and redone only when its name changes.
+                local name = nameOf(item.Value)
+                if item.SearchName ~= name then
+                    item.SearchName = name
+                    item.SearchText = string.lower(name) .. "\0" .. string.lower(tostring(item.Value))
+                end
+                visible = string.find(item.SearchText, query, 1, true) ~= nil
+            end
             item.Frame.Visible = visible
             if visible then shown = shown + 1 end
         end
@@ -6381,53 +6389,73 @@ function Container:AddDropdown(idx, info)
         Fable.Popup.Place(panel, field)
     end
 
+    -- Rows are kept by value: a new list reuses the rows of values it still has (renamed and
+    -- reordered), makes rows only for new values and removes the rest, so refreshing a long list
+    -- (players joining, a config saved) doesn't rebuild every row.
     local function rebuild()
-        for _, item in ipairs(items) do item.Frame:Destroy() end
+        local spare = {}
+        for _, item in ipairs(items) do
+            local pool = spare[item.Value]
+            if not pool then pool = {} spare[item.Value] = pool end
+            table.insert(pool, item)
+        end
         table.clear(items)
         for index, value in ipairs(dropdown.Values) do
-            local frame = Create("Frame", {
-                Name = tostring(value),
-                Size = UDim2.new(1, 0, 0, DD.ITEM_H),
-                BorderSizePixel = 0,
-                BackgroundTransparency = 1,
-                LayoutOrder = index,
-                ZIndex = 102,
-                Parent = list,
-            })
-            Theme.Bind(frame, { BackgroundColor3 = "Hover" })
-            Corner(frame, 5)
-            local itemLabel = Text({
-                Position = UDim2.fromOffset(8, 0),
-                Size = UDim2.new(1, -38, 1, 0),
-                Text = nameOf(value),
-                TextSize = 13,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                RichText = false,
-                ZIndex = 103,
-                Parent = frame,
-            })
-            -- The check's centre lines up with the field's chevron above it.
-            local checkHolder = Box({
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -6, 0.5, 0),
-                Size = UDim2.fromOffset(14, 14),
-                ZIndex = 103,
-                Parent = frame,
-            })
-            local check = U.Check(checkHolder, "AccentText")
-            local bars = {}
-            for _, bar in ipairs(check:GetChildren()) do
-                bar.ZIndex = 104
-                table.insert(bars, bar)
+            local pool = spare[value]
+            local reused = pool and table.remove(pool, 1)
+            if reused then
+                reused.Frame.Name = tostring(value)
+                reused.Frame.LayoutOrder = index
+                reused.Label.Text = nameOf(value)
+                table.insert(items, reused)
+            else
+                local frame = Create("Frame", {
+                    Name = tostring(value),
+                    Size = UDim2.new(1, 0, 0, DD.ITEM_H),
+                    BorderSizePixel = 0,
+                    BackgroundTransparency = 1,
+                    LayoutOrder = index,
+                    ZIndex = 102,
+                    Parent = list,
+                })
+                Theme.Bind(frame, { BackgroundColor3 = "Hover" })
+                Corner(frame, 5)
+                local itemLabel = Text({
+                    Position = UDim2.fromOffset(8, 0),
+                    Size = UDim2.new(1, -38, 1, 0),
+                    Text = nameOf(value),
+                    TextSize = 13,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    RichText = false,
+                    ZIndex = 103,
+                    Parent = frame,
+                })
+                -- The check's centre lines up with the field's chevron above it.
+                local checkHolder = Box({
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -6, 0.5, 0),
+                    Size = UDim2.fromOffset(14, 14),
+                    ZIndex = 103,
+                    Parent = frame,
+                })
+                local check = U.Check(checkHolder, "AccentText")
+                local bars = {}
+                for _, bar in ipairs(check:GetChildren()) do
+                    bar.ZIndex = 104
+                    table.insert(bars, bar)
+                end
+                local checkScale = Create("UIScale", { Parent = check })
+                local itemHit = Hitbox(frame, 105)
+                local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
+                    CheckBars = bars, CheckScale = checkScale }
+                itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
+                itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
+                itemHit.MouseButton1Click:Connect(function() select(value) end)
+                table.insert(items, item)
             end
-            local checkScale = Create("UIScale", { Parent = check })
-            local itemHit = Hitbox(frame, 105)
-            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
-                CheckBars = bars, CheckScale = checkScale }
-            itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
-            itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
-            itemHit.MouseButton1Click:Connect(function() select(value) end)
-            table.insert(items, item)
+        end
+        for _, pool in pairs(spare) do
+            for _, item in ipairs(pool) do item.Frame:Destroy() end
         end
         paint()
         if Fable.Popup.IsOpen(panel) then place() end
@@ -6487,8 +6515,16 @@ function Container:AddDropdown(idx, info)
     Fable.AttachTooltip(dropdown, hit)
     Fable.FollowAnchor(panel, field, place)
     -- A narrower or wider field refits the multi-select summary.
+    -- The window's open and minimise animations scale it, changing this size every frame; measuring
+    -- once it settles keeps the "+N" count from flickering and saves a text measure per frame.
+    local sizeTicket = 0
     display:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-        if dropdown.Multi then paintDisplay() end
+        if not dropdown.Multi then return end
+        sizeTicket = sizeTicket + 1
+        local ticket = sizeTicket
+        task.delay(0.05, function()
+            if ticket == sizeTicket and not Library.Unloaded then paintDisplay() end
+        end)
     end)
     if searchBox then
         -- Filtering changes the list's height; placing it again keeps a list that opened upward
@@ -6561,14 +6597,15 @@ function Container:AddDropdown(idx, info)
 
     function dropdown:GetActiveValues()
         if not self.Multi then return self.Value ~= nil and 1 or 0 end
-        local active = {}
+        local active, listed = {}, {}
         for _, value in ipairs(self.Values) do
+            listed[value] = true
             if self.Value[value] then table.insert(active, value) end
         end
         -- Chosen values the list doesn't hold yet come last.
         local extra = {}
         for value, flag in pairs(self.Value) do
-            if flag == true and not U.Find(self.Values, value) then table.insert(extra, value) end
+            if flag == true and not listed[value] then table.insert(extra, value) end
         end
         table.sort(extra, function(a, b) return tostring(a) < tostring(b) end)
         for _, value in ipairs(extra) do table.insert(active, value) end
@@ -7202,34 +7239,53 @@ function Fable.KeyRowShow(picker, show)
     end
 end
 
-function Library:UpdateKeybindFrame()
+local function keyRowShown(picker)
+    if not picker._listRow or picker.NoUI or picker.Value == "None" or picker.Value == nil then return false end
+    if picker.Mode == "Toggle" and picker.SyncToggleState and not Library.ShowToggleFrameInKeybinds then return false end
+    return true
+end
+
+-- One picker: its chip and its row in the keybind list.
+function Fable.UpdateKeyRow(picker)
+    if picker._paint then picker._paint() end
+    local row = picker._listRow
+    if not row then return end
+    local show = keyRowShown(picker)
+    Fable.KeyRowShow(picker, show)
+    if not show then return end
+    local on = picker:GetState()
+    row.Name = picker.Text
+    picker._listName.Text = picker.Text
+    picker._listKey.Text = Fable.KeyDisplay(picker.Value)
+    picker._listMode.Text = picker.Mode
+    Fable.KeyShade(picker._listName, "TextColor3", on and "Text" or "TextMuted")
+    Fable.KeyShade(picker._listKey, "TextColor3", on and "AccentText" or "TextMuted")
+    Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
+    Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
+    if not picker._listBound then
+        picker._listBound = true
+        Theme.Bind(row, { BackgroundColor3 = "Hover" })
+    end
+    -- Active rows ease their highlight in and out.
+    if picker._listOn ~= on then
+        picker._listOn = on
+        Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
+    end
+end
+
+-- Repaints the keybind list. With a picker, only that picker's chip and row are repainted (a key
+-- press or a rebind changes nothing else); the header count and the empty note always follow.
+function Library:UpdateKeybindFrame(only)
+    if only then
+        Fable.UpdateKeyRow(only)
+    else
+        for _, picker in ipairs(Fable.KeyPickers) do Fable.UpdateKeyRow(picker) end
+    end
     local any, active = false, 0
     for _, picker in ipairs(Fable.KeyPickers) do
-        if picker._paint then picker._paint() end
-        local row = picker._listRow
-        if row then
-            local show = not picker.NoUI and picker.Value ~= "None" and picker.Value ~= nil
-            if picker.Mode == "Toggle" and picker.SyncToggleState and not self.ShowToggleFrameInKeybinds then show = false end
-            Fable.KeyRowShow(picker, show)
-            if show then
-                any = true
-                local on = picker:GetState()
-                if on then active = active + 1 end
-                row.Name = picker.Text
-                picker._listName.Text = picker.Text
-                picker._listKey.Text = Fable.KeyDisplay(picker.Value)
-                picker._listMode.Text = picker.Mode
-                Fable.KeyShade(picker._listName, "TextColor3", on and "Text" or "TextMuted")
-                Fable.KeyShade(picker._listKey, "TextColor3", on and "AccentText" or "TextMuted")
-                Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
-                Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
-                Theme.Bind(row, { BackgroundColor3 = "Hover" })
-                -- Active rows ease their highlight in and out.
-                if picker._listOn ~= on then
-                    picker._listOn = on
-                    Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
-                end
-            end
+        if keyRowShown(picker) then
+            any = true
+            if picker:GetState() then active = active + 1 end
         end
     end
     Fable.KeybindNone.Visible = not any
@@ -7490,8 +7546,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
             -- A new mode starts from a clean state (a synced toggle keeps following its toggle).
             if self.SyncToggleState then self.Toggled = parent.Value == true else self.Toggled = false end
         end
-        paint()
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(self)
         if changed then
             Library:SafeCallback(self.ChangedCallback, name)
             Library:SafeCallback(self.Changed, name)
@@ -7502,7 +7557,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
     function picker:OnChanged(fn) self.Changed = fn end
     function picker:SetText(value)
         self.Text = tostring(value)
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(self)
     end
 
     local function startListening()
@@ -7619,20 +7674,19 @@ function Fable.KeyPicker(parent, strip, idx, info)
         else
             Library:SafeCallback(picker.Clicked, picker.Toggled)
         end
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(picker)
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if Library.Unloaded or Library.Paused or picker.Mode ~= "Hold" or input == boundInput then return end
         if Fable.KeyMatches(input, picker.Value) then
             Library:SafeCallback(picker.Callback, false)
             Library:SafeCallback(picker.Clicked, false)
-            Library:UpdateKeybindFrame()
+            Library:UpdateKeybindFrame(picker)
         end
     end)
 
     table.insert(Fable.KeyPickers, picker)
-    paint()
-    Library:UpdateKeybindFrame()
+    Library:UpdateKeybindFrame(picker)
     if idx then Library.Options[idx] = picker end
     return picker
 end
@@ -7928,6 +7982,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         return function(input)
             if not U.IsPointer(input) then return end
             dragging, dragInput = kind, input
+            picker.Dragging = true
             -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
             update(Fable.PointerPoint(input))
         end
@@ -7939,7 +7994,10 @@ function Fable.ColorPicker(parent, strip, idx, info)
         if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) and U.SameTouch(dragInput, input) then dragging, dragInput = nil, nil end
+        if U.IsPointer(input) and U.SameTouch(dragInput, input) then
+            dragging, dragInput = nil, nil
+            picker.Dragging = false
+        end
     end)
 
     hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP.CP_EASE.Fade) end)
@@ -8059,7 +8117,7 @@ function Container:AddPalette(idx, info)
         Default = Theme.Tokens.Accent,
         Callback = function(color)
             palette.Value = color
-            Library:SetAccent(color)
+            Fable.QueueAccent(color)
             Library:SafeCallback(palette.Callback, color)
             Library:SafeCallback(palette.Changed, color)
         end,
@@ -8069,6 +8127,8 @@ function Container:AddPalette(idx, info)
 
     -- Follows the accent when a theme or another call changes it.
     Theme.OnRefresh(function()
+        -- Mid-drag the picker leads; a re-theme catching up must not pull it back.
+        if picker.Dragging then return end
         local accent = Theme.Tokens.Accent
         palette.Value = accent
         local current = picker.Value
@@ -8442,6 +8502,32 @@ local function applyAccent(accent, sliderStart, sliderEnd)
     Library:UpdateKeybindFrame()
     return true
 end
+
+-- Re-theming walks every themed instance, so a colour picker dragged across the screen applies its
+-- accent at most every 0.08 s; the last colour always lands. apply(color) defaults to SetAccent.
+local accentQueue = { Last = -1, Pending = nil, Scheduled = false }
+function Fable.QueueAccent(color, apply)
+    apply = apply or function(c) Library:SetAccent(c) end
+    local now = os.clock()
+    if not accentQueue.Scheduled and now - accentQueue.Last >= 0.08 then
+        accentQueue.Last = now
+        apply(color)
+        return
+    end
+    accentQueue.Pending, accentQueue.Apply = color, apply
+    if accentQueue.Scheduled then return end
+    accentQueue.Scheduled = true
+    task.delay(math.max(0.01, 0.08 - (now - accentQueue.Last)), function()
+        accentQueue.Scheduled = false
+        local pending, run = accentQueue.Pending, accentQueue.Apply
+        accentQueue.Pending, accentQueue.Apply = nil, nil
+        if pending and not Library.Unloaded then
+            accentQueue.Last = os.clock()
+            run(pending)
+        end
+    end)
+end
+Library._QueueAccent = function(_, color, apply) return Fable.QueueAccent(color, apply) end
 
 -- Accent only, keeping the rest of the theme. The slider gradient follows the new accent.
 function Library:SetAccent(color)
