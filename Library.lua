@@ -6318,8 +6318,12 @@ function Container:AddDropdown(idx, info)
     end
 
     -- The field alone (its border and dimming): all a hover changes, so the rows are left alone.
+    local fieldState -- open, hovered and disabled as last painted (the theme repaints bound colours)
     local function paintField()
         local isOpen = Fable.Popup.IsOpen(panel)
+        local state = (isOpen and "o" or "-") .. (fieldHovered and "h" or "-") .. (dropdown.Disabled and "d" or "-")
+        if state == fieldState then return end
+        fieldState = state
         Fable.BindTween(fieldStroke, { Color = isOpen and "Accent"
             or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD.DD_FADE)
         Tween(haloStroke, { Transparency = isOpen and 0.78 or 1 }, DD.DD_STATE)
