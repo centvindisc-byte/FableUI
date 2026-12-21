@@ -132,7 +132,6 @@ Theme.Tokens = {}
 local function luminance(color)
     return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
 end
-Theme.Luminance = luminance
 
 -- Fills in the derived tokens from the seven base colours.
 function Theme.Derive(base)
@@ -140,7 +139,6 @@ function Theme.Derive(base)
     for key, value in pairs(base) do t[key] = value end
 
     local light = luminance(t.Surface) > 0.5
-    t.IsLight = light
     -- Three text steps. Faint stays near 4:1 on the surface so 12 px captions remain readable.
     t.TextMuted = t.Text:Lerp(t.Surface, 0.26)
     t.TextFaint = t.Text:Lerp(t.Surface, 0.42)
@@ -184,7 +182,6 @@ function Theme.Derive(base)
     t.GlassRim = t.Border:Lerp(Color3.new(1, 1, 1), light and 0.6 or 0.2)
     t.GlassShadowTransparency = light and 0.9 or 0.74
     t.GlassBlurSize = 12
-    t.Glow = t.SliderEnd
     t.Shadow = Color3.new(0, 0, 0)
     t.ShadowTransparency = light and 0.86 or 0.55
     return t
@@ -322,6 +319,8 @@ Fable.Fonts = {
 }
 -- Every label records which weight it uses so Library:SetFont can re-skin the whole interface.
 Fable.FontRegistry = setmetatable({}, { __mode = "k" })
+-- Called after Library:SetFont, for layouts that depend on text width.
+Fable.FontListeners = {}
 
 function U.SetFamily(family)
     local fonts = Fable.Fonts
@@ -439,8 +438,6 @@ end
 local EASE = {
     Fast = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Base = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Slow = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Spring = TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
 U.Ease = EASE
 
@@ -451,7 +448,25 @@ function U.Tween(instance, goals, info)
     return tween
 end
 
+-- Measured widths are kept (GetTextBoundsAsync can yield), keyed by text, size and font; the cache
+-- starts over once it holds a few hundred entries.
+local widthCache, widthCount = {}, 0
 function U.TextWidth(text, size, font)
+    font = font or Fable.Fonts.Medium
+    local key
+    pcall(function() key = tostring(text) .. "\0" .. tostring(size) .. "\0" .. font.Family .. "\0" .. tostring(font.Weight) .. "\0" .. tostring(font.Style) end)
+    if key and widthCache[key] then return widthCache[key] end
+    local width, measured = U.MeasureText(text, size, font)
+    -- Only a real measurement is kept, never the rough fallback.
+    if key and measured then
+        if widthCount >= 400 then widthCache, widthCount = {}, 0 end
+        widthCache[key] = width
+        widthCount = widthCount + 1
+    end
+    return width
+end
+
+function U.MeasureText(text, size, font)
     local ok, bounds = pcall(function()
         local params = Instance.new("GetTextBoundsParams")
         params.Text = text
@@ -460,8 +475,8 @@ function U.TextWidth(text, size, font)
         params.Width = 10000
         return TextService:GetTextBoundsAsync(params)
     end)
-    if ok and bounds then return bounds.X end
-    return #tostring(text) * size * 0.52
+    if ok and bounds then return bounds.X, true end
+    return #tostring(text) * size * 0.52, false
 end
 
 function U.Round(value, places)
@@ -497,40 +512,22 @@ end
 
 -- Connects fn for a single firing. The connection is tracked (so Unload still cuts it if it never
 -- fires) and drops out of Library.Signals once it has run, so repeated use never piles up.
+-- Disconnects a tracked connection and takes it out of Library.Signals.
+function U.Drop(connection)
+    if not connection then return end
+    connection:Disconnect()
+    local index = U.Find(Library.Signals, connection)
+    if index then table.remove(Library.Signals, index) end
+end
+
 function U.Once(signal, fn)
     local connection
     connection = signal:Connect(function(...)
-        connection:Disconnect()
-        local index = U.Find(Library.Signals, connection)
-        if index then table.remove(Library.Signals, index) end
+        U.Drop(connection)
         fn(...)
     end)
     table.insert(Library.Signals, connection)
     return connection
-end
-
--- A tiny signal so elements can expose OnChanged handlers without leaking BindableEvents.
-function U.Signal()
-    local handlers = {}
-    return {
-        Connect = function(_, fn)
-            table.insert(handlers, fn)
-            return {
-                Disconnect = function()
-                    local index = U.Find(handlers, fn)
-                    if index then table.remove(handlers, index) end
-                end,
-            }
-        end,
-        Fire = function(_, ...)
-            -- A copy, so a handler that disconnects itself (or another) never makes the loop skip one.
-            local snapshot = {}
-            for index, fn in ipairs(handlers) do snapshot[index] = fn end
-            for _, fn in ipairs(snapshot) do
-                Library:SafeCallback(fn, ...)
-            end
-        end,
-    }
 end
 
 function U.MouseLocation()
@@ -793,6 +790,8 @@ Fable.Tooltip = Tooltip
 
 -- Motion presets shared by the structural pieces (popups, tabs, buttons, toasts).
 Fable.Motion = {
+    -- Zero length: takes over from any tween still running on the same property. Shared, not made per paint.
+    Instant = TweenInfo.new(0),
     Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -942,7 +941,6 @@ local function animateIn(panel, anchor)
     local state = motionOf(panel)
     state.Ticket = state.Ticket + 1
     local target = panel.Position
-    state.Target = target
     local below = true
     if anchor and anchor.Parent then
         local top = Fable.ToOverlay(anchor.AbsolutePosition)
@@ -1045,7 +1043,6 @@ function Popup.Place(panel, anchor, width, gap)
         y = math.max(6, topLeft.Y - h - gap)
     end
     panel.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
-    if state then state.Target = panel.Position end
     if width then panel.Size = UDim2.fromOffset(math.floor(w + 0.5), panel.Size.Y.Offset) end
 end
 
@@ -1231,10 +1228,7 @@ end
 
 -- Sets a themed property with a short tween instead of a jump, keeping the theme binding.
 function Fable.TweenToken(instance, property, token, tweenInfo)
-    local before = instance[property]
-    Theme.Bind(instance, { [property] = token })
-    instance[property] = before
-    return U.Tween(instance, { [property] = Theme.Get(token) }, tweenInfo or U.Ease.Fast)
+    return Fable.TweenBind(instance, { [property] = token }, tweenInfo or U.Ease.Fast)
 end
 
 function Library:CreateWindow(info)
@@ -2037,10 +2031,10 @@ function Library:CreateWindow(info)
     if info.Resizable == false then grip.Visible = false end
 
     -- Minimise: the window folds into a floating gradient pill ---------------------------------------
-    -- The pill wears the slider's fill: a flowing violet gradient under a crisp pixel grid, a soft
-    -- highlight sweeping through it and a faint light from above. On top, left to right: the Fable logo,
-    -- a hairline, live ping, a hairline, then the pill text ("KEYLESS | discord.gg/fablehub" by default,
-    -- CreateWindow{ PillText = ... } to change), all in white.
+    -- A dark capsule with the slider's violet as a soft moving glow, a faint pixel grid, a highlight
+    -- sweeping through it and a light from above. On top, left to right: the Fable logo, a hairline,
+    -- the pill text ("KEYLESS | discord.gg/fablehub" by default, CreateWindow{ PillText = ... } to
+    -- change), then the search and hide buttons.
     -- Sequence: a veil in the window's own colour fades the content out, a plain capsule morphs from the
     -- window's rectangle into the pill (size, corner, fill and shadow together), then the pill's
     -- contents fade and slide in one column after another. Restoring plays it backwards.
@@ -2083,15 +2077,6 @@ function Library:CreateWindow(info)
         local corner = Corner(face, PILL_H / 2)
         local stroke = Stroke(face, "Border")
         return holder, face, shadow, corner, stroke
-    end
-
-    local function hexOf(token)
-        local c = Theme.Get(token) or Color3.new(1, 1, 1)
-        return string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-    end
-
-    local function escapeRich(text)
-        return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
     end
 
     -- The pill itself. Anchored at its centre so it pops in and out around its middle.
@@ -2157,15 +2142,14 @@ function Library:CreateWindow(info)
     -- pill's width and repeats every pill width, so sliding its Offset by half a turn loops seamlessly.
     local PillFX = {
         -- Calm by default: a deep, near-black capsule with the slider's violet as a soft moving glow
-        -- (the gradient layer is mostly see-through), a barely-there pixel grid, no twinkles and a
-        -- quiet rim. GlowRest is the gradient layer's transparency; PixelsRest / PixelsHover the grid's.
-        Pitch = 4, GroupRows = 7, Cycle = 5.5, Sweep = 0.45, SparkCount = 0,
+        -- (the gradient layer is mostly see-through), a barely-there pixel grid and a quiet rim.
+        -- GlowRest is the gradient layer's transparency; PixelsRest / PixelsHover the grid's.
+        Pitch = 4, GroupRows = 7, Cycle = 5.5, Sweep = 0.45,
         StrokeRest = 0.88, StrokeHover = 0.76, ShineRest = 0.94, ShineHover = 0.88,
         SheenRest = 0.95, SheenHover = 0.92, Scrim = 1, GlowRest = 0.72,
         PixelsRest = 0.95, PixelsHover = 0.92,
-        Groups = {}, Sparks = {}, Width = -1, Hovered = false,
+        Groups = {}, Width = -1, Hovered = false,
     }
-    PillFX.Rest = { Stroke = PillFX.StrokeRest }
     function PillFX.Canvas(props)
         local ok, group = pcall(Instance.new, "CanvasGroup")
         local isGroup = ok and group ~= nil
@@ -2218,19 +2202,6 @@ function Library:CreateWindow(info)
         })
         pixels.Visible = isGroup and pixelsIsGroup
         PillFX.Pixels = pixels
-        -- Twinkling cells on the same grid (positioned by the loop).
-        for index = 1, PillFX.SparkCount do
-            local spark = Create("Frame", {
-                Name = "Spark",
-                Size = UDim2.fromOffset(PillFX.Pitch - 1, PillFX.Pitch - 1),
-                BorderSizePixel = 0,
-                BackgroundColor3 = Color3.new(1, 1, 1),
-                BackgroundTransparency = 1,
-                ZIndex = 4,
-                Parent = fill,
-            })
-            PillFX.Sparks[index] = { Frame = spark, Start = 0, Length = 1, Column = -1, Row = 0 }
-        end
         -- The highlight band: a soft white slash that sweeps across once per cycle.
         PillFX.Shine = PillFX.Layer("Shine", 5, PillFX.ShineRest, fill)
         PillFX.ShineGradient = Create("UIGradient", {
@@ -2331,7 +2302,8 @@ function Library:CreateWindow(info)
         for index = stack, #PillFX.Groups do PillFX.Groups[index].Frame.Visible = false end
     end
 
-    -- One animation frame: colours flow, the highlight sweeps, a few cells twinkle.
+    -- One animation frame: colours flow and the highlight sweeps (it rests off to the side between
+    -- sweeps, written once rather than every frame).
     function PillFX.Step(t)
         local phase = (t % PillFX.Cycle) / PillFX.Cycle
         if PillFX.Base then PillFX.Gradient.Offset = Vector2.new(phase * 0.5 - 0.5, 0) end
@@ -2340,26 +2312,10 @@ function Library:CreateWindow(info)
         if sweep <= 1 then
             local eased = sweep * sweep * (3 - 2 * sweep)
             PillFX.ShineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
-        else
+            PillFX.ShineIdle = false
+        elseif not PillFX.ShineIdle then
             PillFX.ShineGradient.Offset = Vector2.new(-1, 0)
-        end
-        local columns, rows = PillFX.ColumnCount or 0, PillFX.RowCount or 0
-        if columns < 12 or rows <= 0 or not PillFX.Pixels.Visible then return end
-        local pitch = PillFX.Pitch
-        for _, spark in ipairs(PillFX.Sparks) do
-            local age = (t - spark.Start) / spark.Length
-            if age >= 1 or age < 0 or spark.Column < 0 then
-                local first = spark.Column < 0
-                -- Keep clear of the rounded ends, where the corner would clip a cell.
-                spark.Column = math.random(5, columns - 6)
-                spark.Row = math.random(0, rows - 1)
-                spark.Length = 0.8 + math.random() * 0.9
-                spark.Start = first and (t - math.random() * spark.Length) or t
-                spark.Frame.Position = UDim2.fromOffset(spark.Column * pitch, PillFX.Top + spark.Row * pitch)
-                age = (t - spark.Start) / spark.Length
-            end
-            local pulse = math.sin(math.pi * U.Clamp(age, 0, 1))
-            spark.Frame.BackgroundTransparency = 1 - 0.5 * pulse * pulse
+            PillFX.ShineIdle = true
         end
     end
 
@@ -2385,7 +2341,20 @@ function Library:CreateWindow(info)
     -- light end) over a faint drop shadow in a deep shade of the gradient, which keeps it crisp on the
     -- bright parts of the fill. PillUI holds the pill's newer parts (CreateWindow is near Luau's local
     -- limit, so they live in one table).
-    local PillUI = { Token = 0, Hinted = false }
+    local PillUI = { Token = 0, Hinted = false, Tints = setmetatable({}, { __mode = "k" }) }
+    -- One theme refresher repaints every lettering tint; a rebuilt title drops out with its label.
+    function PillUI.PaintTint(tint)
+        tint.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
+        })
+    end
+    Theme.OnRefresh(function()
+        for tint in pairs(PillUI.Tints) do
+            if tint.Parent and tint.Parent.Parent then PillUI.PaintTint(tint) else PillUI.Tints[tint] = nil end
+        end
+    end)
     function PillUI.Lettering(props, fades, rest)
         local shadow = Text({
             Name = (props.Name or "Text") .. "Shadow",
@@ -2404,16 +2373,8 @@ function Library:CreateWindow(info)
         })
         local label = Text(props)
         local tint = Create("UIGradient", { Rotation = 90, Parent = label })
-        local function paintTint()
-            if label.Parent == nil then return end
-            tint.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(1, Theme.Get("OnGradientSoft")),
-            })
-        end
-        paintTint()
-        Theme.OnRefresh(paintTint)
+        PillUI.Tints[tint] = true
+        PillUI.PaintTint(tint)
         table.insert(fades, { label, "TextTransparency", rest or 0 })
         table.insert(fades, { shadow, "TextTransparency", 0.5 })
         return label, shadow
@@ -2555,7 +2516,6 @@ function Library:CreateWindow(info)
         local shown = text ~= ""
         textColumn.Shown, textDivider.Shown = shown, shown
     end
-    Theme.OnRefresh(paintPillText)
 
     -- 3. Two icon buttons on the right end, bare glyphs with no backing: search (opens the window with
     -- the search box ready) and hide (slides the pill shut; the menu key or the mobile button brings it
@@ -3226,6 +3186,14 @@ function Library:CreateWindow(info)
         clampPill()
     end
 
+    -- A new font changes how wide the pill text is.
+    table.insert(Fable.FontListeners, function()
+        buildPillMark()
+        paintPillText()
+        layoutPill()
+        clampPill()
+    end)
+
     Window.Pill = pillHolder
     Window._PillHit = pillHit
     Window._PillLabel = pillLabel
@@ -3332,6 +3300,11 @@ function Library:CreateWindow(info)
         Fable.Tooltip.Frame.Visible = false
         -- Already showing and at rest: nothing to replay.
         local pillAtRest = pillHolder.Visible and pillHolder.AnchorPoint.X == 0.5 and pillHit.Interactable
+        if visible and not self.Minimized and root.Visible and motion.Rest == nil and popScale.Scale == 1 then
+            -- The window is already open and still: showing it again changes nothing.
+            Glass.SetBlur(true)
+            return
+        end
         settleHidden()
         if self.Minimized and visible and pillAtRest then
             Glass.SetBlur(false)
@@ -3481,7 +3454,6 @@ end
 -- (AddToggle, AddSlider, ...) are added to it by the element files that follow.
 local Container = {}
 Container.__index = Container
-Fable.Container = Container
 
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the
@@ -3697,7 +3669,7 @@ function Fable.NewTab(window, name, icon, description)
     local function paint(animate)
         local active = window.ActiveTab == tab
         local motion = Fable.Motion
-        local info = animate and motion.State or TweenInfo.new(0)
+        local info = animate and motion.State or motion.Instant
         local textToken = (active or hovered) and "Text" or "TextMuted"
         local iconToken = active and "AccentText" or (hovered and "Text" or "TextMuted")
         local iconProp = iconLabel:IsA("ImageLabel") and "ImageColor3" or "TextColor3"
@@ -4366,11 +4338,10 @@ function Fable.Accessories(element, row, label, reserve, top)
         label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
     end
     strip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-    element._fitLabel = fit
 
     function element:AddKeyPicker(idx, info)
         self._accessoryCount = self._accessoryCount + 1
-        local picker = Fable.KeyPicker(self, strip, idx, info)
+        Fable.KeyPicker(self, strip, idx, info)
         fit()
         return self
     end
@@ -4603,7 +4574,7 @@ local function buildButton(row, info, element)
 
     local function paint(animate)
         local live = not element.Disabled
-        local info = animate and motion.Hover or TweenInfo.new(0)
+        local info = animate and motion.Hover or motion.Instant
         local strokeToken = primary and "SliderEnd" or "Border"
         local strokeAlpha = primary and 0.55 or 0
         -- A disabled Primary drops its violet edge with its gradient, so it reads as plainly off.
@@ -4846,20 +4817,9 @@ function Fable.Shown(gui)
     return false
 end
 
--- Theme.Bind, but the instance eases to the token's colour instead of snapping. The binding is
--- recorded first, so a later theme switch still repaints it.
+-- Fable.TweenBind with the hover easing as its default.
 function Fable.BindTween(instance, map, info)
-    local entry = Theme.Registry[instance]
-    if not entry then
-        entry = {}
-        Theme.Registry[instance] = entry
-    end
-    local goals = {}
-    for property, token in pairs(map) do
-        entry[property] = token
-        goals[property] = Theme.Tokens[token]
-    end
-    return Tween(instance, goals, info or TG.HOVER_EASE)
+    return Fable.TweenBind(instance, map, info or TG.HOVER_EASE)
 end
 
 -- Like U.HoverFill (same tokens and return value), but the fill fades between states: 0.12 s for
@@ -4888,7 +4848,6 @@ end
 -- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
 -- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
 TG.Flow = { Items = {}, Conn = nil }
-Fable.ToggleFlow = TG.Flow
 function TG.Flow.Add(entry)
     table.insert(TG.Flow.Items, entry)
     if TG.Flow.Conn then return end
@@ -4917,6 +4876,9 @@ function TG.Flow.Add(entry)
         end
     end)
 end
+
+-- Every toggle, named or not, so the join popup can pause them all.
+Fable.AllToggles = setmetatable({}, { __mode = "k" })
 
 function TG.Common(container, idx, info, style)
     info = info or {}
@@ -5058,7 +5020,7 @@ function TG.Common(container, idx, info, style)
     local function paint(animate)
         local on = toggle.Value
         local disabled = toggle.Disabled
-        local tw = animate and TG.TOGGLE_EASE or TweenInfo.new(0)
+        local tw = animate and TG.TOGGLE_EASE or Fable.Motion.Instant
         local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
         if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TG.TOGGLE_EASE)
         else Theme.Bind(label, { TextColor3 = labelToken }) end
@@ -5194,6 +5156,12 @@ function TG.Common(container, idx, info, style)
 
     function toggle:SetValue(value)
         value = value == true
+        -- While the join popup pauses the script, a change from outside (a script, a config load)
+        -- becomes what the toggle goes back to when the pause ends.
+        if self._HeldValue ~= nil and not Fable.PauseApplying then
+            self._HeldValue = value
+            return
+        end
         if self.Value == value then
             paint(true)
             return
@@ -5229,6 +5197,7 @@ function TG.Common(container, idx, info, style)
     paint(false)
     if idx then Library.Toggles[idx] = toggle end
     toggle.Idx = idx
+    Fable.AllToggles[toggle] = true
     return toggle
 end
 
@@ -5277,22 +5246,6 @@ local SliderFX = {
     Edge = { Rest = 0.86, Hover = 0.78, Drag = 0.72 },   -- leading-edge glow (transparency)
     EdgeWidth = 30,
 }
-Fable.SliderFX = SliderFX
-
-function SliderFX.Shown(gui)
-    if Fable.Shown then return Fable.Shown(gui) end
-    local node = gui
-    while node do
-        if node:IsA("GuiObject") then
-            if not node.Visible then return false end
-        elseif node:IsA("LayerCollector") then
-            return node.Enabled
-        end
-        node = node.Parent
-    end
-    return false
-end
-
 -- One shared Heartbeat drives every slider: it flows the gradient, sweeps the highlight and twinkles
 -- the edge pixels. Disabled sliders and sliders off screen are skipped; Unload disconnects it.
 function SliderFX.Add(entry)
@@ -5312,7 +5265,7 @@ function SliderFX.Add(entry)
                 if now >= item.NextCheck then
                     item.NextCheck = now + 0.25
                     local size = item.Track.AbsoluteSize
-                    item.OnScreen = size.X > 0 and size.Y > 0 and SliderFX.Shown(item.Track)
+                    item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
                 end
                 if item.OnScreen then item.Step(now + item.Phase) end
             end
@@ -5350,7 +5303,6 @@ function SliderFX.Group(props)
 end
 
 local SLIDE = TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local INSTANT = TweenInfo.new(0)
 
 -- A rounded fill that clips its children to its corners. Falls back to a clipping frame where
 -- CanvasGroup is unavailable; the hatching then squares off at the very ends, nothing worse.
@@ -5635,7 +5587,7 @@ function Container:AddSlider(idx, info)
         if pitch ~= grid.Pitch then
             for _, spark in ipairs(sparks) do spark.Frame.Size = UDim2.fromOffset(cell, cell) end
         end
-        grid.Pitch, grid.Rows, grid.Top, grid.Columns, grid.Width = pitch, rows, top, needed, width
+        grid.Pitch, grid.Rows, grid.Top, grid.Width = pitch, rows, top, width
     end
 
     local function layout()
@@ -5760,8 +5712,10 @@ function Container:AddSlider(idx, info)
         if sweep <= 1 then
             local eased = sweep * sweep * (3 - 2 * sweep)
             shineGradient.Offset = Vector2.new(eased * 1.3 - 0.65, 0)
-        else
+            fx.ShineIdle = false
+        elseif not fx.ShineIdle then
             shineGradient.Offset = Vector2.new(-1, 0)
+            fx.ShineIdle = true
         end
         -- Leading-edge glow: eases toward the hover/drag level (about 0.12 s) and breathes gently.
         local dt = fx.Last and math.min(math.max(t - fx.Last, 0), 0.1) or 0
@@ -5804,6 +5758,7 @@ function Container:AddSlider(idx, info)
 
     -- Places the fill and the grip. The fill runs from FILL_MIN to the full width; the grip's centre
     -- sits GRIP_INSET in from the fill's end, so it travels from GRIP_INSET to width - GRIP_INSET.
+    local placeTweens = {}
     place = function(animate)
         local range = slider.Max - slider.Min
         local alpha = range == 0 and 0 or (slider.Value - slider.Min) / range
@@ -5817,19 +5772,22 @@ function Container:AddSlider(idx, info)
             fillSize = UDim2.new(alpha, offset, 1, 0)
             gripPos = UDim2.new(alpha, offset - GRIP_INSET, 0.5, 0)
         end
-        local tweenInfo = (animate and not instant) and SLIDE or INSTANT
-        Tween(fill, { Size = fillSize }, tweenInfo)
-        Tween(thumb, { Position = gripPos }, tweenInfo)
-        if tweenInfo == INSTANT then
+        -- While dragging the grip follows the pointer directly: any slide still running is stopped
+        -- and the parts are set in place, with no tween made per move.
+        if placeTweens[1] then placeTweens[1]:Cancel() placeTweens[2]:Cancel() placeTweens[1], placeTweens[2] = nil, nil end
+        if animate and not instant then
+            placeTweens[1] = Tween(fill, { Size = fillSize }, SLIDE)
+            placeTweens[2] = Tween(thumb, { Position = gripPos }, SLIDE)
+        else
             fill.Size = fillSize
             thumb.Position = gripPos
         end
     end
 
+    -- The fill's colours only change with the theme or Disabled, so a value change leaves them alone.
     local function paint(animate)
         place(animate)
         if not valueBox:IsFocused() then valueBox.Text = displayValue() end
-        paintFill()
         paintText()
     end
 
@@ -5880,6 +5838,7 @@ function Container:AddSlider(idx, info)
         if self.Disabled and valueBox:IsFocused() then valueBox:ReleaseFocus() end
         if self.Disabled then dragging = false end
         paint(false)
+        paintFill()
         paintState(false)
     end
 
@@ -5946,9 +5905,11 @@ function Container:AddSlider(idx, info)
 
     Theme.OnRefresh(function()
         paint(false)
+        paintFill()
         paintState(false)
     end)
     paint(false)
+    paintFill()
     paintState(false)
     if slider.Disabled then slider:SetDisabled(true) end
 
@@ -6292,12 +6253,8 @@ function Container:AddDropdown(idx, info)
         Theme.Bind(display, { TextColor3 = dropdown.Disabled and "TextFaint" or (chosen and "Text" or "TextFaint") })
     end
 
-    local function paint()
-        paintDisplay()
-        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
-        for _, bar in ipairs(chevron:GetChildren()) do
-            Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
-        end
+    -- The field alone (its border and dimming): all a hover changes, so the rows are left alone.
+    local function paintField()
         local isOpen = Fable.Popup.IsOpen(panel)
         Fable.BindTween(fieldStroke, { Color = isOpen and "Accent"
             or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD.DD_FADE)
@@ -6305,6 +6262,15 @@ function Container:AddDropdown(idx, info)
         -- Disabled fields dim like a disabled toggle's track.
         Tween(field, { BackgroundTransparency = dropdown.Disabled and 0.45 or 0 }, DD.DD_FADE)
         Tween(fieldStroke, { Transparency = dropdown.Disabled and 0.5 or 0 }, DD.DD_FADE)
+    end
+
+    local function paint()
+        paintDisplay()
+        if label then Theme.Bind(label, { TextColor3 = dropdown.Disabled and "TextFaint" or "Text" }) end
+        for _, bar in ipairs(chevron:GetChildren()) do
+            Theme.Bind(bar, { BackgroundColor3 = dropdown.Disabled and "TextFaint" or "TextMuted" })
+        end
+        paintField()
         for _, item in ipairs(items) do paintItem(item) end
     end
 
@@ -6480,8 +6446,8 @@ function Container:AddDropdown(idx, info)
         if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
-    hit.MouseEnter:Connect(function() fieldHovered = true paint() end)
-    hit.MouseLeave:Connect(function() fieldHovered = false paint() end)
+    hit.MouseEnter:Connect(function() fieldHovered = true paintField() end)
+    hit.MouseLeave:Connect(function() fieldHovered = false paintField() end)
     Fable.AttachTooltip(dropdown, hit)
     Fable.FollowAnchor(panel, field, place)
     -- A narrower or wider field refits the multi-select summary.
@@ -6790,7 +6756,16 @@ function Container:AddInput(idx, info)
             text = sign .. digits
         end
         if input.MaxLength and #text > input.MaxLength then
-            text = string.sub(text, 1, input.MaxLength)
+            -- Count characters, not bytes, so a letter like "é" or an emoji is never cut in half.
+            local count, cut = 0, #text
+            for index = 1, #text do
+                local byte = string.byte(text, index)
+                if byte < 0x80 or byte >= 0xC0 then
+                    count = count + 1
+                    if count > input.MaxLength then cut = index - 1 break end
+                end
+            end
+            text = string.sub(text, 1, cut)
         end
         return text
     end
@@ -7258,6 +7233,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Parent = strip,
     })
     local chipHit = Hitbox(chip, 3)
+    picker._ChipHit = chipHit
     local hovered, pressed = false, false
 
     -- Mode menu (right click) -------------------------------------------------------------------
@@ -7447,13 +7423,15 @@ function Fable.KeyPicker(parent, strip, idx, info)
 
     local function stopListening()
         listening = false
-        if listenConn then listenConn:Disconnect() listenConn = nil end
-        if pulseConn then pulseConn:Disconnect() pulseConn = nil end
+        U.Drop(listenConn) listenConn = nil
+        U.Drop(pulseConn) pulseConn = nil
         chipLabel.TextTransparency = 0
         paint()
     end
 
     function picker:GetState()
+        -- Nothing runs while the join popup pauses the script.
+        if Library.Paused then return false end
         if self.Mode == "Always" then return true end
         if self.Mode == "Hold" then
             if self.Value == "None" then return false end
@@ -7593,7 +7571,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Library:UpdateKeybindFrame()
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if Library.Unloaded or picker.Mode ~= "Hold" or input == boundInput then return end
+        if Library.Unloaded or Library.Paused or picker.Mode ~= "Hold" or input == boundInput then return end
         if Fable.KeyMatches(input, picker.Value) then
             Library:SafeCallback(picker.Callback, false)
             Library:SafeCallback(picker.Clicked, false)
@@ -7801,10 +7779,10 @@ function Fable.ColorPicker(parent, strip, idx, info)
     local hueBar, hueCursor, hueHit = bar(hueY, "Hue")
     Create("UIGradient", { Color = CP.hueSequence(), Parent = hueBar })
 
-    local alphaBar, alphaCursor, alphaHit, alphaGradient
+    local alphaBar, alphaCursor, alphaHit
     if picker.HasAlpha then
         alphaBar, alphaCursor, alphaHit = bar(hueY + CP.BAR_H + 8, "Alpha")
-        alphaGradient = Create("UIGradient", {
+        Create("UIGradient", {
             Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
             Parent = alphaBar,
         })
@@ -7899,14 +7877,15 @@ function Fable.ColorPicker(parent, strip, idx, info)
         return function(input)
             if not U.IsPointer(input) then return end
             dragging = kind
-            update(Vector2.new(input.Position.X, input.Position.Y))
+            -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
+            update(Fable.PointerPoint(input))
         end
     end
     fieldHit.InputBegan:Connect(begin("field"))
     hueHit.InputBegan:Connect(begin("hue"))
     if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then update(Vector2.new(input.Position.X, input.Position.Y)) end
+        if dragging and U.IsMove(input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if U.IsPointer(input) then dragging = nil end
@@ -8024,12 +8003,10 @@ function Container:AddPalette(idx, info)
     local layout = List(strip, 6, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right)
     layout.VerticalAlignment = Enum.VerticalAlignment.Center
 
-    local syncing = false
     local picker = Fable.ColorPicker(palette, strip, nil, {
         Title = info.Title or palette.Text,
         Default = Theme.Tokens.Accent,
         Callback = function(color)
-            if syncing then return end
             palette.Value = color
             Library:SetAccent(color)
             Library:SafeCallback(palette.Callback, color)
@@ -8045,9 +8022,8 @@ function Container:AddPalette(idx, info)
         palette.Value = accent
         local current = picker.Value
         if math.abs(current.R - accent.R) + math.abs(current.G - accent.G) + math.abs(current.B - accent.B) > 3 / 255 then
-            syncing = true
+            -- _sync only repaints; it does not run the callback.
             picker:_sync(accent)
-            syncing = false
         end
     end)
 
@@ -8221,7 +8197,7 @@ function Library:Notify(a, b)
     function notification:Destroy()
         if closed then return end
         closed = true
-        if watch then watch:Disconnect() watch = nil end
+        U.Drop(watch) watch = nil
         if holder.Parent == nil or Library.Unloaded then
             if holder.Parent then holder:Destroy() end
             return
@@ -8471,6 +8447,7 @@ function Library:SetFont(font)
     self.FontFamily = typeof(font) == "string" and font or tostring(family)
     if family == "rbxasset://fonts/families/BuilderSans.json" then self.FontFamily = "BuilderSans" end
     self.Scheme.Font = Fable.Fonts.Regular
+    for _, fn in ipairs(Fable.FontListeners) do pcall(fn) end
     return true
 end
 
@@ -8656,12 +8633,11 @@ end
 -- is minimised to the pill it restores it. Closing the card (X), hiding or minimising the window while
 -- it shows all count as dismissing it; the next reminder comes Interval seconds later.
 --
---     Library:CreateWindow({ ..., JoinGate = { Invite = "discord.gg/you", Password = "...", Interval = 300 } })
+--     Library:CreateWindow({ ..., JoinGate = { Invite = "discord.gg/you", Password = "...", Interval = 120 } })
 --     Library:CreateWindow({ ..., JoinGate = false })      -- no gate
 --     Library.JoinGate:Show() / :Close() / :Unlock(text) / :IsUnlocked() / :Lock() / :Destroy()
 -------------------------------------------------------------------------------------------------------
 local Gate = {}
-Fable.Gate = Gate
 
 Gate.Defaults = {
     Invite = "discord.gg/fablehub",
@@ -9103,16 +9079,26 @@ function Fable.SetupGate(Window, info)
     -- Library.Paused in the key picker). Closing or unlocking switches back on exactly what was on.
     -- Loops a script runs on its own can check Library.Paused or use Library:OnPauseChanged(fn).
     local held = nil
+    local function exempt(toggle)
+        local idx = toggle.Idx
+        return type(idx) == "string" and (idx:find("^ThemeManager_") ~= nil or idx:find("^SaveManager_") ~= nil)
+    end
+    local function apply(toggle, value)
+        Fable.PauseApplying = true
+        pcall(function() toggle:SetValue(value) end)
+        Fable.PauseApplying = false
+    end
     local function setPaused(paused)
         if paused == (held ~= nil) then return end
         if paused then
             held = { Toggles = {}, Pickers = {} }
             Library.Paused = true
-            for idx, toggle in pairs(Library.Toggles) do
-                local own = type(idx) == "string" and (idx:find("^ThemeManager_") or idx:find("^SaveManager_"))
-                if toggle.Value == true and not own then
+            for toggle in pairs(Fable.AllToggles or {}) do
+                if not exempt(toggle) then
+                    -- _HeldValue is what the toggle goes back to; changes made while paused land there.
+                    toggle._HeldValue = toggle.Value == true
                     table.insert(held.Toggles, toggle)
-                    pcall(function() toggle:SetValue(false) end)
+                    if toggle.Value == true then apply(toggle, false) end
                 end
             end
             for _, picker in ipairs(Fable.KeyPickers or {}) do
@@ -9121,16 +9107,22 @@ function Fable.SetupGate(Window, info)
                     picker.Toggled = false
                     Library:SafeCallback(picker.Callback, false)
                     Library:SafeCallback(picker.Clicked, false)
+                elseif picker.Mode == "Hold" and picker.Value ~= "None" and KP.isHeld(picker.Value) then
+                    -- A key held down when the popup shows is let go.
+                    Library:SafeCallback(picker.Callback, false)
+                    Library:SafeCallback(picker.Clicked, false)
                 end
             end
         else
             local was = held
             held = nil
             Library.Paused = false
+            for _, toggle in ipairs(was.Toggles) do
+                local value = toggle._HeldValue
+                toggle._HeldValue = nil
+                if value == true and toggle.Value ~= true and not Library.Unloaded then apply(toggle, true) end
+            end
             if not Library.Unloaded then
-                for _, toggle in ipairs(was.Toggles) do
-                    if toggle.Value ~= true then pcall(function() toggle:SetValue(true) end) end
-                end
                 for _, picker in ipairs(was.Pickers) do
                     if not picker.Toggled then
                         picker.Toggled = true
@@ -9143,7 +9135,6 @@ function Fable.SetupGate(Window, info)
         pcall(function() Library:UpdateKeybindFrame() end)
         for _, fn in ipairs(Library._PauseListeners or {}) do Library:SafeCallback(fn, paused) end
     end
-    self._setPaused = setPaused
 
     -- Showing and hiding ------------------------------------------------------------------------------
     local motion = 0
@@ -9314,7 +9305,11 @@ function Fable.SetupGate(Window, info)
         end
         if clock >= self.NextAt then self:Show() end
     end)
-    Library:OnUnload(function() self.Destroyed = true end)
+    Library:OnUnload(function()
+        -- Unloading while paused still tells listeners the pause is over.
+        if held then setPaused(false) end
+        self.Destroyed = true
+    end)
 
     self:_load()
     return self

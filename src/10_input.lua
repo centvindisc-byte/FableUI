@@ -137,7 +137,16 @@ function Container:AddInput(idx, info)
             text = sign .. digits
         end
         if input.MaxLength and #text > input.MaxLength then
-            text = string.sub(text, 1, input.MaxLength)
+            -- Count characters, not bytes, so a letter like "é" or an emoji is never cut in half.
+            local count, cut = 0, #text
+            for index = 1, #text do
+                local byte = string.byte(text, index)
+                if byte < 0x80 or byte >= 0xC0 then
+                    count = count + 1
+                    if count > input.MaxLength then cut = index - 1 break end
+                end
+            end
+            text = string.sub(text, 1, cut)
         end
         return text
     end

@@ -114,6 +114,8 @@ Fable.Tooltip = Tooltip
 
 -- Motion presets shared by the structural pieces (popups, tabs, buttons, toasts).
 Fable.Motion = {
+    -- Zero length: takes over from any tween still running on the same property. Shared, not made per paint.
+    Instant = TweenInfo.new(0),
     Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -263,7 +265,6 @@ local function animateIn(panel, anchor)
     local state = motionOf(panel)
     state.Ticket = state.Ticket + 1
     local target = panel.Position
-    state.Target = target
     local below = true
     if anchor and anchor.Parent then
         local top = Fable.ToOverlay(anchor.AbsolutePosition)
@@ -366,7 +367,6 @@ function Popup.Place(panel, anchor, width, gap)
         y = math.max(6, topLeft.Y - h - gap)
     end
     panel.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
-    if state then state.Target = panel.Position end
     if width then panel.Size = UDim2.fromOffset(math.floor(w + 0.5), panel.Size.Y.Offset) end
 end
 

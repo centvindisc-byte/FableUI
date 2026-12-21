@@ -160,6 +160,7 @@ function Library:SetFont(font)
     self.FontFamily = typeof(font) == "string" and font or tostring(family)
     if family == "rbxasset://fonts/families/BuilderSans.json" then self.FontFamily = "BuilderSans" end
     self.Scheme.Font = Fable.Fonts.Regular
+    for _, fn in ipairs(Fable.FontListeners) do pcall(fn) end
     return true
 end
 

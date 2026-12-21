@@ -6,7 +6,6 @@
 -- (AddToggle, AddSlider, ...) are added to it by the element files that follow.
 local Container = {}
 Container.__index = Container
-Fable.Container = Container
 
 -- A soft shadow behind a floating surface (popups, toasts). The ScreenGui sorts siblings, so a shadow
 -- made inside the surface would paint over it; this one lives in the given layer, just under the
@@ -222,7 +221,7 @@ function Fable.NewTab(window, name, icon, description)
     local function paint(animate)
         local active = window.ActiveTab == tab
         local motion = Fable.Motion
-        local info = animate and motion.State or TweenInfo.new(0)
+        local info = animate and motion.State or motion.Instant
         local textToken = (active or hovered) and "Text" or "TextMuted"
         local iconToken = active and "AccentText" or (hovered and "Text" or "TextMuted")
         local iconProp = iconLabel:IsA("ImageLabel") and "ImageColor3" or "TextColor3"

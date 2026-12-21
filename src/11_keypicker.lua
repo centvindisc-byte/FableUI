@@ -376,6 +376,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Parent = strip,
     })
     local chipHit = Hitbox(chip, 3)
+    picker._ChipHit = chipHit
     local hovered, pressed = false, false
 
     -- Mode menu (right click) -------------------------------------------------------------------
@@ -565,13 +566,15 @@ function Fable.KeyPicker(parent, strip, idx, info)
 
     local function stopListening()
         listening = false
-        if listenConn then listenConn:Disconnect() listenConn = nil end
-        if pulseConn then pulseConn:Disconnect() pulseConn = nil end
+        U.Drop(listenConn) listenConn = nil
+        U.Drop(pulseConn) pulseConn = nil
         chipLabel.TextTransparency = 0
         paint()
     end
 
     function picker:GetState()
+        -- Nothing runs while the join popup pauses the script.
+        if Library.Paused then return false end
         if self.Mode == "Always" then return true end
         if self.Mode == "Hold" then
             if self.Value == "None" then return false end
@@ -711,7 +714,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
         Library:UpdateKeybindFrame()
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if Library.Unloaded or picker.Mode ~= "Hold" or input == boundInput then return end
+        if Library.Unloaded or Library.Paused or picker.Mode ~= "Hold" or input == boundInput then return end
         if Fable.KeyMatches(input, picker.Value) then
             Library:SafeCallback(picker.Callback, false)
             Library:SafeCallback(picker.Clicked, false)

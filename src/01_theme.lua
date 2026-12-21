@@ -55,7 +55,6 @@ Theme.Tokens = {}
 local function luminance(color)
     return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
 end
-Theme.Luminance = luminance
 
 -- Fills in the derived tokens from the seven base colours.
 function Theme.Derive(base)
@@ -63,7 +62,6 @@ function Theme.Derive(base)
     for key, value in pairs(base) do t[key] = value end
 
     local light = luminance(t.Surface) > 0.5
-    t.IsLight = light
     -- Three text steps. Faint stays near 4:1 on the surface so 12 px captions remain readable.
     t.TextMuted = t.Text:Lerp(t.Surface, 0.26)
     t.TextFaint = t.Text:Lerp(t.Surface, 0.42)
@@ -107,7 +105,6 @@ function Theme.Derive(base)
     t.GlassRim = t.Border:Lerp(Color3.new(1, 1, 1), light and 0.6 or 0.2)
     t.GlassShadowTransparency = light and 0.9 or 0.74
     t.GlassBlurSize = 12
-    t.Glow = t.SliderEnd
     t.Shadow = Color3.new(0, 0, 0)
     t.ShadowTransparency = light and 0.86 or 0.55
     return t

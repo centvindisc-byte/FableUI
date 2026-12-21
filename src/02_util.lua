@@ -17,6 +17,8 @@ Fable.Fonts = {
 }
 -- Every label records which weight it uses so Library:SetFont can re-skin the whole interface.
 Fable.FontRegistry = setmetatable({}, { __mode = "k" })
+-- Called after Library:SetFont, for layouts that depend on text width.
+Fable.FontListeners = {}
 
 function U.SetFamily(family)
     local fonts = Fable.Fonts
@@ -134,8 +136,6 @@ end
 local EASE = {
     Fast = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Base = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Slow = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    Spring = TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
 U.Ease = EASE
 
@@ -146,7 +146,25 @@ function U.Tween(instance, goals, info)
     return tween
 end
 
+-- Measured widths are kept (GetTextBoundsAsync can yield), keyed by text, size and font; the cache
+-- starts over once it holds a few hundred entries.
+local widthCache, widthCount = {}, 0
 function U.TextWidth(text, size, font)
+    font = font or Fable.Fonts.Medium
+    local key
+    pcall(function() key = tostring(text) .. "\0" .. tostring(size) .. "\0" .. font.Family .. "\0" .. tostring(font.Weight) .. "\0" .. tostring(font.Style) end)
+    if key and widthCache[key] then return widthCache[key] end
+    local width, measured = U.MeasureText(text, size, font)
+    -- Only a real measurement is kept, never the rough fallback.
+    if key and measured then
+        if widthCount >= 400 then widthCache, widthCount = {}, 0 end
+        widthCache[key] = width
+        widthCount = widthCount + 1
+    end
+    return width
+end
+
+function U.MeasureText(text, size, font)
     local ok, bounds = pcall(function()
         local params = Instance.new("GetTextBoundsParams")
         params.Text = text
@@ -155,8 +173,8 @@ function U.TextWidth(text, size, font)
         params.Width = 10000
         return TextService:GetTextBoundsAsync(params)
     end)
-    if ok and bounds then return bounds.X end
-    return #tostring(text) * size * 0.52
+    if ok and bounds then return bounds.X, true end
+    return #tostring(text) * size * 0.52, false
 end
 
 function U.Round(value, places)
@@ -192,40 +210,22 @@ end
 
 -- Connects fn for a single firing. The connection is tracked (so Unload still cuts it if it never
 -- fires) and drops out of Library.Signals once it has run, so repeated use never piles up.
+-- Disconnects a tracked connection and takes it out of Library.Signals.
+function U.Drop(connection)
+    if not connection then return end
+    connection:Disconnect()
+    local index = U.Find(Library.Signals, connection)
+    if index then table.remove(Library.Signals, index) end
+end
+
 function U.Once(signal, fn)
     local connection
     connection = signal:Connect(function(...)
-        connection:Disconnect()
-        local index = U.Find(Library.Signals, connection)
-        if index then table.remove(Library.Signals, index) end
+        U.Drop(connection)
         fn(...)
     end)
     table.insert(Library.Signals, connection)
     return connection
-end
-
--- A tiny signal so elements can expose OnChanged handlers without leaking BindableEvents.
-function U.Signal()
-    local handlers = {}
-    return {
-        Connect = function(_, fn)
-            table.insert(handlers, fn)
-            return {
-                Disconnect = function()
-                    local index = U.Find(handlers, fn)
-                    if index then table.remove(handlers, index) end
-                end,
-            }
-        end,
-        Fire = function(_, ...)
-            -- A copy, so a handler that disconnects itself (or another) never makes the loop skip one.
-            local snapshot = {}
-            for index, fn in ipairs(handlers) do snapshot[index] = fn end
-            for _, fn in ipairs(snapshot) do
-                Library:SafeCallback(fn, ...)
-            end
-        end,
-    }
 end
 
 function U.MouseLocation()

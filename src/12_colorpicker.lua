@@ -190,10 +190,10 @@ function Fable.ColorPicker(parent, strip, idx, info)
     local hueBar, hueCursor, hueHit = bar(hueY, "Hue")
     Create("UIGradient", { Color = CP.hueSequence(), Parent = hueBar })
 
-    local alphaBar, alphaCursor, alphaHit, alphaGradient
+    local alphaBar, alphaCursor, alphaHit
     if picker.HasAlpha then
         alphaBar, alphaCursor, alphaHit = bar(hueY + CP.BAR_H + 8, "Alpha")
-        alphaGradient = Create("UIGradient", {
+        Create("UIGradient", {
             Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
             Parent = alphaBar,
         })
@@ -288,14 +288,15 @@ function Fable.ColorPicker(parent, strip, idx, info)
         return function(input)
             if not U.IsPointer(input) then return end
             dragging = kind
-            update(Vector2.new(input.Position.X, input.Position.Y))
+            -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
+            update(Fable.PointerPoint(input))
         end
     end
     fieldHit.InputBegan:Connect(begin("field"))
     hueHit.InputBegan:Connect(begin("hue"))
     if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then update(Vector2.new(input.Position.X, input.Position.Y)) end
+        if dragging and U.IsMove(input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if U.IsPointer(input) then dragging = nil end
@@ -413,12 +414,10 @@ function Container:AddPalette(idx, info)
     local layout = List(strip, 6, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right)
     layout.VerticalAlignment = Enum.VerticalAlignment.Center
 
-    local syncing = false
     local picker = Fable.ColorPicker(palette, strip, nil, {
         Title = info.Title or palette.Text,
         Default = Theme.Tokens.Accent,
         Callback = function(color)
-            if syncing then return end
             palette.Value = color
             Library:SetAccent(color)
             Library:SafeCallback(palette.Callback, color)
@@ -434,9 +433,8 @@ function Container:AddPalette(idx, info)
         palette.Value = accent
         local current = picker.Value
         if math.abs(current.R - accent.R) + math.abs(current.G - accent.G) + math.abs(current.B - accent.B) > 3 / 255 then
-            syncing = true
+            -- _sync only repaints; it does not run the callback.
             picker:_sync(accent)
-            syncing = false
         end
     end)
 

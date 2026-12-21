@@ -42,20 +42,9 @@ function Fable.Shown(gui)
     return false
 end
 
--- Theme.Bind, but the instance eases to the token's colour instead of snapping. The binding is
--- recorded first, so a later theme switch still repaints it.
+-- Fable.TweenBind with the hover easing as its default.
 function Fable.BindTween(instance, map, info)
-    local entry = Theme.Registry[instance]
-    if not entry then
-        entry = {}
-        Theme.Registry[instance] = entry
-    end
-    local goals = {}
-    for property, token in pairs(map) do
-        entry[property] = token
-        goals[property] = Theme.Tokens[token]
-    end
-    return Tween(instance, goals, info or TG.HOVER_EASE)
+    return Fable.TweenBind(instance, map, info or TG.HOVER_EASE)
 end
 
 -- Like U.HoverFill (same tokens and return value), but the fill fades between states: 0.12 s for
@@ -84,7 +73,6 @@ end
 -- One shared Heartbeat loop drifts the gradient inside every switched-on toggle, so the fill gently
 -- flows. It only touches toggles that are on and on screen, and Unload disconnects it.
 TG.Flow = { Items = {}, Conn = nil }
-Fable.ToggleFlow = TG.Flow
 function TG.Flow.Add(entry)
     table.insert(TG.Flow.Items, entry)
     if TG.Flow.Conn then return end
@@ -113,6 +101,9 @@ function TG.Flow.Add(entry)
         end
     end)
 end
+
+-- Every toggle, named or not, so the join popup can pause them all.
+Fable.AllToggles = setmetatable({}, { __mode = "k" })
 
 function TG.Common(container, idx, info, style)
     info = info or {}
@@ -254,7 +245,7 @@ function TG.Common(container, idx, info, style)
     local function paint(animate)
         local on = toggle.Value
         local disabled = toggle.Disabled
-        local tw = animate and TG.TOGGLE_EASE or TweenInfo.new(0)
+        local tw = animate and TG.TOGGLE_EASE or Fable.Motion.Instant
         local labelToken = disabled and "TextFaint" or (toggle.Risky and "Danger" or "Text")
         if animate then Fable.BindTween(label, { TextColor3 = labelToken }, TG.TOGGLE_EASE)
         else Theme.Bind(label, { TextColor3 = labelToken }) end
@@ -390,6 +381,12 @@ function TG.Common(container, idx, info, style)
 
     function toggle:SetValue(value)
         value = value == true
+        -- While the join popup pauses the script, a change from outside (a script, a config load)
+        -- becomes what the toggle goes back to when the pause ends.
+        if self._HeldValue ~= nil and not Fable.PauseApplying then
+            self._HeldValue = value
+            return
+        end
         if self.Value == value then
             paint(true)
             return
@@ -425,6 +422,7 @@ function TG.Common(container, idx, info, style)
     paint(false)
     if idx then Library.Toggles[idx] = toggle end
     toggle.Idx = idx
+    Fable.AllToggles[toggle] = true
     return toggle
 end
 
