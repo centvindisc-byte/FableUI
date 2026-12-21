@@ -20,10 +20,15 @@ local ThemeManager = {
 }
 
 -- Executor file helpers. Without an executor these all no-op, so the addon is safe in Studio.
-local fileSupport = typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+-- Checked on each use, so an executor that adds its file functions after this loads still works.
+local function hasFiles()
+    return typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+end
 
 local function safeIsFolder(path)
-    return typeof(isfolder) == "function" and isfolder(path)
+    if typeof(isfolder) ~= "function" then return false end
+    local ok, exists = pcall(isfolder, path)
+    return ok and exists == true
 end
 
 -- Makes every level of a path such as "MyHub/game", so a nested folder works on a fresh install.
@@ -46,7 +51,7 @@ end
 local function safeListFiles(path)
     if typeof(listfiles) ~= "function" then return {} end
     local ok, list = pcall(listfiles, path)
-    return ok and list or {}
+    return (ok and typeof(list) == "table") and list or {}
 end
 
 -- Theme names become file names. Characters a file name can't hold (and "/" or "\", which would reach
@@ -119,7 +124,9 @@ function ThemeManager:CheckFolderTree()
 end
 
 function ThemeManager:SetFolder(folder)
-    self.Folder = folder
+    folder = string.gsub(tostring(folder or ""), "\\", "/")
+    folder = string.gsub(string.gsub(string.gsub(folder, "/+", "/"), "^/", ""), "/$", "")
+    self.Folder = folder ~= "" and folder or "FableUI"
     self:BuildFolderTree()
     return self
 end
@@ -157,7 +164,7 @@ function ThemeManager:ThemeUpdate()
 end
 
 function ThemeManager:GetCustomTheme(name)
-    if not fileSupport or not name or name == "" then return nil end
+    if not hasFiles() or not name or name == "" then return nil end
     local path = self:FindTheme(name)
     if not path then return nil end
     local ok, decoded = pcall(function()
@@ -170,7 +177,7 @@ function ThemeManager:GetCustomTheme(name)
 end
 
 function ThemeManager:SaveCustomTheme(name)
-    if not fileSupport or not name or name == "" then return false, "no file access" end
+    if not hasFiles() or not name or name == "" then return false, "no file access" end
     local library = self.Library
     if not library then return false, "no library" end
     -- A custom theme named like a built-in one would replace it whenever that name is loaded.
@@ -189,7 +196,7 @@ function ThemeManager:SaveCustomTheme(name)
 end
 
 function ThemeManager:Delete(name)
-    if not fileSupport or typeof(delfile) ~= "function" then return false, "no file access" end
+    if not hasFiles() or typeof(delfile) ~= "function" then return false, "no file access" end
     if not name or name == "" then return false, "no theme name" end
     local path = self:FindTheme(name)
     if not path then return false, "theme does not exist" end
@@ -217,7 +224,7 @@ end
 -- Obsidian: the theme to use when nothing has been saved yet. Takes a built-in name or a scheme table.
 function ThemeManager:SetDefaultTheme(theme)
     self.DefaultTheme = theme
-    local saved = fileSupport and safeIsFile(self.Folder .. "/settings/theme.txt")
+    local saved = hasFiles() and safeIsFile(self.Folder .. "/settings/theme.txt")
     if not saved and self.Library then
         self:ApplyTheme(theme)
         self:SyncUI()
@@ -279,7 +286,7 @@ end
 -- The default theme, reapplied on the next run
 -------------------------------------------------------------------------------------------------------
 function ThemeManager:SaveDefault(name)
-    if not fileSupport then return false end
+    if not hasFiles() then return false end
     self:BuildFolderTree()
     local ok = pcall(function()
         writefile(self.Folder .. "/settings/theme.txt", tostring(name))
@@ -288,11 +295,14 @@ function ThemeManager:SaveDefault(name)
 end
 
 function ThemeManager:LoadDefault()
-    if not fileSupport then return false end
+    if not hasFiles() then return false end
     local path = self.Folder .. "/settings/theme.txt"
     if not safeIsFile(path) then return false end
     local ok, name = pcall(readfile, path)
-    if not ok or typeof(name) ~= "string" or name == "" then return false end
+    if not ok or typeof(name) ~= "string" then return false end
+    -- A file edited by hand often ends in a newline.
+    name = name:gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then return false end
     return self:ApplyTheme(name)
 end
 
@@ -324,9 +334,13 @@ function ThemeManager:CreateThemeManager(groupbox)
         Callback = function(color)
             if self.Syncing or typeof(color) ~= "Color3" then return end
             -- The picker already shows this colour; syncing it back mid-drag would fight the user.
-            self.Syncing = true
-            pcall(library.SetAccent, library, color)
-            self.Syncing = false
+            local function apply(c)
+                self.Syncing = true
+                pcall(library.SetAccent, library, c)
+                self.Syncing = false
+            end
+            -- Dragging re-themes at most every 0.08 s (the last colour always lands).
+            if library._QueueAccent then library:_QueueAccent(color, apply) else apply(color) end
         end,
     })
 

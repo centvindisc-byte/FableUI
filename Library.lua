@@ -223,6 +223,11 @@ function Theme.OnRefresh(fn)
     return fn
 end
 
+function Theme.OffRefresh(fn)
+    local index = table.find(Theme.Refreshers, fn)
+    if index then table.remove(Theme.Refreshers, index) end
+end
+
 function Theme.Apply(base, animate)
     Theme.Tokens = Theme.Derive(base)
     local info = TweenInfo.new(animate and 0.28 or 0, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -539,6 +544,20 @@ function U.IsPointer(input)
         or input.UserInputType == Enum.UserInputType.Touch
 end
 
+-- The first character of text, whole (a letter like "É" or an emoji is several bytes), upper-cased
+-- when it is a plain ASCII letter. Used for the one-letter badges.
+function U.Initial(text)
+    local first = string.match(tostring(text or ""), "^[%z\1-\127\194-\244][\128-\191]*") or ""
+    if #first == 1 then first = string.upper(first) end
+    return first
+end
+
+-- During a drag only the finger that started it counts (a thumb on the movement stick must not
+-- move or end it); a mouse always counts. first is the InputObject that began the drag.
+function U.SameTouch(first, input)
+    return input.UserInputType ~= Enum.UserInputType.Touch or input == first
+end
+
 function U.IsMove(input)
     return input.UserInputType == Enum.UserInputType.MouseMovement
         or input.UserInputType == Enum.UserInputType.Touch
@@ -652,15 +671,15 @@ end
 
 -- Drag a frame by a handle. Positions are kept in offset so the window stays where it was put.
 function U.Draggable(frame, handle, onMove)
-    local dragging, startPoint, startPos
+    local dragging, startPoint, startPos, first
     handle.InputBegan:Connect(function(input)
         if not U.IsPointer(input) then return end
-        dragging = true
+        dragging, first = true, input
         startPoint = Vector2.new(input.Position.X, input.Position.Y)
         startPos = frame.Position
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if not dragging or not U.IsMove(input) then return end
+        if not dragging or not U.IsMove(input) or not U.SameTouch(first, input) then return end
         local scale = Library.DPIScale
         local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / scale
         -- Whole-pixel offsets only: a fractional position blurs every label inside the frame.
@@ -669,7 +688,7 @@ function U.Draggable(frame, handle, onMove)
         if onMove then onMove() end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) then dragging = false end
+        if U.IsPointer(input) and U.SameTouch(first, input) then dragging, first = false, nil end
     end)
 end
 
@@ -792,6 +811,10 @@ Fable.Tooltip = Tooltip
 Fable.Motion = {
     -- Zero length: takes over from any tween still running on the same property. Shared, not made per paint.
     Instant = TweenInfo.new(0),
+    PageRise = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Slide = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Sheen = TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
+    HeaderLag = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.03),
     Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -888,14 +911,18 @@ do
         end)
     end
 
+    local nextCheck, lastX, lastY = 0, nil, nil
     U.Connect(RunService.RenderStepped, function()
         if not frame.Visible then return end
-        -- MouseLeave never fires for an element that is hidden under the pointer, so check here.
-        if owner == nil or owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)) then
+        -- MouseLeave never fires for an element that is hidden under the pointer, so check here
+        -- (four times a second: walking the ancestors every frame adds nothing you could see).
+        local now = os.clock()
+        if owner == nil or (now >= nextCheck and (owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)))) then
             owner = nil
             frame.Visible = false
             return
         end
+        if now >= nextCheck then nextCheck = now + 0.25 end
         local scale = Library.DPIScale
         local point = Fable.ToOverlay(U.MouseLocation())
         local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
@@ -907,7 +934,11 @@ do
         if layerSize.X > 0 and x + size.X > layerSize.X - 8 then x = point.X - size.X - 10 end
         if layerSize.Y > 0 and y + size.Y > layerSize.Y - 8 then y = point.Y - size.Y - 10 end
         x, y = math.max(8, x), math.max(8, y)
-        frame.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + rise + 0.5))
+        x, y = math.floor(x + 0.5), math.floor(y + rise + 0.5)
+        -- A still pointer leaves the tooltip where it is: no write.
+        if x == lastX and y == lastY then return end
+        lastX, lastY = x, y
+        frame.Position = UDim2.fromOffset(x, y)
     end)
 end
 
@@ -2004,25 +2035,25 @@ function Library:CreateWindow(info)
     U.Draggable(root, headerHit)
 
     do
-        local resizing, startPoint, startSize
+        local resizing, startPoint, startSize, first
         gripHit.InputBegan:Connect(function(input)
             if not U.IsPointer(input) then return end
-            resizing = true
+            resizing, first = true, input
             gripHeld = true
             paintGrip()
             startPoint = Vector2.new(input.Position.X, input.Position.Y)
             startSize = root.AbsoluteSize / Library.DPIScale
         end)
         U.Connect(UserInputService.InputChanged, function(input)
-            if not resizing or not U.IsMove(input) then return end
+            if not resizing or not U.IsMove(input) or not U.SameTouch(first, input) then return end
             local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / Library.DPIScale
             local w = math.max(WC.MIN_SIZE.X, startSize.X + delta.X)
             local h = math.max(WC.MIN_SIZE.Y, startSize.Y + delta.Y)
             root.Size = UDim2.fromOffset(math.floor(w), math.floor(h))
         end)
         U.Connect(UserInputService.InputEnded, function(input)
-            if U.IsPointer(input) and resizing then
-                resizing = false
+            if U.IsPointer(input) and resizing and U.SameTouch(first, input) then
+                resizing, first = false, nil
                 gripHeld = false
                 paintGrip()
             end
@@ -3188,6 +3219,7 @@ function Library:CreateWindow(info)
 
     -- A new font changes how wide the pill text is.
     table.insert(Fable.FontListeners, function()
+        layoutFooter()
         buildPillMark()
         paintPillText()
         layoutPill()
@@ -3220,7 +3252,7 @@ function Library:CreateWindow(info)
             buildPillMark()
             layoutPill()
         end
-        if Fable.MobileLetter then Fable.MobileLetter.Text = string.upper(string.sub(self.Title, 1, 1)) end
+        if Fable.MobileLetter then Fable.MobileLetter.Text = U.Initial(self.Title) end
     end
 
     -- The script's footer text no longer takes the footer's second line (that shows the discord);
@@ -3359,7 +3391,7 @@ function Library:CreateWindow(info)
         tabTitle.Position = UDim2.new(0, 0, 0.5, titleY + 4)
         tabDescription.Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y + 4)
         Tween(tabTitle, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, titleY) }, info)
-        Tween(tabDescription, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y) }, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.03))
+        Tween(tabDescription, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y) }, Fable.Motion.HeaderLag)
     end
 
     if self.IsMobile then Fable.CreateMobileButton() end
@@ -3416,7 +3448,7 @@ function Fable.CreateMobileButton()
     Stroke(button, "AccentHover", 1, 0.4)
     local letter = Text({
         Size = UDim2.fromScale(1, 1),
-        Text = string.upper(string.sub(Library.Window and Library.Window.Title or "F", 1, 1)),
+        Text = U.Initial(Library.Window and Library.Window.Title or "F"),
         TextSize = 18,
         Weight = "Bold",
         Color = "OnAccent",
@@ -3645,7 +3677,7 @@ function Fable.NewTab(window, name, icon, description)
     else
         iconLabel = Text({
             Size = UDim2.fromScale(1, 1),
-            Text = string.upper(string.sub(name, 1, 1)),
+            Text = U.Initial(name),
             TextSize = 13,
             Weight = "SemiBold",
             Color = "TextMuted",
@@ -3791,22 +3823,23 @@ function Tab:Show()
     if previous == self then return end
     Fable.Popup.Close()
     window.ActiveTab = self
-    for _, tab in ipairs(window.TabOrder) do
-        tab.Page.Visible = tab == self
-        tab._paint(true)
-    end
+    for _, tab in ipairs(window.TabOrder) do tab.Page.Visible = tab == self end
+    -- Only the two tab buttons whose state changed need repainting.
+    if previous then previous._paint(true) end
+    self._paint(true)
     window:_showHeader(self)
     -- The incoming page rises 8 px while its boxes fade in one after another (30 ms apart).
     self.Columns.Position = UDim2.fromOffset(0, 8)
-    Tween(self.Columns, { Position = UDim2.new() }, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+    Tween(self.Columns, { Position = UDim2.new() }, Fable.Motion.PageRise)
     if previous then
         for index, box in ipairs(self.Boxes) do
             if box.Veil then Fable.Reveal(box.Veil, math.min(index - 1, 6) * 0.03, 0.22) end
         end
     end
-    if window.SearchBox and window.SearchBox.Text ~= "" then
-        self:ApplySearch(window.SearchBox.Text)
-    end
+    -- The search box is shared by every tab, so the page that comes in follows what it holds now,
+    -- including a search cleared while another tab was showing.
+    local query = window.SearchBox and window.SearchBox.Text or ""
+    if query ~= "" or (self._query or "") ~= "" then self:ApplySearch(query) end
 end
 
 function Tab:UpdateWarningBox(info)
@@ -3909,8 +3942,10 @@ function Fable.Reveal(veil, delay, duration)
     local ticket = (veilTickets[veil] or 0) + 1
     veilTickets[veil] = ticket
     veil.Size = UDim2.fromScale(1, 1)
-    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in.
+    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in. A
+    -- see-through holder (like a tabbox's body) has no fill of its own, so look past it.
     local host = veil.Parent
+    while host and host:IsA("GuiObject") and host.BackgroundTransparency >= 1 do host = host.Parent end
     veil.BackgroundTransparency = (host and host:IsA("GuiObject")) and host.BackgroundTransparency or 0
     veil.Visible = true
     Tween(veil, { BackgroundTransparency = 1 },
@@ -3969,8 +4004,13 @@ local function contentFrame(parent, top, bottom)
     -- With no visible rows the padding folds away (and the header rule with it), so an empty box is a
     -- tidy titled card instead of a header over a blank band.
     local function fold(rule)
+        local last
         local function update()
+            -- Runs on every size change (each frame of the window's open animation); only an empty
+            -- box becoming filled, or the reverse, changes anything.
             local empty = layout.AbsoluteContentSize.Y <= 0
+            if empty == last then return end
+            last = empty
             padding.PaddingTop = UDim.new(0, empty and 0 or top)
             padding.PaddingBottom = UDim.new(0, empty and 0 or bottom)
             if rule then rule.Visible = not empty end
@@ -4118,7 +4158,7 @@ function Tab:AddTabbox(side, name)
             Size = UDim2.new(width, -6, 1, -6),
         }
         if animate then
-            Tween(pill, goal, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+            Tween(pill, goal, Fable.Motion.Slide)
         else
             pill.Position, pill.Size = goal.Position, goal.Size
         end
@@ -4242,7 +4282,9 @@ function Container:AddDependencyBox()
         local parent = self.Parent
         if parent and parent.Type == "DependencyBox" and parent.Visible == false then visible = false end
         local was = self.Visible
+        if was == visible and self._shown ~= nil then return end
         self.Visible = visible
+        self._shown = visible
         Fable.RefreshElement(self)
         self:_motion(was, visible)
         -- Nested boxes depend on this one, so they re-evaluate whenever it flips (a script may set up
@@ -4330,12 +4372,16 @@ function Fable.Accessories(element, row, label, reserve, top)
     element._strip = strip
     element._accessoryCount = 0
 
+    local fitted
     local function fit()
         if not label then return end
         local width = math.ceil(strip.AbsoluteSize.X / Library.DPIScale)
         if width <= 0 then width = element._accessoryCount * 44 end
         local gap = (element._accessoryCount > 0) and 8 or 0
-        label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
+        local inset = reserve + width + gap + (element._labelInset or 0)
+        if inset == fitted then return end
+        fitted = inset
+        label.Size = UDim2.new(1, -inset, label.Size.Y.Scale, label.Size.Y.Offset)
     end
     strip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 
@@ -4450,9 +4496,11 @@ function Container:AddDivider(info)
             Theme.Bind(line, { BackgroundColor3 = "Border" })
             table.insert(lines, line)
         end
+        local lastHalf
         local function fitLines()
             local half = math.ceil(label.AbsoluteSize.X / Library.DPIScale / 2)
-            if half <= 0 then return end
+            if half <= 0 or half == lastHalf then return end
+            lastHalf = half
             for _, line in ipairs(lines) do line.Size = UDim2.new(0.5, -half, 0, 1) end
         end
         label:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitLines)
@@ -4634,8 +4682,7 @@ local function buildButton(row, info, element)
         paint(true)
         if sheenGradient and not element.Disabled then
             sheenGradient.Offset = Vector2.new(-1, 0)
-            Tween(sheenGradient, { Offset = Vector2.new(1, 0) },
-                TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut))
+            Tween(sheenGradient, { Offset = Vector2.new(1, 0) }, Fable.Motion.Sheen)
         end
     end)
     hit.MouseLeave:Connect(function() hovered = false held = false paint(true) end)
@@ -4858,13 +4905,17 @@ function TG.Flow.Add(entry)
         for index = #items, 1, -1 do
             local item = items[index]
             local gradient = item.Gradient
-            if gradient.Parent == nil or item.Control.Parent == nil then
-                table.remove(items, index)
-            elseif item.IsOn() then
-                -- Walking the ancestors every frame for every toggle adds up; check four times a second.
+            -- Toggles that are off cost one Lua call a frame. For the rest, whether they still exist
+            -- and are on screen is checked four times a second, not every frame.
+            if item.IsOn() then
                 if t >= (item.NextCheck or 0) then
                     item.NextCheck = t + 0.25
-                    item.OnScreen = Fable.Shown(item.Control)
+                    if gradient.Parent == nil or item.Control.Parent == nil then
+                        table.remove(items, index)
+                        item.OnScreen = false
+                    else
+                        item.OnScreen = Fable.Shown(item.Control)
+                    end
                 end
                 if item.OnScreen then
                     -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
@@ -5162,17 +5213,15 @@ function TG.Common(container, idx, info, style)
             self._HeldValue = value
             return
         end
-        if self.Value == value then
-            paint(true)
-            return
-        end
+        -- Already showing this value (a config load sets every toggle): nothing to repaint.
+        if self.Value == value then return end
         self.Value = value
         paint(true)
         -- Key pickers bound with SyncToggleState follow the toggle's state.
         for _, addon in ipairs(self.Addons) do
             if addon.Type == "KeyPicker" and addon.SyncToggleState then
                 addon.Toggled = value
-                Library:UpdateKeybindFrame()
+                Library:UpdateKeybindFrame(addon)
             end
         end
         Fable.Fire(self, value)
@@ -5259,13 +5308,17 @@ function SliderFX.Add(entry)
         local items = SliderFX.Items
         for index = #items, 1, -1 do
             local item = items[index]
-            if item.Track.Parent == nil then
-                table.remove(items, index)
-            elseif not item.Disabled() then
+            if not item.Disabled() then
+                -- Whether the slider still exists and is on screen: four times a second, not every frame.
                 if now >= item.NextCheck then
                     item.NextCheck = now + 0.25
-                    local size = item.Track.AbsoluteSize
-                    item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
+                    if item.Track.Parent == nil then
+                        table.remove(items, index)
+                        item.OnScreen = false
+                    else
+                        local size = item.Track.AbsoluteSize
+                        item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
+                    end
                 end
                 if item.OnScreen then item.Step(now + item.Phase) end
             end
@@ -5554,6 +5607,7 @@ function Container:AddSlider(idx, info)
     -- Track width in local (unscaled) pixels, read off the track's own height so UIScale on the window
     -- (DPI, the open animation) is accounted for. Zero until the track has been laid out.
     local localWidth = 0
+    local unitNow = 0 -- screen pixels per layout pixel, kept by layout() so the loop reads no sizes
     local place
 
     -- Lays the pixel grid out for a track width: whole-pixel cells from the left edge, rows centred.
@@ -5594,6 +5648,10 @@ function Container:AddSlider(idx, info)
         local abs = track.AbsoluteSize
         if abs.X <= 0 or abs.Y <= 0 then return end
         local width = math.floor(abs.X * trackH / abs.Y + 0.5)
+        unitNow = abs.Y / trackH
+        -- The window's open and close scale tweens change AbsoluteSize every frame without changing
+        -- the track's own width; re-placing then would cut a running value slide short.
+        if width == localWidth then return end
         localWidth = width
         base.Size = UDim2.new(0, width * 2, 1, 0)
         if width ~= grid.Width then layoutGrid(width) end
@@ -5606,6 +5664,7 @@ function Container:AddSlider(idx, info)
     slider.Fill, slider.Thumb = fill, thumb
 
     local hovered, dragging, instant = false, false, false
+    local dragInput -- the input that began the drag (a touch drag follows that finger only)
 
     local function displayValue()
         if slider.FormatDisplayValue then
@@ -5723,10 +5782,11 @@ function Container:AddSlider(idx, info)
         fx.EdgeNow = fx.EdgeNow + (fx.Edge - fx.EdgeNow) * math.min(1, dt * 14)
         edge.BackgroundTransparency = U.Clamp(fx.EdgeNow + 0.045 * math.sin(t * 2.4), 0, 1)
         -- Edge sparkle: a few grid cells just behind the grip fade in and out, then hop elsewhere.
-        local unit = track.AbsoluteSize.Y / trackH
+        local unit = unitNow
         if unit <= 0 or grid.Rows <= 0 then return end
         local pitch = grid.Pitch
-        local fillWidth = math.floor(fill.AbsoluteSize.X / unit + 0.5)
+        local fillWidth = fill.Size.X.Offset
+        if fill.Size.X.Scale ~= 0 then fillWidth = math.floor(fill.AbsoluteSize.X / unit + 0.5) end
         local limit = fillWidth - GRIP_INSET - math.ceil(GRIP_W_DRAG / 2) - 2
         local maxCol = math.floor((limit - (pitch - 1)) / pitch)
         local minCol = math.max(0, maxCol - SliderFX.SparkZone + 1)
@@ -5796,7 +5856,8 @@ function Container:AddSlider(idx, info)
         if value == nil or value ~= value then return end
         value = U.Clamp(U.Round(value, self.Rounding), self.Min, self.Max)
         if value == self.Value then
-            paint(true)
+            -- Most pointer moves in a drag round to the value already shown: nothing to repaint.
+            if not instant then paint(true) end
             return
         end
         self.Value = value
@@ -5844,6 +5905,7 @@ function Container:AddSlider(idx, info)
 
     -- Dragging ------------------------------------------------------------------------------------
     local hit = Hitbox(trackHolder, 4)
+    slider._Hit = hit
 
     -- Maps the pointer to the grip's centre.
     local function fromPoint(x)
@@ -5861,7 +5923,7 @@ function Container:AddSlider(idx, info)
 
     hit.InputBegan:Connect(function(input)
         if slider.Disabled or not U.IsPointer(input) then return end
-        dragging = true
+        dragging, dragInput = true, input
         paintState(true)
         fromPoint(input.Position.X)
     end)
@@ -5874,7 +5936,7 @@ function Container:AddSlider(idx, info)
         paintState(true)
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then
+        if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then
             -- While held, the fill and value track the pointer with no easing.
             instant = true
             fromPoint(input.Position.X)
@@ -5882,8 +5944,8 @@ function Container:AddSlider(idx, info)
         end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if dragging and U.IsPointer(input) then
-            dragging = false
+        if dragging and U.IsPointer(input) and U.SameTouch(dragInput, input) then
+            dragging, dragInput = false, nil
             paintState(true)
         end
     end)
@@ -5950,6 +6012,8 @@ end
 do
     local updateBoxes = Library.UpdateDependencyBoxes
     function Library:UpdateDependencyBoxes(...)
+        -- A config load sets many values at once and runs this once at the end instead.
+        if self._Batching then return end
         updateBoxes(self, ...)
         Fable.CloseIfAnchorHidden()
     end
@@ -6254,8 +6318,12 @@ function Container:AddDropdown(idx, info)
     end
 
     -- The field alone (its border and dimming): all a hover changes, so the rows are left alone.
+    local fieldState -- open, hovered and disabled as last painted (the theme repaints bound colours)
     local function paintField()
         local isOpen = Fable.Popup.IsOpen(panel)
+        local state = (isOpen and "o" or "-") .. (fieldHovered and "h" or "-") .. (dropdown.Disabled and "d" or "-")
+        if state == fieldState then return end
+        fieldState = state
         Fable.BindTween(fieldStroke, { Color = isOpen and "Accent"
             or ((fieldHovered and not dropdown.Disabled) and "BorderStrong" or "Border") }, DD.DD_FADE)
         Tween(haloStroke, { Transparency = isOpen and 0.78 or 1 }, DD.DD_STATE)
@@ -6295,8 +6363,16 @@ function Container:AddDropdown(idx, info)
         local query = searchBox and string.lower(searchBox.Text) or ""
         local shown = 0
         for _, item in ipairs(items) do
-            local visible = query == "" or string.find(string.lower(nameOf(item.Value)), query, 1, true) ~= nil
-                or string.find(string.lower(tostring(item.Value)), query, 1, true) ~= nil
+            local visible = query == ""
+            if not visible then
+                -- The lowered names are kept on the row and redone only when its name changes.
+                local name = nameOf(item.Value)
+                if item.SearchName ~= name then
+                    item.SearchName = name
+                    item.SearchText = string.lower(name) .. "\0" .. string.lower(tostring(item.Value))
+                end
+                visible = string.find(item.SearchText, query, 1, true) ~= nil
+            end
             item.Frame.Visible = visible
             if visible then shown = shown + 1 end
         end
@@ -6347,53 +6423,73 @@ function Container:AddDropdown(idx, info)
         Fable.Popup.Place(panel, field)
     end
 
+    -- Rows are kept by value: a new list reuses the rows of values it still has (renamed and
+    -- reordered), makes rows only for new values and removes the rest, so refreshing a long list
+    -- (players joining, a config saved) doesn't rebuild every row.
     local function rebuild()
-        for _, item in ipairs(items) do item.Frame:Destroy() end
+        local spare = {}
+        for _, item in ipairs(items) do
+            local pool = spare[item.Value]
+            if not pool then pool = {} spare[item.Value] = pool end
+            table.insert(pool, item)
+        end
         table.clear(items)
         for index, value in ipairs(dropdown.Values) do
-            local frame = Create("Frame", {
-                Name = tostring(value),
-                Size = UDim2.new(1, 0, 0, DD.ITEM_H),
-                BorderSizePixel = 0,
-                BackgroundTransparency = 1,
-                LayoutOrder = index,
-                ZIndex = 102,
-                Parent = list,
-            })
-            Theme.Bind(frame, { BackgroundColor3 = "Hover" })
-            Corner(frame, 5)
-            local itemLabel = Text({
-                Position = UDim2.fromOffset(8, 0),
-                Size = UDim2.new(1, -38, 1, 0),
-                Text = nameOf(value),
-                TextSize = 13,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                RichText = false,
-                ZIndex = 103,
-                Parent = frame,
-            })
-            -- The check's centre lines up with the field's chevron above it.
-            local checkHolder = Box({
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -6, 0.5, 0),
-                Size = UDim2.fromOffset(14, 14),
-                ZIndex = 103,
-                Parent = frame,
-            })
-            local check = U.Check(checkHolder, "AccentText")
-            local bars = {}
-            for _, bar in ipairs(check:GetChildren()) do
-                bar.ZIndex = 104
-                table.insert(bars, bar)
+            local pool = spare[value]
+            local reused = pool and table.remove(pool, 1)
+            if reused then
+                reused.Frame.Name = tostring(value)
+                reused.Frame.LayoutOrder = index
+                reused.Label.Text = nameOf(value)
+                table.insert(items, reused)
+            else
+                local frame = Create("Frame", {
+                    Name = tostring(value),
+                    Size = UDim2.new(1, 0, 0, DD.ITEM_H),
+                    BorderSizePixel = 0,
+                    BackgroundTransparency = 1,
+                    LayoutOrder = index,
+                    ZIndex = 102,
+                    Parent = list,
+                })
+                Theme.Bind(frame, { BackgroundColor3 = "Hover" })
+                Corner(frame, 5)
+                local itemLabel = Text({
+                    Position = UDim2.fromOffset(8, 0),
+                    Size = UDim2.new(1, -38, 1, 0),
+                    Text = nameOf(value),
+                    TextSize = 13,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    RichText = false,
+                    ZIndex = 103,
+                    Parent = frame,
+                })
+                -- The check's centre lines up with the field's chevron above it.
+                local checkHolder = Box({
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -6, 0.5, 0),
+                    Size = UDim2.fromOffset(14, 14),
+                    ZIndex = 103,
+                    Parent = frame,
+                })
+                local check = U.Check(checkHolder, "AccentText")
+                local bars = {}
+                for _, bar in ipairs(check:GetChildren()) do
+                    bar.ZIndex = 104
+                    table.insert(bars, bar)
+                end
+                local checkScale = Create("UIScale", { Parent = check })
+                local itemHit = Hitbox(frame, 105)
+                local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
+                    CheckBars = bars, CheckScale = checkScale }
+                itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
+                itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
+                itemHit.MouseButton1Click:Connect(function() select(value) end)
+                table.insert(items, item)
             end
-            local checkScale = Create("UIScale", { Parent = check })
-            local itemHit = Hitbox(frame, 105)
-            local item = { Value = value, Frame = frame, Label = itemLabel, Check = check, Hovered = false,
-                CheckBars = bars, CheckScale = checkScale }
-            itemHit.MouseEnter:Connect(function() item.Hovered = true paintItem(item) end)
-            itemHit.MouseLeave:Connect(function() item.Hovered = false paintItem(item) end)
-            itemHit.MouseButton1Click:Connect(function() select(value) end)
-            table.insert(items, item)
+        end
+        for _, pool in pairs(spare) do
+            for _, item in ipairs(pool) do item.Frame:Destroy() end
         end
         paint()
         if Fable.Popup.IsOpen(panel) then place() end
@@ -6443,7 +6539,9 @@ function Container:AddDropdown(idx, info)
         Tween(chevron, { Rotation = 180 }, DD.DD_STATE)
         reveal(scrollToSelection(rows))
         paint()
-        if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
+        -- On a phone or tablet, focusing it would put the on-screen keyboard over the list.
+        local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+        if searchBox and not touchOnly then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
     hit.MouseEnter:Connect(function() fieldHovered = true paintField() end)
@@ -6451,8 +6549,16 @@ function Container:AddDropdown(idx, info)
     Fable.AttachTooltip(dropdown, hit)
     Fable.FollowAnchor(panel, field, place)
     -- A narrower or wider field refits the multi-select summary.
+    -- The window's open and minimise animations scale it, changing this size every frame; measuring
+    -- once it settles keeps the "+N" count from flickering and saves a text measure per frame.
+    local sizeTicket = 0
     display:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-        if dropdown.Multi then paintDisplay() end
+        if not dropdown.Multi then return end
+        sizeTicket = sizeTicket + 1
+        local ticket = sizeTicket
+        task.delay(0.05, function()
+            if ticket == sizeTicket and not Library.Unloaded then paintDisplay() end
+        end)
     end)
     if searchBox then
         -- Filtering changes the list's height; placing it again keeps a list that opened upward
@@ -6525,14 +6631,15 @@ function Container:AddDropdown(idx, info)
 
     function dropdown:GetActiveValues()
         if not self.Multi then return self.Value ~= nil and 1 or 0 end
-        local active = {}
+        local active, listed = {}, {}
         for _, value in ipairs(self.Values) do
+            listed[value] = true
             if self.Value[value] then table.insert(active, value) end
         end
         -- Chosen values the list doesn't hold yet come last.
         local extra = {}
         for value, flag in pairs(self.Value) do
-            if flag == true and not U.Find(self.Values, value) then table.insert(extra, value) end
+            if flag == true and not listed[value] then table.insert(extra, value) end
         end
         table.sort(extra, function(a, b) return tostring(a) < tostring(b) end)
         for _, value in ipairs(extra) do table.insert(active, value) end
@@ -6793,7 +6900,10 @@ function Container:AddInput(idx, info)
         local cleaned = clean(box.Text)
         if cleaned ~= box.Text then
             if editing and input.Numeric then shake() end
+            -- Keep the caret where it was, less the characters taken out (writing Text moves it).
+            local caret, removed = box.CursorPosition, #box.Text - #cleaned
             box.Text = cleaned
+            if caret and caret > 0 then box.CursorPosition = math.max(1, math.min(#cleaned + 1, caret - removed)) end
             return
         end
         if editing and not input.Finished then
@@ -7163,34 +7273,54 @@ function Fable.KeyRowShow(picker, show)
     end
 end
 
-function Library:UpdateKeybindFrame()
+local function keyRowShown(picker)
+    if not picker._listRow or picker.NoUI or picker.Value == "None" or picker.Value == nil then return false end
+    if picker.Mode == "Toggle" and picker.SyncToggleState and not Library.ShowToggleFrameInKeybinds then return false end
+    return true
+end
+
+-- One picker: its chip and its row in the keybind list.
+function Fable.UpdateKeyRow(picker)
+    if picker._paint then picker._paint() end
+    local row = picker._listRow
+    if not row then return end
+    local show = keyRowShown(picker)
+    Fable.KeyRowShow(picker, show)
+    if not show then return end
+    local on = picker:GetState()
+    row.Name = picker.Text
+    picker._listName.Text = picker.Text
+    picker._listKey.Text = Fable.KeyDisplay(picker.Value)
+    picker._listMode.Text = picker.Mode
+    Fable.KeyShade(picker._listName, "TextColor3", on and "Text" or "TextMuted")
+    Fable.KeyShade(picker._listKey, "TextColor3", on and "AccentText" or "TextMuted")
+    Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
+    Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
+    if not picker._listBound then
+        picker._listBound = true
+        Theme.Bind(row, { BackgroundColor3 = "Hover" })
+    end
+    -- Active rows ease their highlight in and out.
+    if picker._listOn ~= on then
+        picker._listOn = on
+        Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
+    end
+end
+
+-- Repaints the keybind list. With a picker, only that picker's chip and row are repainted (a key
+-- press or a rebind changes nothing else); the header count and the empty note always follow.
+function Library:UpdateKeybindFrame(only)
+    if self._Batching then return end
+    if only then
+        Fable.UpdateKeyRow(only)
+    else
+        for _, picker in ipairs(Fable.KeyPickers) do Fable.UpdateKeyRow(picker) end
+    end
     local any, active = false, 0
     for _, picker in ipairs(Fable.KeyPickers) do
-        if picker._paint then picker._paint() end
-        local row = picker._listRow
-        if row then
-            local show = not picker.NoUI and picker.Value ~= "None" and picker.Value ~= nil
-            if picker.Mode == "Toggle" and picker.SyncToggleState and not self.ShowToggleFrameInKeybinds then show = false end
-            Fable.KeyRowShow(picker, show)
-            if show then
-                any = true
-                local on = picker:GetState()
-                if on then active = active + 1 end
-                row.Name = picker.Text
-                picker._listName.Text = picker.Text
-                picker._listKey.Text = Fable.KeyDisplay(picker.Value)
-                picker._listMode.Text = picker.Mode
-                Fable.KeyShade(picker._listName, "TextColor3", on and "Text" or "TextMuted")
-                Fable.KeyShade(picker._listKey, "TextColor3", on and "AccentText" or "TextMuted")
-                Fable.KeyShade(picker._listFace, "BackgroundColor3", on and "AccentSoft" or "Elevated")
-                Fable.KeyShade(picker._listMode, "TextColor3", on and "TextMuted" or "TextFaint")
-                Theme.Bind(row, { BackgroundColor3 = "Hover" })
-                -- Active rows ease their highlight in and out.
-                if picker._listOn ~= on then
-                    picker._listOn = on
-                    Tween(row, { BackgroundTransparency = on and 0 or 1 }, Fable.KeyEase.State)
-                end
-            end
+        if keyRowShown(picker) then
+            any = true
+            if picker:GetState() then active = active + 1 end
         end
     end
     Fable.KeybindNone.Visible = not any
@@ -7451,8 +7581,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
             -- A new mode starts from a clean state (a synced toggle keeps following its toggle).
             if self.SyncToggleState then self.Toggled = parent.Value == true else self.Toggled = false end
         end
-        paint()
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(self)
         if changed then
             Library:SafeCallback(self.ChangedCallback, name)
             Library:SafeCallback(self.Changed, name)
@@ -7463,7 +7592,7 @@ function Fable.KeyPicker(parent, strip, idx, info)
     function picker:OnChanged(fn) self.Changed = fn end
     function picker:SetText(value)
         self.Text = tostring(value)
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(self)
     end
 
     local function startListening()
@@ -7529,19 +7658,31 @@ function Fable.KeyPicker(parent, strip, idx, info)
     chipHit.MouseLeave:Connect(function() hovered = false pressed = false paint() end)
     chipHit.MouseButton1Down:Connect(function() if not listening then pressed = true paint() end end)
     chipHit.MouseButton1Up:Connect(function() pressed = false paint() end)
+    local longPressed = false
     chipHit.MouseButton1Click:Connect(function()
         pressed = false
+        -- The release that ends a long press (which opened the mode menu) is not a click.
+        if longPressed then longPressed = false paint() return end
         if swallowed() then paint() return end
         startListening()
     end)
-    chipHit.MouseButton2Click:Connect(function()
+    local function toggleMenu()
         if swallowed() or listening then return end
         if Fable.Popup.IsOpen(menu) then Fable.Popup.Close() return end
         Fable.Popup.Place(menu, chip, 136)
         Fable.Popup.Open(menu, chip)
         paint()
+    end
+    chipHit.MouseButton2Click:Connect(toggleMenu)
+    -- Touch has no right click: a long press opens the mode menu.
+    chipHit.TouchLongPress:Connect(function(_, state)
+        if state ~= nil and state ~= Enum.UserInputState.Begin then return end
+        longPressed = true
+        pressed = false
+        toggleMenu()
     end)
-    Tooltip.Attach(chipHit, function() return "Click to rebind  ·  right-click for mode" end)
+    Tooltip.Attach(chipHit, function() return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+        and "Tap to rebind  ·  hold for mode" or "Click to rebind  ·  right-click for mode" end)
     Fable.FollowAnchor(menu, chip, function() Fable.Popup.Place(menu, chip, 136) end)
 
     -- Global input: run the bound behaviour.
@@ -7568,20 +7709,19 @@ function Fable.KeyPicker(parent, strip, idx, info)
         else
             Library:SafeCallback(picker.Clicked, picker.Toggled)
         end
-        Library:UpdateKeybindFrame()
+        Library:UpdateKeybindFrame(picker)
     end)
     U.Connect(UserInputService.InputEnded, function(input)
         if Library.Unloaded or Library.Paused or picker.Mode ~= "Hold" or input == boundInput then return end
         if Fable.KeyMatches(input, picker.Value) then
             Library:SafeCallback(picker.Callback, false)
             Library:SafeCallback(picker.Clicked, false)
-            Library:UpdateKeybindFrame()
+            Library:UpdateKeybindFrame(picker)
         end
     end)
 
     table.insert(Fable.KeyPickers, picker)
-    paint()
-    Library:UpdateKeybindFrame()
+    Library:UpdateKeybindFrame(picker)
     if idx then Library.Options[idx] = picker end
     return picker
 end
@@ -7850,7 +7990,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         end
     end
 
-    local dragging = nil
+    local dragging, dragInput = nil, nil
     local function changed()
         paint(dragging == nil)
         Fable.Fire(picker, picker.Value, picker.Transparency)
@@ -7876,7 +8016,8 @@ function Fable.ColorPicker(parent, strip, idx, info)
     local function begin(kind)
         return function(input)
             if not U.IsPointer(input) then return end
-            dragging = kind
+            dragging, dragInput = kind, input
+            picker.Dragging = true
             -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
             update(Fable.PointerPoint(input))
         end
@@ -7885,10 +8026,13 @@ function Fable.ColorPicker(parent, strip, idx, info)
     hueHit.InputBegan:Connect(begin("hue"))
     if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then update(Fable.PointerPoint(input)) end
+        if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) then dragging = nil end
+        if U.IsPointer(input) and U.SameTouch(dragInput, input) then
+            dragging, dragInput = nil, nil
+            picker.Dragging = false
+        end
     end)
 
     hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP.CP_EASE.Fade) end)
@@ -8008,7 +8152,7 @@ function Container:AddPalette(idx, info)
         Default = Theme.Tokens.Accent,
         Callback = function(color)
             palette.Value = color
-            Library:SetAccent(color)
+            Fable.QueueAccent(color)
             Library:SafeCallback(palette.Callback, color)
             Library:SafeCallback(palette.Changed, color)
         end,
@@ -8018,6 +8162,8 @@ function Container:AddPalette(idx, info)
 
     -- Follows the accent when a theme or another call changes it.
     Theme.OnRefresh(function()
+        -- Mid-drag the picker leads; a re-theme catching up must not pull it back.
+        if picker.Dragging then return end
         local accent = Theme.Tokens.Accent
         palette.Value = accent
         local current = picker.Value
@@ -8392,6 +8538,32 @@ local function applyAccent(accent, sliderStart, sliderEnd)
     return true
 end
 
+-- Re-theming walks every themed instance, so a colour picker dragged across the screen applies its
+-- accent at most every 0.08 s; the last colour always lands. apply(color) defaults to SetAccent.
+local accentQueue = { Last = -1, Pending = nil, Scheduled = false }
+function Fable.QueueAccent(color, apply)
+    apply = apply or function(c) Library:SetAccent(c) end
+    local now = os.clock()
+    if not accentQueue.Scheduled and now - accentQueue.Last >= 0.08 then
+        accentQueue.Last = now
+        apply(color)
+        return
+    end
+    accentQueue.Pending, accentQueue.Apply = color, apply
+    if accentQueue.Scheduled then return end
+    accentQueue.Scheduled = true
+    task.delay(math.max(0.01, 0.08 - (now - accentQueue.Last)), function()
+        accentQueue.Scheduled = false
+        local pending, run = accentQueue.Pending, accentQueue.Apply
+        accentQueue.Pending, accentQueue.Apply = nil, nil
+        if pending and not Library.Unloaded then
+            accentQueue.Last = os.clock()
+            run(pending)
+        end
+    end)
+end
+Library._QueueAccent = function(_, color, apply) return Fable.QueueAccent(color, apply) end
+
 -- Accent only, keeping the rest of the theme. The slider gradient follows the new accent.
 function Library:SetAccent(color)
     if typeof(color) ~= "Color3" or self.Unloaded then return false end
@@ -8696,13 +8868,20 @@ function Fable.SetupGate(Window, info)
         if options[key] ~= nil then self[key] = options[key] else self[key] = value end
     end
     self.Interval = math.max(5, tonumber(self.Interval) or 120)
-    self.UnlockHours = math.max(0, tonumber(self.UnlockHours) or 24)
+    -- At least a minute: a zero-length unlock would run out at once and bring the popup straight back.
+    self.UnlockHours = math.max(1 / 60, tonumber(self.UnlockHours) or 24)
     self.Delay = math.max(0, tonumber(self.Delay) or 0.8)
     self._now = function() return os.time() end
     -- When the next popup is due (os.clock), nil until the window first opens.
     self.NextAt = nil
 
     local root = Window.Root
+    -- The gate's theme refreshers, taken out again by Destroy (a new window replaces the gate).
+    local refreshers = {}
+    local function onRefresh(fn)
+        table.insert(refreshers, fn)
+        Theme.OnRefresh(fn)
+    end
 
     -- Persistence -----------------------------------------------------------------------------------
     local function signature(expiry)
@@ -8789,7 +8968,7 @@ function Fable.SetupGate(Window, info)
         bandGradient.Color = seq
     end
     paintGlow()
-    Theme.OnRefresh(paintGlow)
+    onRefresh(paintGlow)
 
     -- Close: a bare X in the overlay's top-right corner.
     local close = Box({
@@ -8883,7 +9062,7 @@ function Fable.SetupGate(Window, info)
         })
     end
     paintHeadline()
-    Theme.OnRefresh(paintHeadline)
+    onRefresh(paintHeadline)
     place(headline, 34, 0)
     -- The shadow sits 2 px under the headline and rises with it.
     headlineShadow.AnchorPoint = Vector2.new(0.5, 0)
@@ -8898,7 +9077,7 @@ function Fable.SetupGate(Window, info)
     local ruleGradient = Create("UIGradient", { Parent = rule })
     local function paintRule() ruleGradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
     paintRule()
-    Theme.OnRefresh(paintRule)
+    onRefresh(paintRule)
     place(rule, 3, 12)
     local sub = Text({
         Name = "Body", Size = UDim2.fromOffset(COL_W + 120, 20), Text = "", TextSize = 14,
@@ -8913,7 +9092,7 @@ function Fable.SetupGate(Window, info)
         sub.Text = (text:gsub("Discord", '<font color="' .. hex .. '">Discord</font>', 1))
     end
     paintBody()
-    Theme.OnRefresh(paintBody)
+    onRefresh(paintBody)
     place(sub, 20, 22)
 
     local function pressable(face, hit, restTransparency, hoverTransparency)
@@ -8930,7 +9109,7 @@ function Fable.SetupGate(Window, info)
         local gradient = Create("UIGradient", { Parent = face })
         local function paint() gradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
         paint()
-        Theme.OnRefresh(paint)
+        onRefresh(paint)
     end
 
     -- The Discord button: the invite on the slider's gradient; a click copies it.
@@ -9199,7 +9378,10 @@ function Fable.SetupGate(Window, info)
         if wait > 0 then
             local ticket = motion
             task.delay(wait, function()
-                if ticket == motion and self.Visible and not self.Destroyed and not Library.Unloaded then present() end
+                if ticket ~= motion or not self.Visible or self.Destroyed or Library.Unloaded then return end
+                -- Hidden or minimised again while it waited: leave it for the next reminder.
+                if not Library.Toggled or Window.Minimized then self:Close(true) return end
+                present()
             end)
         else
             present()
@@ -9254,6 +9436,10 @@ function Fable.SetupGate(Window, info)
         if held then setPaused(false) end
         self.Destroyed = true
         self.Visible = false
+        U.Drop(self._beat)
+        self._beat = nil
+        for _, fn in ipairs(refreshers) do Theme.OffRefresh(fn) end
+        refreshers = {}
         pcall(function() dim:Destroy() end)
         pcall(function() card:Destroy() end)
         if Library.JoinGate == self then Library.JoinGate = nil end
@@ -9281,19 +9467,20 @@ function Fable.SetupGate(Window, info)
     end)
 
     -- One loop: the flowing glow while shown, the reminder clock while locked.
-    U.Connect(RunService.Heartbeat, function()
+    self._beat = U.Connect(RunService.Heartbeat, function()
         if self.Destroyed or Library.Unloaded then return end
         local clock = os.clock()
         if card.Visible then
             local phase = (clock % 4) / 4
             bandGradient.Offset = Vector2.new(phase * 2 - 1, 0)
         end
-        if self.Unlocked and not self:IsUnlocked() then
+        local unlocked = self:IsUnlocked()
+        if self.Unlocked and not unlocked then
             -- The unlock ran out while the script was running.
             self.Unlocked, self.UnlockedUntil = false, nil
             self.NextAt = clock + self.Delay
         end
-        if self:IsUnlocked() then return end
+        if unlocked then return end
         if self.Visible then
             -- Hiding or minimising the window while the popup shows dismisses it.
             if card.Visible and (not Library.Toggled or Window.Minimized) then self:Close(true) end

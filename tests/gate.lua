@@ -287,6 +287,43 @@ test("unloading while the popup shows ends the pause for listeners", function()
     eq(changes[#changes], false, "listeners heard the pause end")
 end)
 
+test("Destroy removes the gate's frame loop and theme refreshers", function()
+    local L, W, G = fresh()
+    local F = L.__test_Fable
+    local withGate = #F.Theme.Refreshers
+    G:Destroy()
+    check(#F.Theme.Refreshers < withGate, "refreshers removed (%d -> %d)", withGate, #F.Theme.Refreshers)
+    eq(G._beat, nil, "frame loop dropped")
+    L:Unload()
+end)
+
+test("a reminder that reopened the window waits if the window is hidden again", function()
+    local L, W, G = fresh({ JoinGate = { Interval = 30 } })
+    awaitGate(G)
+    closeGate(G)
+    W:Minimize()
+    M.advance(1)
+    local changes = {}
+    L:OnPauseChanged(function(p) table.insert(changes, p) end)
+    for _ = 1, 800 do
+        if G.Visible then break end
+        M.advance(0.05)
+    end
+    check(G.Visible, "the reminder came")
+    -- The popup asked the window to restore; minimise again before it shows.
+    W:Minimize()
+    M.advance(1)
+    eq(#changes, 0, "no pause started")
+    eq(L.Paused, false, "not paused")
+    L:Unload()
+end)
+
+test("UnlockHours = 0 still unlocks for a minute", function()
+    local L, W, G = fresh({ JoinGate = { UnlockHours = 0 } })
+    check(G.UnlockHours > 0, "UnlockHours clamped (%s)", tostring(G.UnlockHours))
+    L:Unload()
+end)
+
 test("Close() and Show() work from code; a custom Interval is honoured", function()
     local L, W, G = fresh({ JoinGate = { Interval = 20, Delay = 0.2 } })
     wait(0.5)

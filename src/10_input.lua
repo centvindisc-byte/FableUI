@@ -174,7 +174,10 @@ function Container:AddInput(idx, info)
         local cleaned = clean(box.Text)
         if cleaned ~= box.Text then
             if editing and input.Numeric then shake() end
+            -- Keep the caret where it was, less the characters taken out (writing Text moves it).
+            local caret, removed = box.CursorPosition, #box.Text - #cleaned
             box.Text = cleaned
+            if caret and caret > 0 then box.CursorPosition = math.max(1, math.min(#cleaned + 1, caret - removed)) end
             return
         end
         if editing and not input.Finished then

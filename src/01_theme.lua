@@ -146,6 +146,11 @@ function Theme.OnRefresh(fn)
     return fn
 end
 
+function Theme.OffRefresh(fn)
+    local index = table.find(Theme.Refreshers, fn)
+    if index then table.remove(Theme.Refreshers, index) end
+end
+
 function Theme.Apply(base, animate)
     Theme.Tokens = Theme.Derive(base)
     local info = TweenInfo.new(animate and 0.28 or 0, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)

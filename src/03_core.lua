@@ -116,6 +116,10 @@ Fable.Tooltip = Tooltip
 Fable.Motion = {
     -- Zero length: takes over from any tween still running on the same property. Shared, not made per paint.
     Instant = TweenInfo.new(0),
+    PageRise = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Slide = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Sheen = TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
+    HeaderLag = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.03),
     Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -212,14 +216,18 @@ do
         end)
     end
 
+    local nextCheck, lastX, lastY = 0, nil, nil
     U.Connect(RunService.RenderStepped, function()
         if not frame.Visible then return end
-        -- MouseLeave never fires for an element that is hidden under the pointer, so check here.
-        if owner == nil or owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)) then
+        -- MouseLeave never fires for an element that is hidden under the pointer, so check here
+        -- (four times a second: walking the ancestors every frame adds nothing you could see).
+        local now = os.clock()
+        if owner == nil or (now >= nextCheck and (owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)))) then
             owner = nil
             frame.Visible = false
             return
         end
+        if now >= nextCheck then nextCheck = now + 0.25 end
         local scale = Library.DPIScale
         local point = Fable.ToOverlay(U.MouseLocation())
         local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
@@ -231,7 +239,11 @@ do
         if layerSize.X > 0 and x + size.X > layerSize.X - 8 then x = point.X - size.X - 10 end
         if layerSize.Y > 0 and y + size.Y > layerSize.Y - 8 then y = point.Y - size.Y - 10 end
         x, y = math.max(8, x), math.max(8, y)
-        frame.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + rise + 0.5))
+        x, y = math.floor(x + 0.5), math.floor(y + rise + 0.5)
+        -- A still pointer leaves the tooltip where it is: no write.
+        if x == lastX and y == lastY then return end
+        lastX, lastY = x, y
+        frame.Position = UDim2.fromOffset(x, y)
     end)
 end
 

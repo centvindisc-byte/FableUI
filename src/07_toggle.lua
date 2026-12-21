@@ -83,13 +83,17 @@ function TG.Flow.Add(entry)
         for index = #items, 1, -1 do
             local item = items[index]
             local gradient = item.Gradient
-            if gradient.Parent == nil or item.Control.Parent == nil then
-                table.remove(items, index)
-            elseif item.IsOn() then
-                -- Walking the ancestors every frame for every toggle adds up; check four times a second.
+            -- Toggles that are off cost one Lua call a frame. For the rest, whether they still exist
+            -- and are on screen is checked four times a second, not every frame.
+            if item.IsOn() then
                 if t >= (item.NextCheck or 0) then
                     item.NextCheck = t + 0.25
-                    item.OnScreen = Fable.Shown(item.Control)
+                    if gradient.Parent == nil or item.Control.Parent == nil then
+                        table.remove(items, index)
+                        item.OnScreen = false
+                    else
+                        item.OnScreen = Fable.Shown(item.Control)
+                    end
                 end
                 if item.OnScreen then
                     -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
@@ -387,17 +391,15 @@ function TG.Common(container, idx, info, style)
             self._HeldValue = value
             return
         end
-        if self.Value == value then
-            paint(true)
-            return
-        end
+        -- Already showing this value (a config load sets every toggle): nothing to repaint.
+        if self.Value == value then return end
         self.Value = value
         paint(true)
         -- Key pickers bound with SyncToggleState follow the toggle's state.
         for _, addon in ipairs(self.Addons) do
             if addon.Type == "KeyPicker" and addon.SyncToggleState then
                 addon.Toggled = value
-                Library:UpdateKeybindFrame()
+                Library:UpdateKeybindFrame(addon)
             end
         end
         Fable.Fire(self, value)

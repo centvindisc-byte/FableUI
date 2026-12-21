@@ -1528,5 +1528,172 @@ test("SetFont with the pill showing keeps it laid out", function()
     finish(L)
 end)
 
+-- Regression (second pass): a search cleared while another tab showed left the first tab's rows hidden.
+test("a search cleared on another tab no longer hides rows on the first", function()
+    local L, W = fresh()
+    local a, b = W:AddTab("StaleA"), W:AddTab("StaleB")
+    local keep = a:AddLeftGroupbox("A"):AddToggle("StaleKeep", { Text = "keep" })
+    local drop = a:AddLeftGroupbox("A2"):AddToggle("StaleDrop", { Text = "other" })
+    b:AddLeftGroupbox("B"):AddToggle("StaleB1", { Text = "bee" })
+    show(W, a)
+    M.type(W.SearchBox, "keep", { keepFocus = true })
+    W.SearchBox:ReleaseFocus()
+    check(not drop.Holder.Visible, "search filters tab A")
+    M.click(hitOf(b.Button))
+    M.advance(0.3)
+    M.type(W.SearchBox, "", { keepFocus = false })
+    M.click(hitOf(a.Button))
+    M.advance(0.3)
+    check(keep.Holder.Visible and drop.Holder.Visible, "tab A shows every row once the search is empty")
+    finish(L)
+end)
+
+-- Regression (second pass): a touch drag followed any finger, so a thumb on the movement stick moved it.
+test("a touch drag on a slider follows only the finger that started it", function()
+    local L, W = fresh()
+    local tab = W:AddTab("Touch")
+    local sl = tab:AddLeftGroupbox("T"):AddSlider("TouchS", { Text = "t", Min = 0, Max = 100, Default = 50, Rounding = 0 })
+    show(W, tab)
+    M.advance(0.3)
+    local UIS = game:GetService("UserInputService")
+    local tx, ty = M.absRect(sl.Track)
+    local _, _, tw, th = M.absRect(sl.Track)
+    local hit = sl._Hit
+    local finger = M.inputObject("Touch", "Begin", nil, tx + tw * 0.5, ty + th / 2)
+    M.fireEvent(UIS, "InputBegan", finger, true)
+    M.fireEvent(hit, "InputBegan", finger)
+    M.flush()
+    local before = sl.Value
+    local thumb = M.inputObject("Touch", "Change", nil, tx + tw, ty + th / 2)
+    M.fireEvent(UIS, "InputChanged", thumb, true)
+    M.flush()
+    eq(sl.Value, before, "another finger moving leaves the slider alone")
+    local thumbUp = M.inputObject("Touch", "End", nil, tx + tw, ty + th / 2)
+    M.fireEvent(UIS, "InputEnded", thumbUp, true)
+    M.flush()
+    M.fireEvent(UIS, "InputChanged", finger, true)
+    finger.Position = Vector3.new(tx + 2, ty + th / 2, 0)
+    M.fireEvent(UIS, "InputChanged", finger, true)
+    M.flush()
+    check(sl.Value < before, "the first finger still drags after the other lifts (%s)", tostring(sl.Value))
+    M.fireEvent(UIS, "InputEnded", finger, true)
+    finish(L)
+end)
+
+-- Regression (second pass): one-letter badges took one byte of a name like "Élan".
+test("tab and mobile badges keep a whole first character", function()
+    local L, W = fresh({ Title = "élan hub" })
+    local tab = W:AddTab("Ölbad", "no-such-icon-zz")
+    local whole = M.find(tab.Button, function(c, cls) return cls == "TextLabel" and c.Text == "Ö" end)
+    local half = M.find(tab.Button, function(c, cls) return cls == "TextLabel" and c.Text == "\195" end)
+    eq(#half, 0, "labels holding half of Ö")
+    check(#whole > 0 or #M.find(tab.Button, function(c, cls) return cls == "ImageLabel" end) > 0, "tab shows Ö or an icon")
+    finish(L)
+end)
+
+-- Regression (second pass): a theme.txt ending in a newline was ignored.
+test("ThemeManager reads a saved theme name with a trailing newline", function()
+    local L, W = fresh()
+    local TM = addon("addons/ThemeManager.lua")
+    TM:SetLibrary(L)
+    TM:SetFolder("EdgeTrim/")
+    eq(TM.Folder, "EdgeTrim", "folder cleaned")
+    writefile("EdgeTrim/settings/theme.txt", "Jade\n")
+    check(TM:LoadDefault(), "LoadDefault")
+    eq(L.Theme, "Jade", "theme applied")
+    TM:SetFolder(nil)
+    eq(TM.Folder, "FableUI", "SetFolder(nil) falls back")
+    finish(L)
+end)
+
+-- Regression (second pass): rejecting a character in a numeric box moved the caret one place right.
+test("a numeric input keeps the caret in place when a letter is rejected", function()
+    local L, W = fresh()
+    local tab = W:AddTab("Caret")
+    local i = tab:AddLeftGroupbox("C"):AddInput("CaretN", { Text = "n", Numeric = true, Default = "" })
+    show(W, tab)
+    local box = i.Box
+    box:CaptureFocus()
+    M.flush()
+    box.Text = "123"
+    M.flush()
+    -- Typing "a" after the 2: the caret moves past it as the text changes.
+    box.CursorPosition = 4
+    box.Text = "12a3"
+    M.flush()
+    eq(box.Text, "123", "letter taken out")
+    eq(box.CursorPosition, 3, "caret back after the 2")
+    box:ReleaseFocus()
+    finish(L)
+end)
+
+-- Speed (second pass): a config load updates dependency boxes once, and still lands every value.
+test("SaveManager:Load batches dependency updates and lands every value", function()
+    local L, W, SM = configWindow()
+    local T, O = L.Toggles, L.Options
+    T.CfgT:SetValue(true)
+    O.CfgS:SetValue(55)
+    O.CfgD:SetValue("C")
+    check(SM:Save("batch"), "Save")
+    T.CfgT:SetValue(false)
+    O.CfgS:SetValue(5)
+    O.CfgD:SetValue("A")
+    local calls, original = 0, L.UpdateDependencyBoxes
+    L.UpdateDependencyBoxes = function(self, ...)
+        if not self._Batching then calls = calls + 1 end
+        return original(self, ...)
+    end
+    check(SM:Load("batch"), "Load")
+    L.UpdateDependencyBoxes = original
+    eq(T.CfgT.Value, true, "toggle loaded")
+    eq(O.CfgS.Value, 55, "slider loaded")
+    eq(O.CfgD.Value, "C", "dropdown loaded")
+    eq(calls, 1, "dependency box passes that did work during the load")
+    eq(L._Batching, false, "batching ended")
+    finish(L)
+end)
+
+-- Speed (second pass): a new value list keeps the rows of values it still has.
+test("dropdown SetValues reuses rows for values it keeps", function()
+    local L, W = fresh()
+    local tab = W:AddTab("Reuse")
+    local d = tab:AddLeftGroupbox("R"):AddDropdown("ReuseD", { Text = "d", Values = { "A", "B", "C" }, Default = "B" })
+    show(W, tab)
+    M.click(hitOf(d.Field))
+    M.advance(0.3)
+    local panel = popupPanel()
+    local function row(value) return panel and M.find(panel, function(c, cls) return cls == "Frame" and c.Name == value end)[1] end
+    local before = row("B")
+    check(before, "row B exists")
+    d:SetValues({ "B", "D", "A" })
+    M.advance(0.2)
+    eq(row("B"), before, "row B kept")
+    check(row("D"), "row D made")
+    eq(row("C"), nil, "row C removed")
+    eq(row("B").LayoutOrder, 1, "row B moved first")
+    eq(d.Value, "B", "value kept")
+    finish(L)
+end)
+
+-- Speed (second pass): dragging an accent colour re-themes at most every 0.08 s, and the last lands.
+test("accent changes from a picker are spaced out and the last colour lands", function()
+    local L, W = fresh()
+    local F = L.__test_Fable
+    local count, original = 0, L.SetAccent
+    L.SetAccent = function(self, c) count = count + 1 return original(self, c) end
+    local last
+    for i = 1, 20 do
+        last = Color3.fromRGB(10 * i, 100, 200)
+        F.QueueAccent(last)
+        M.advance(0.01)
+    end
+    M.advance(0.2)
+    L.SetAccent = original
+    check(count <= 4, "re-themed %d times for 20 moves in 0.2 s", count)
+    local accent = L:GetScheme().Accent
+    check(colorNear(accent, last, 2 / 255), "last colour applied (%s vs %s)", tostring(accent), tostring(last))
+    finish(L)
+end)
+
 return T
 end
