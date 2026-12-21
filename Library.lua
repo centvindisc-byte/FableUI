@@ -5877,6 +5877,7 @@ function Container:AddSlider(idx, info)
 
     -- Dragging ------------------------------------------------------------------------------------
     local hit = Hitbox(trackHolder, 4)
+    slider._Hit = hit
 
     -- Maps the pointer to the grip's centre.
     local function fromPoint(x)
