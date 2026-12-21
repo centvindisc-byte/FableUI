@@ -261,7 +261,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         end
     end
 
-    local dragging = nil
+    local dragging, dragInput = nil, nil
     local function changed()
         paint(dragging == nil)
         Fable.Fire(picker, picker.Value, picker.Transparency)
@@ -287,7 +287,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
     local function begin(kind)
         return function(input)
             if not U.IsPointer(input) then return end
-            dragging = kind
+            dragging, dragInput = kind, input
             -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
             update(Fable.PointerPoint(input))
         end
@@ -296,10 +296,10 @@ function Fable.ColorPicker(parent, strip, idx, info)
     hueHit.InputBegan:Connect(begin("hue"))
     if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then update(Fable.PointerPoint(input)) end
+        if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) then dragging = nil end
+        if U.IsPointer(input) and U.SameTouch(dragInput, input) then dragging, dragInput = nil, nil end
     end)
 
     hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP.CP_EASE.Fade) end)

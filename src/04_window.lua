@@ -923,25 +923,25 @@ function Library:CreateWindow(info)
     U.Draggable(root, headerHit)
 
     do
-        local resizing, startPoint, startSize
+        local resizing, startPoint, startSize, first
         gripHit.InputBegan:Connect(function(input)
             if not U.IsPointer(input) then return end
-            resizing = true
+            resizing, first = true, input
             gripHeld = true
             paintGrip()
             startPoint = Vector2.new(input.Position.X, input.Position.Y)
             startSize = root.AbsoluteSize / Library.DPIScale
         end)
         U.Connect(UserInputService.InputChanged, function(input)
-            if not resizing or not U.IsMove(input) then return end
+            if not resizing or not U.IsMove(input) or not U.SameTouch(first, input) then return end
             local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / Library.DPIScale
             local w = math.max(WC.MIN_SIZE.X, startSize.X + delta.X)
             local h = math.max(WC.MIN_SIZE.Y, startSize.Y + delta.Y)
             root.Size = UDim2.fromOffset(math.floor(w), math.floor(h))
         end)
         U.Connect(UserInputService.InputEnded, function(input)
-            if U.IsPointer(input) and resizing then
-                resizing = false
+            if U.IsPointer(input) and resizing and U.SameTouch(first, input) then
+                resizing, first = false, nil
                 gripHeld = false
                 paintGrip()
             end
@@ -2107,6 +2107,7 @@ function Library:CreateWindow(info)
 
     -- A new font changes how wide the pill text is.
     table.insert(Fable.FontListeners, function()
+        layoutFooter()
         buildPillMark()
         paintPillText()
         layoutPill()
@@ -2139,7 +2140,7 @@ function Library:CreateWindow(info)
             buildPillMark()
             layoutPill()
         end
-        if Fable.MobileLetter then Fable.MobileLetter.Text = string.upper(string.sub(self.Title, 1, 1)) end
+        if Fable.MobileLetter then Fable.MobileLetter.Text = U.Initial(self.Title) end
     end
 
     -- The script's footer text no longer takes the footer's second line (that shows the discord);
@@ -2278,7 +2279,7 @@ function Library:CreateWindow(info)
         tabTitle.Position = UDim2.new(0, 0, 0.5, titleY + 4)
         tabDescription.Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y + 4)
         Tween(tabTitle, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, titleY) }, info)
-        Tween(tabDescription, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y) }, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.03))
+        Tween(tabDescription, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y) }, Fable.Motion.HeaderLag)
     end
 
     if self.IsMobile then Fable.CreateMobileButton() end
@@ -2335,7 +2336,7 @@ function Fable.CreateMobileButton()
     Stroke(button, "AccentHover", 1, 0.4)
     local letter = Text({
         Size = UDim2.fromScale(1, 1),
-        Text = string.upper(string.sub(Library.Window and Library.Window.Title or "F", 1, 1)),
+        Text = U.Initial(Library.Window and Library.Window.Title or "F"),
         TextSize = 18,
         Weight = "Bold",
         Color = "OnAccent",

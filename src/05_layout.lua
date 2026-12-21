@@ -197,7 +197,7 @@ function Fable.NewTab(window, name, icon, description)
     else
         iconLabel = Text({
             Size = UDim2.fromScale(1, 1),
-            Text = string.upper(string.sub(name, 1, 1)),
+            Text = U.Initial(name),
             TextSize = 13,
             Weight = "SemiBold",
             Color = "TextMuted",
@@ -343,22 +343,23 @@ function Tab:Show()
     if previous == self then return end
     Fable.Popup.Close()
     window.ActiveTab = self
-    for _, tab in ipairs(window.TabOrder) do
-        tab.Page.Visible = tab == self
-        tab._paint(true)
-    end
+    for _, tab in ipairs(window.TabOrder) do tab.Page.Visible = tab == self end
+    -- Only the two tab buttons whose state changed need repainting.
+    if previous then previous._paint(true) end
+    self._paint(true)
     window:_showHeader(self)
     -- The incoming page rises 8 px while its boxes fade in one after another (30 ms apart).
     self.Columns.Position = UDim2.fromOffset(0, 8)
-    Tween(self.Columns, { Position = UDim2.new() }, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+    Tween(self.Columns, { Position = UDim2.new() }, Fable.Motion.PageRise)
     if previous then
         for index, box in ipairs(self.Boxes) do
             if box.Veil then Fable.Reveal(box.Veil, math.min(index - 1, 6) * 0.03, 0.22) end
         end
     end
-    if window.SearchBox and window.SearchBox.Text ~= "" then
-        self:ApplySearch(window.SearchBox.Text)
-    end
+    -- The search box is shared by every tab, so the page that comes in follows what it holds now,
+    -- including a search cleared while another tab was showing.
+    local query = window.SearchBox and window.SearchBox.Text or ""
+    if query ~= "" or (self._query or "") ~= "" then self:ApplySearch(query) end
 end
 
 function Tab:UpdateWarningBox(info)
@@ -461,8 +462,10 @@ function Fable.Reveal(veil, delay, duration)
     local ticket = (veilTickets[veil] or 0) + 1
     veilTickets[veil] = ticket
     veil.Size = UDim2.fromScale(1, 1)
-    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in.
+    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in. A
+    -- see-through holder (like a tabbox's body) has no fill of its own, so look past it.
     local host = veil.Parent
+    while host and host:IsA("GuiObject") and host.BackgroundTransparency >= 1 do host = host.Parent end
     veil.BackgroundTransparency = (host and host:IsA("GuiObject")) and host.BackgroundTransparency or 0
     veil.Visible = true
     Tween(veil, { BackgroundTransparency = 1 },
@@ -670,7 +673,7 @@ function Tab:AddTabbox(side, name)
             Size = UDim2.new(width, -6, 1, -6),
         }
         if animate then
-            Tween(pill, goal, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+            Tween(pill, goal, Fable.Motion.Slide)
         else
             pill.Position, pill.Size = goal.Position, goal.Size
         end

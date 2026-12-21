@@ -672,19 +672,31 @@ function Fable.KeyPicker(parent, strip, idx, info)
     chipHit.MouseLeave:Connect(function() hovered = false pressed = false paint() end)
     chipHit.MouseButton1Down:Connect(function() if not listening then pressed = true paint() end end)
     chipHit.MouseButton1Up:Connect(function() pressed = false paint() end)
+    local longPressed = false
     chipHit.MouseButton1Click:Connect(function()
         pressed = false
+        -- The release that ends a long press (which opened the mode menu) is not a click.
+        if longPressed then longPressed = false paint() return end
         if swallowed() then paint() return end
         startListening()
     end)
-    chipHit.MouseButton2Click:Connect(function()
+    local function toggleMenu()
         if swallowed() or listening then return end
         if Fable.Popup.IsOpen(menu) then Fable.Popup.Close() return end
         Fable.Popup.Place(menu, chip, 136)
         Fable.Popup.Open(menu, chip)
         paint()
+    end
+    chipHit.MouseButton2Click:Connect(toggleMenu)
+    -- Touch has no right click: a long press opens the mode menu.
+    chipHit.TouchLongPress:Connect(function(_, state)
+        if state ~= nil and state ~= Enum.UserInputState.Begin then return end
+        longPressed = true
+        pressed = false
+        toggleMenu()
     end)
-    Tooltip.Attach(chipHit, function() return "Click to rebind  ·  right-click for mode" end)
+    Tooltip.Attach(chipHit, function() return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+        and "Tap to rebind  ·  hold for mode" or "Click to rebind  ·  right-click for mode" end)
     Fable.FollowAnchor(menu, chip, function() Fable.Popup.Place(menu, chip, 136) end)
 
     -- Global input: run the bound behaviour.

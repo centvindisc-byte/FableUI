@@ -76,13 +76,20 @@ function Fable.SetupGate(Window, info)
         if options[key] ~= nil then self[key] = options[key] else self[key] = value end
     end
     self.Interval = math.max(5, tonumber(self.Interval) or 120)
-    self.UnlockHours = math.max(0, tonumber(self.UnlockHours) or 24)
+    -- At least a minute: a zero-length unlock would run out at once and bring the popup straight back.
+    self.UnlockHours = math.max(1 / 60, tonumber(self.UnlockHours) or 24)
     self.Delay = math.max(0, tonumber(self.Delay) or 0.8)
     self._now = function() return os.time() end
     -- When the next popup is due (os.clock), nil until the window first opens.
     self.NextAt = nil
 
     local root = Window.Root
+    -- The gate's theme refreshers, taken out again by Destroy (a new window replaces the gate).
+    local refreshers = {}
+    local function onRefresh(fn)
+        table.insert(refreshers, fn)
+        Theme.OnRefresh(fn)
+    end
 
     -- Persistence -----------------------------------------------------------------------------------
     local function signature(expiry)
@@ -169,7 +176,7 @@ function Fable.SetupGate(Window, info)
         bandGradient.Color = seq
     end
     paintGlow()
-    Theme.OnRefresh(paintGlow)
+    onRefresh(paintGlow)
 
     -- Close: a bare X in the overlay's top-right corner.
     local close = Box({
@@ -263,7 +270,7 @@ function Fable.SetupGate(Window, info)
         })
     end
     paintHeadline()
-    Theme.OnRefresh(paintHeadline)
+    onRefresh(paintHeadline)
     place(headline, 34, 0)
     -- The shadow sits 2 px under the headline and rises with it.
     headlineShadow.AnchorPoint = Vector2.new(0.5, 0)
@@ -278,7 +285,7 @@ function Fable.SetupGate(Window, info)
     local ruleGradient = Create("UIGradient", { Parent = rule })
     local function paintRule() ruleGradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
     paintRule()
-    Theme.OnRefresh(paintRule)
+    onRefresh(paintRule)
     place(rule, 3, 12)
     local sub = Text({
         Name = "Body", Size = UDim2.fromOffset(COL_W + 120, 20), Text = "", TextSize = 14,
@@ -293,7 +300,7 @@ function Fable.SetupGate(Window, info)
         sub.Text = (text:gsub("Discord", '<font color="' .. hex .. '">Discord</font>', 1))
     end
     paintBody()
-    Theme.OnRefresh(paintBody)
+    onRefresh(paintBody)
     place(sub, 20, 22)
 
     local function pressable(face, hit, restTransparency, hoverTransparency)
@@ -310,7 +317,7 @@ function Fable.SetupGate(Window, info)
         local gradient = Create("UIGradient", { Parent = face })
         local function paint() gradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
         paint()
-        Theme.OnRefresh(paint)
+        onRefresh(paint)
     end
 
     -- The Discord button: the invite on the slider's gradient; a click copies it.
@@ -579,7 +586,10 @@ function Fable.SetupGate(Window, info)
         if wait > 0 then
             local ticket = motion
             task.delay(wait, function()
-                if ticket == motion and self.Visible and not self.Destroyed and not Library.Unloaded then present() end
+                if ticket ~= motion or not self.Visible or self.Destroyed or Library.Unloaded then return end
+                -- Hidden or minimised again while it waited: leave it for the next reminder.
+                if not Library.Toggled or Window.Minimized then self:Close(true) return end
+                present()
             end)
         else
             present()
@@ -634,6 +644,10 @@ function Fable.SetupGate(Window, info)
         if held then setPaused(false) end
         self.Destroyed = true
         self.Visible = false
+        U.Drop(self._beat)
+        self._beat = nil
+        for _, fn in ipairs(refreshers) do Theme.OffRefresh(fn) end
+        refreshers = {}
         pcall(function() dim:Destroy() end)
         pcall(function() card:Destroy() end)
         if Library.JoinGate == self then Library.JoinGate = nil end
@@ -661,19 +675,20 @@ function Fable.SetupGate(Window, info)
     end)
 
     -- One loop: the flowing glow while shown, the reminder clock while locked.
-    U.Connect(RunService.Heartbeat, function()
+    self._beat = U.Connect(RunService.Heartbeat, function()
         if self.Destroyed or Library.Unloaded then return end
         local clock = os.clock()
         if card.Visible then
             local phase = (clock % 4) / 4
             bandGradient.Offset = Vector2.new(phase * 2 - 1, 0)
         end
-        if self.Unlocked and not self:IsUnlocked() then
+        local unlocked = self:IsUnlocked()
+        if self.Unlocked and not unlocked then
             -- The unlock ran out while the script was running.
             self.Unlocked, self.UnlockedUntil = false, nil
             self.NextAt = clock + self.Delay
         end
-        if self:IsUnlocked() then return end
+        if unlocked then return end
         if self.Visible then
             -- Hiding or minimising the window while the popup shows dismisses it.
             if card.Visible and (not Library.Toggled or Window.Minimized) then self:Close(true) end

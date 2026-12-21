@@ -223,6 +223,11 @@ function Theme.OnRefresh(fn)
     return fn
 end
 
+function Theme.OffRefresh(fn)
+    local index = table.find(Theme.Refreshers, fn)
+    if index then table.remove(Theme.Refreshers, index) end
+end
+
 function Theme.Apply(base, animate)
     Theme.Tokens = Theme.Derive(base)
     local info = TweenInfo.new(animate and 0.28 or 0, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -539,6 +544,20 @@ function U.IsPointer(input)
         or input.UserInputType == Enum.UserInputType.Touch
 end
 
+-- The first character of text, whole (a letter like "É" or an emoji is several bytes), upper-cased
+-- when it is a plain ASCII letter. Used for the one-letter badges.
+function U.Initial(text)
+    local first = string.match(tostring(text or ""), "^[%z\1-\127\194-\244][\128-\191]*") or ""
+    if #first == 1 then first = string.upper(first) end
+    return first
+end
+
+-- During a drag only the finger that started it counts (a thumb on the movement stick must not
+-- move or end it); a mouse always counts. first is the InputObject that began the drag.
+function U.SameTouch(first, input)
+    return input.UserInputType ~= Enum.UserInputType.Touch or input == first
+end
+
 function U.IsMove(input)
     return input.UserInputType == Enum.UserInputType.MouseMovement
         or input.UserInputType == Enum.UserInputType.Touch
@@ -652,15 +671,15 @@ end
 
 -- Drag a frame by a handle. Positions are kept in offset so the window stays where it was put.
 function U.Draggable(frame, handle, onMove)
-    local dragging, startPoint, startPos
+    local dragging, startPoint, startPos, first
     handle.InputBegan:Connect(function(input)
         if not U.IsPointer(input) then return end
-        dragging = true
+        dragging, first = true, input
         startPoint = Vector2.new(input.Position.X, input.Position.Y)
         startPos = frame.Position
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if not dragging or not U.IsMove(input) then return end
+        if not dragging or not U.IsMove(input) or not U.SameTouch(first, input) then return end
         local scale = Library.DPIScale
         local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / scale
         -- Whole-pixel offsets only: a fractional position blurs every label inside the frame.
@@ -669,7 +688,7 @@ function U.Draggable(frame, handle, onMove)
         if onMove then onMove() end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) then dragging = false end
+        if U.IsPointer(input) and U.SameTouch(first, input) then dragging, first = false, nil end
     end)
 end
 
@@ -792,6 +811,10 @@ Fable.Tooltip = Tooltip
 Fable.Motion = {
     -- Zero length: takes over from any tween still running on the same property. Shared, not made per paint.
     Instant = TweenInfo.new(0),
+    PageRise = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Slide = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    Sheen = TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
+    HeaderLag = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.03),
     Hover = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     Press = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     State = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -2004,25 +2027,25 @@ function Library:CreateWindow(info)
     U.Draggable(root, headerHit)
 
     do
-        local resizing, startPoint, startSize
+        local resizing, startPoint, startSize, first
         gripHit.InputBegan:Connect(function(input)
             if not U.IsPointer(input) then return end
-            resizing = true
+            resizing, first = true, input
             gripHeld = true
             paintGrip()
             startPoint = Vector2.new(input.Position.X, input.Position.Y)
             startSize = root.AbsoluteSize / Library.DPIScale
         end)
         U.Connect(UserInputService.InputChanged, function(input)
-            if not resizing or not U.IsMove(input) then return end
+            if not resizing or not U.IsMove(input) or not U.SameTouch(first, input) then return end
             local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / Library.DPIScale
             local w = math.max(WC.MIN_SIZE.X, startSize.X + delta.X)
             local h = math.max(WC.MIN_SIZE.Y, startSize.Y + delta.Y)
             root.Size = UDim2.fromOffset(math.floor(w), math.floor(h))
         end)
         U.Connect(UserInputService.InputEnded, function(input)
-            if U.IsPointer(input) and resizing then
-                resizing = false
+            if U.IsPointer(input) and resizing and U.SameTouch(first, input) then
+                resizing, first = false, nil
                 gripHeld = false
                 paintGrip()
             end
@@ -3188,6 +3211,7 @@ function Library:CreateWindow(info)
 
     -- A new font changes how wide the pill text is.
     table.insert(Fable.FontListeners, function()
+        layoutFooter()
         buildPillMark()
         paintPillText()
         layoutPill()
@@ -3220,7 +3244,7 @@ function Library:CreateWindow(info)
             buildPillMark()
             layoutPill()
         end
-        if Fable.MobileLetter then Fable.MobileLetter.Text = string.upper(string.sub(self.Title, 1, 1)) end
+        if Fable.MobileLetter then Fable.MobileLetter.Text = U.Initial(self.Title) end
     end
 
     -- The script's footer text no longer takes the footer's second line (that shows the discord);
@@ -3359,7 +3383,7 @@ function Library:CreateWindow(info)
         tabTitle.Position = UDim2.new(0, 0, 0.5, titleY + 4)
         tabDescription.Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y + 4)
         Tween(tabTitle, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, titleY) }, info)
-        Tween(tabDescription, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y) }, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, 0.03))
+        Tween(tabDescription, { TextTransparency = 0, Position = UDim2.new(0, 0, 0.5, DESCRIPTION_Y) }, Fable.Motion.HeaderLag)
     end
 
     if self.IsMobile then Fable.CreateMobileButton() end
@@ -3416,7 +3440,7 @@ function Fable.CreateMobileButton()
     Stroke(button, "AccentHover", 1, 0.4)
     local letter = Text({
         Size = UDim2.fromScale(1, 1),
-        Text = string.upper(string.sub(Library.Window and Library.Window.Title or "F", 1, 1)),
+        Text = U.Initial(Library.Window and Library.Window.Title or "F"),
         TextSize = 18,
         Weight = "Bold",
         Color = "OnAccent",
@@ -3645,7 +3669,7 @@ function Fable.NewTab(window, name, icon, description)
     else
         iconLabel = Text({
             Size = UDim2.fromScale(1, 1),
-            Text = string.upper(string.sub(name, 1, 1)),
+            Text = U.Initial(name),
             TextSize = 13,
             Weight = "SemiBold",
             Color = "TextMuted",
@@ -3791,22 +3815,23 @@ function Tab:Show()
     if previous == self then return end
     Fable.Popup.Close()
     window.ActiveTab = self
-    for _, tab in ipairs(window.TabOrder) do
-        tab.Page.Visible = tab == self
-        tab._paint(true)
-    end
+    for _, tab in ipairs(window.TabOrder) do tab.Page.Visible = tab == self end
+    -- Only the two tab buttons whose state changed need repainting.
+    if previous then previous._paint(true) end
+    self._paint(true)
     window:_showHeader(self)
     -- The incoming page rises 8 px while its boxes fade in one after another (30 ms apart).
     self.Columns.Position = UDim2.fromOffset(0, 8)
-    Tween(self.Columns, { Position = UDim2.new() }, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+    Tween(self.Columns, { Position = UDim2.new() }, Fable.Motion.PageRise)
     if previous then
         for index, box in ipairs(self.Boxes) do
             if box.Veil then Fable.Reveal(box.Veil, math.min(index - 1, 6) * 0.03, 0.22) end
         end
     end
-    if window.SearchBox and window.SearchBox.Text ~= "" then
-        self:ApplySearch(window.SearchBox.Text)
-    end
+    -- The search box is shared by every tab, so the page that comes in follows what it holds now,
+    -- including a search cleared while another tab was showing.
+    local query = window.SearchBox and window.SearchBox.Text or ""
+    if query ~= "" or (self._query or "") ~= "" then self:ApplySearch(query) end
 end
 
 function Tab:UpdateWarningBox(info)
@@ -3909,8 +3934,10 @@ function Fable.Reveal(veil, delay, duration)
     local ticket = (veilTickets[veil] or 0) + 1
     veilTickets[veil] = ticket
     veil.Size = UDim2.fromScale(1, 1)
-    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in.
+    -- Start from the host's own fill so a glass box doesn't flash solid while its rows fade in. A
+    -- see-through holder (like a tabbox's body) has no fill of its own, so look past it.
     local host = veil.Parent
+    while host and host:IsA("GuiObject") and host.BackgroundTransparency >= 1 do host = host.Parent end
     veil.BackgroundTransparency = (host and host:IsA("GuiObject")) and host.BackgroundTransparency or 0
     veil.Visible = true
     Tween(veil, { BackgroundTransparency = 1 },
@@ -4118,7 +4145,7 @@ function Tab:AddTabbox(side, name)
             Size = UDim2.new(width, -6, 1, -6),
         }
         if animate then
-            Tween(pill, goal, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out))
+            Tween(pill, goal, Fable.Motion.Slide)
         else
             pill.Position, pill.Size = goal.Position, goal.Size
         end
@@ -4634,8 +4661,7 @@ local function buildButton(row, info, element)
         paint(true)
         if sheenGradient and not element.Disabled then
             sheenGradient.Offset = Vector2.new(-1, 0)
-            Tween(sheenGradient, { Offset = Vector2.new(1, 0) },
-                TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut))
+            Tween(sheenGradient, { Offset = Vector2.new(1, 0) }, Fable.Motion.Sheen)
         end
     end)
     hit.MouseLeave:Connect(function() hovered = false held = false paint(true) end)
@@ -5554,6 +5580,7 @@ function Container:AddSlider(idx, info)
     -- Track width in local (unscaled) pixels, read off the track's own height so UIScale on the window
     -- (DPI, the open animation) is accounted for. Zero until the track has been laid out.
     local localWidth = 0
+    local unitNow = 0 -- screen pixels per layout pixel, kept by layout() so the loop reads no sizes
     local place
 
     -- Lays the pixel grid out for a track width: whole-pixel cells from the left edge, rows centred.
@@ -5594,6 +5621,10 @@ function Container:AddSlider(idx, info)
         local abs = track.AbsoluteSize
         if abs.X <= 0 or abs.Y <= 0 then return end
         local width = math.floor(abs.X * trackH / abs.Y + 0.5)
+        unitNow = abs.Y / trackH
+        -- The window's open and close scale tweens change AbsoluteSize every frame without changing
+        -- the track's own width; re-placing then would cut a running value slide short.
+        if width == localWidth then return end
         localWidth = width
         base.Size = UDim2.new(0, width * 2, 1, 0)
         if width ~= grid.Width then layoutGrid(width) end
@@ -5606,6 +5637,7 @@ function Container:AddSlider(idx, info)
     slider.Fill, slider.Thumb = fill, thumb
 
     local hovered, dragging, instant = false, false, false
+    local dragInput -- the input that began the drag (a touch drag follows that finger only)
 
     local function displayValue()
         if slider.FormatDisplayValue then
@@ -5723,10 +5755,11 @@ function Container:AddSlider(idx, info)
         fx.EdgeNow = fx.EdgeNow + (fx.Edge - fx.EdgeNow) * math.min(1, dt * 14)
         edge.BackgroundTransparency = U.Clamp(fx.EdgeNow + 0.045 * math.sin(t * 2.4), 0, 1)
         -- Edge sparkle: a few grid cells just behind the grip fade in and out, then hop elsewhere.
-        local unit = track.AbsoluteSize.Y / trackH
+        local unit = unitNow
         if unit <= 0 or grid.Rows <= 0 then return end
         local pitch = grid.Pitch
-        local fillWidth = math.floor(fill.AbsoluteSize.X / unit + 0.5)
+        local fillWidth = fill.Size.X.Offset
+        if fill.Size.X.Scale ~= 0 then fillWidth = math.floor(fill.AbsoluteSize.X / unit + 0.5) end
         local limit = fillWidth - GRIP_INSET - math.ceil(GRIP_W_DRAG / 2) - 2
         local maxCol = math.floor((limit - (pitch - 1)) / pitch)
         local minCol = math.max(0, maxCol - SliderFX.SparkZone + 1)
@@ -5861,7 +5894,7 @@ function Container:AddSlider(idx, info)
 
     hit.InputBegan:Connect(function(input)
         if slider.Disabled or not U.IsPointer(input) then return end
-        dragging = true
+        dragging, dragInput = true, input
         paintState(true)
         fromPoint(input.Position.X)
     end)
@@ -5874,7 +5907,7 @@ function Container:AddSlider(idx, info)
         paintState(true)
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then
+        if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then
             -- While held, the fill and value track the pointer with no easing.
             instant = true
             fromPoint(input.Position.X)
@@ -5882,8 +5915,8 @@ function Container:AddSlider(idx, info)
         end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if dragging and U.IsPointer(input) then
-            dragging = false
+        if dragging and U.IsPointer(input) and U.SameTouch(dragInput, input) then
+            dragging, dragInput = false, nil
             paintState(true)
         end
     end)
@@ -6443,7 +6476,9 @@ function Container:AddDropdown(idx, info)
         Tween(chevron, { Rotation = 180 }, DD.DD_STATE)
         reveal(scrollToSelection(rows))
         paint()
-        if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
+        -- On a phone or tablet, focusing it would put the on-screen keyboard over the list.
+        local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+        if searchBox and not touchOnly then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
     hit.MouseEnter:Connect(function() fieldHovered = true paintField() end)
@@ -6793,7 +6828,10 @@ function Container:AddInput(idx, info)
         local cleaned = clean(box.Text)
         if cleaned ~= box.Text then
             if editing and input.Numeric then shake() end
+            -- Keep the caret where it was, less the characters taken out (writing Text moves it).
+            local caret, removed = box.CursorPosition, #box.Text - #cleaned
             box.Text = cleaned
+            if caret and caret > 0 then box.CursorPosition = math.max(1, math.min(#cleaned + 1, caret - removed)) end
             return
         end
         if editing and not input.Finished then
@@ -7529,19 +7567,31 @@ function Fable.KeyPicker(parent, strip, idx, info)
     chipHit.MouseLeave:Connect(function() hovered = false pressed = false paint() end)
     chipHit.MouseButton1Down:Connect(function() if not listening then pressed = true paint() end end)
     chipHit.MouseButton1Up:Connect(function() pressed = false paint() end)
+    local longPressed = false
     chipHit.MouseButton1Click:Connect(function()
         pressed = false
+        -- The release that ends a long press (which opened the mode menu) is not a click.
+        if longPressed then longPressed = false paint() return end
         if swallowed() then paint() return end
         startListening()
     end)
-    chipHit.MouseButton2Click:Connect(function()
+    local function toggleMenu()
         if swallowed() or listening then return end
         if Fable.Popup.IsOpen(menu) then Fable.Popup.Close() return end
         Fable.Popup.Place(menu, chip, 136)
         Fable.Popup.Open(menu, chip)
         paint()
+    end
+    chipHit.MouseButton2Click:Connect(toggleMenu)
+    -- Touch has no right click: a long press opens the mode menu.
+    chipHit.TouchLongPress:Connect(function(_, state)
+        if state ~= nil and state ~= Enum.UserInputState.Begin then return end
+        longPressed = true
+        pressed = false
+        toggleMenu()
     end)
-    Tooltip.Attach(chipHit, function() return "Click to rebind  ·  right-click for mode" end)
+    Tooltip.Attach(chipHit, function() return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+        and "Tap to rebind  ·  hold for mode" or "Click to rebind  ·  right-click for mode" end)
     Fable.FollowAnchor(menu, chip, function() Fable.Popup.Place(menu, chip, 136) end)
 
     -- Global input: run the bound behaviour.
@@ -7850,7 +7900,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
         end
     end
 
-    local dragging = nil
+    local dragging, dragInput = nil, nil
     local function changed()
         paint(dragging == nil)
         Fable.Fire(picker, picker.Value, picker.Transparency)
@@ -7876,7 +7926,7 @@ function Fable.ColorPicker(parent, strip, idx, info)
     local function begin(kind)
         return function(input)
             if not U.IsPointer(input) then return end
-            dragging = kind
+            dragging, dragInput = kind, input
             -- Screen point with the top bar counted, like AbsolutePosition (the GUI ignores the inset).
             update(Fable.PointerPoint(input))
         end
@@ -7885,10 +7935,10 @@ function Fable.ColorPicker(parent, strip, idx, info)
     hueHit.InputBegan:Connect(begin("hue"))
     if alphaHit then alphaHit.InputBegan:Connect(begin("alpha")) end
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then update(Fable.PointerPoint(input)) end
+        if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then update(Fable.PointerPoint(input)) end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) then dragging = nil end
+        if U.IsPointer(input) and U.SameTouch(dragInput, input) then dragging, dragInput = nil, nil end
     end)
 
     hexBox.Focused:Connect(function() Fable.BindTween(hexStroke, { Color = "Accent" }, CP.CP_EASE.Fade) end)
@@ -8696,13 +8746,20 @@ function Fable.SetupGate(Window, info)
         if options[key] ~= nil then self[key] = options[key] else self[key] = value end
     end
     self.Interval = math.max(5, tonumber(self.Interval) or 120)
-    self.UnlockHours = math.max(0, tonumber(self.UnlockHours) or 24)
+    -- At least a minute: a zero-length unlock would run out at once and bring the popup straight back.
+    self.UnlockHours = math.max(1 / 60, tonumber(self.UnlockHours) or 24)
     self.Delay = math.max(0, tonumber(self.Delay) or 0.8)
     self._now = function() return os.time() end
     -- When the next popup is due (os.clock), nil until the window first opens.
     self.NextAt = nil
 
     local root = Window.Root
+    -- The gate's theme refreshers, taken out again by Destroy (a new window replaces the gate).
+    local refreshers = {}
+    local function onRefresh(fn)
+        table.insert(refreshers, fn)
+        Theme.OnRefresh(fn)
+    end
 
     -- Persistence -----------------------------------------------------------------------------------
     local function signature(expiry)
@@ -8789,7 +8846,7 @@ function Fable.SetupGate(Window, info)
         bandGradient.Color = seq
     end
     paintGlow()
-    Theme.OnRefresh(paintGlow)
+    onRefresh(paintGlow)
 
     -- Close: a bare X in the overlay's top-right corner.
     local close = Box({
@@ -8883,7 +8940,7 @@ function Fable.SetupGate(Window, info)
         })
     end
     paintHeadline()
-    Theme.OnRefresh(paintHeadline)
+    onRefresh(paintHeadline)
     place(headline, 34, 0)
     -- The shadow sits 2 px under the headline and rises with it.
     headlineShadow.AnchorPoint = Vector2.new(0.5, 0)
@@ -8898,7 +8955,7 @@ function Fable.SetupGate(Window, info)
     local ruleGradient = Create("UIGradient", { Parent = rule })
     local function paintRule() ruleGradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
     paintRule()
-    Theme.OnRefresh(paintRule)
+    onRefresh(paintRule)
     place(rule, 3, 12)
     local sub = Text({
         Name = "Body", Size = UDim2.fromOffset(COL_W + 120, 20), Text = "", TextSize = 14,
@@ -8913,7 +8970,7 @@ function Fable.SetupGate(Window, info)
         sub.Text = (text:gsub("Discord", '<font color="' .. hex .. '">Discord</font>', 1))
     end
     paintBody()
-    Theme.OnRefresh(paintBody)
+    onRefresh(paintBody)
     place(sub, 20, 22)
 
     local function pressable(face, hit, restTransparency, hoverTransparency)
@@ -8930,7 +8987,7 @@ function Fable.SetupGate(Window, info)
         local gradient = Create("UIGradient", { Parent = face })
         local function paint() gradient.Color = ColorSequence.new(Theme.Get("SliderStart"), Theme.Get("SliderEnd")) end
         paint()
-        Theme.OnRefresh(paint)
+        onRefresh(paint)
     end
 
     -- The Discord button: the invite on the slider's gradient; a click copies it.
@@ -9199,7 +9256,10 @@ function Fable.SetupGate(Window, info)
         if wait > 0 then
             local ticket = motion
             task.delay(wait, function()
-                if ticket == motion and self.Visible and not self.Destroyed and not Library.Unloaded then present() end
+                if ticket ~= motion or not self.Visible or self.Destroyed or Library.Unloaded then return end
+                -- Hidden or minimised again while it waited: leave it for the next reminder.
+                if not Library.Toggled or Window.Minimized then self:Close(true) return end
+                present()
             end)
         else
             present()
@@ -9254,6 +9314,10 @@ function Fable.SetupGate(Window, info)
         if held then setPaused(false) end
         self.Destroyed = true
         self.Visible = false
+        U.Drop(self._beat)
+        self._beat = nil
+        for _, fn in ipairs(refreshers) do Theme.OffRefresh(fn) end
+        refreshers = {}
         pcall(function() dim:Destroy() end)
         pcall(function() card:Destroy() end)
         if Library.JoinGate == self then Library.JoinGate = nil end
@@ -9281,19 +9345,20 @@ function Fable.SetupGate(Window, info)
     end)
 
     -- One loop: the flowing glow while shown, the reminder clock while locked.
-    U.Connect(RunService.Heartbeat, function()
+    self._beat = U.Connect(RunService.Heartbeat, function()
         if self.Destroyed or Library.Unloaded then return end
         local clock = os.clock()
         if card.Visible then
             local phase = (clock % 4) / 4
             bandGradient.Offset = Vector2.new(phase * 2 - 1, 0)
         end
-        if self.Unlocked and not self:IsUnlocked() then
+        local unlocked = self:IsUnlocked()
+        if self.Unlocked and not unlocked then
             -- The unlock ran out while the script was running.
             self.Unlocked, self.UnlockedUntil = false, nil
             self.NextAt = clock + self.Delay
         end
-        if self:IsUnlocked() then return end
+        if unlocked then return end
         if self.Visible then
             -- Hiding or minimising the window while the popup shows dismisses it.
             if card.Visible and (not Library.Toggled or Window.Minimized) then self:Close(true) end

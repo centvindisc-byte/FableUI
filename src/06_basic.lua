@@ -324,8 +324,7 @@ local function buildButton(row, info, element)
         paint(true)
         if sheenGradient and not element.Disabled then
             sheenGradient.Offset = Vector2.new(-1, 0)
-            Tween(sheenGradient, { Offset = Vector2.new(1, 0) },
-                TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut))
+            Tween(sheenGradient, { Offset = Vector2.new(1, 0) }, Fable.Motion.Sheen)
         end
     end)
     hit.MouseLeave:Connect(function() hovered = false held = false paint(true) end)

@@ -237,6 +237,20 @@ function U.IsPointer(input)
         or input.UserInputType == Enum.UserInputType.Touch
 end
 
+-- The first character of text, whole (a letter like "É" or an emoji is several bytes), upper-cased
+-- when it is a plain ASCII letter. Used for the one-letter badges.
+function U.Initial(text)
+    local first = string.match(tostring(text or ""), "^[%z\1-\127\194-\244][\128-\191]*") or ""
+    if #first == 1 then first = string.upper(first) end
+    return first
+end
+
+-- During a drag only the finger that started it counts (a thumb on the movement stick must not
+-- move or end it); a mouse always counts. first is the InputObject that began the drag.
+function U.SameTouch(first, input)
+    return input.UserInputType ~= Enum.UserInputType.Touch or input == first
+end
+
 function U.IsMove(input)
     return input.UserInputType == Enum.UserInputType.MouseMovement
         or input.UserInputType == Enum.UserInputType.Touch
@@ -350,15 +364,15 @@ end
 
 -- Drag a frame by a handle. Positions are kept in offset so the window stays where it was put.
 function U.Draggable(frame, handle, onMove)
-    local dragging, startPoint, startPos
+    local dragging, startPoint, startPos, first
     handle.InputBegan:Connect(function(input)
         if not U.IsPointer(input) then return end
-        dragging = true
+        dragging, first = true, input
         startPoint = Vector2.new(input.Position.X, input.Position.Y)
         startPos = frame.Position
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if not dragging or not U.IsMove(input) then return end
+        if not dragging or not U.IsMove(input) or not U.SameTouch(first, input) then return end
         local scale = Library.DPIScale
         local delta = (Vector2.new(input.Position.X, input.Position.Y) - startPoint) / scale
         -- Whole-pixel offsets only: a fractional position blurs every label inside the frame.
@@ -367,6 +381,6 @@ function U.Draggable(frame, handle, onMove)
         if onMove then onMove() end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if U.IsPointer(input) then dragging = false end
+        if U.IsPointer(input) and U.SameTouch(first, input) then dragging, first = false, nil end
     end)
 end

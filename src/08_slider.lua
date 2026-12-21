@@ -341,6 +341,7 @@ function Container:AddSlider(idx, info)
     -- Track width in local (unscaled) pixels, read off the track's own height so UIScale on the window
     -- (DPI, the open animation) is accounted for. Zero until the track has been laid out.
     local localWidth = 0
+    local unitNow = 0 -- screen pixels per layout pixel, kept by layout() so the loop reads no sizes
     local place
 
     -- Lays the pixel grid out for a track width: whole-pixel cells from the left edge, rows centred.
@@ -381,6 +382,10 @@ function Container:AddSlider(idx, info)
         local abs = track.AbsoluteSize
         if abs.X <= 0 or abs.Y <= 0 then return end
         local width = math.floor(abs.X * trackH / abs.Y + 0.5)
+        unitNow = abs.Y / trackH
+        -- The window's open and close scale tweens change AbsoluteSize every frame without changing
+        -- the track's own width; re-placing then would cut a running value slide short.
+        if width == localWidth then return end
         localWidth = width
         base.Size = UDim2.new(0, width * 2, 1, 0)
         if width ~= grid.Width then layoutGrid(width) end
@@ -393,6 +398,7 @@ function Container:AddSlider(idx, info)
     slider.Fill, slider.Thumb = fill, thumb
 
     local hovered, dragging, instant = false, false, false
+    local dragInput -- the input that began the drag (a touch drag follows that finger only)
 
     local function displayValue()
         if slider.FormatDisplayValue then
@@ -510,10 +516,11 @@ function Container:AddSlider(idx, info)
         fx.EdgeNow = fx.EdgeNow + (fx.Edge - fx.EdgeNow) * math.min(1, dt * 14)
         edge.BackgroundTransparency = U.Clamp(fx.EdgeNow + 0.045 * math.sin(t * 2.4), 0, 1)
         -- Edge sparkle: a few grid cells just behind the grip fade in and out, then hop elsewhere.
-        local unit = track.AbsoluteSize.Y / trackH
+        local unit = unitNow
         if unit <= 0 or grid.Rows <= 0 then return end
         local pitch = grid.Pitch
-        local fillWidth = math.floor(fill.AbsoluteSize.X / unit + 0.5)
+        local fillWidth = fill.Size.X.Offset
+        if fill.Size.X.Scale ~= 0 then fillWidth = math.floor(fill.AbsoluteSize.X / unit + 0.5) end
         local limit = fillWidth - GRIP_INSET - math.ceil(GRIP_W_DRAG / 2) - 2
         local maxCol = math.floor((limit - (pitch - 1)) / pitch)
         local minCol = math.max(0, maxCol - SliderFX.SparkZone + 1)
@@ -648,7 +655,7 @@ function Container:AddSlider(idx, info)
 
     hit.InputBegan:Connect(function(input)
         if slider.Disabled or not U.IsPointer(input) then return end
-        dragging = true
+        dragging, dragInput = true, input
         paintState(true)
         fromPoint(input.Position.X)
     end)
@@ -661,7 +668,7 @@ function Container:AddSlider(idx, info)
         paintState(true)
     end)
     U.Connect(UserInputService.InputChanged, function(input)
-        if dragging and U.IsMove(input) then
+        if dragging and U.IsMove(input) and U.SameTouch(dragInput, input) then
             -- While held, the fill and value track the pointer with no easing.
             instant = true
             fromPoint(input.Position.X)
@@ -669,8 +676,8 @@ function Container:AddSlider(idx, info)
         end
     end)
     U.Connect(UserInputService.InputEnded, function(input)
-        if dragging and U.IsPointer(input) then
-            dragging = false
+        if dragging and U.IsPointer(input) and U.SameTouch(dragInput, input) then
+            dragging, dragInput = false, nil
             paintState(true)
         end
     end)

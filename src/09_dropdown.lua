@@ -522,7 +522,9 @@ function Container:AddDropdown(idx, info)
         Tween(chevron, { Rotation = 180 }, DD.DD_STATE)
         reveal(scrollToSelection(rows))
         paint()
-        if searchBox then task.defer(function() searchBox:CaptureFocus() end) end
+        -- On a phone or tablet, focusing it would put the on-screen keyboard over the list.
+        local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+        if searchBox and not touchOnly then task.defer(function() searchBox:CaptureFocus() end) end
     end
     hit.MouseButton1Click:Connect(open)
     hit.MouseEnter:Connect(function() fieldHovered = true paintField() end)
