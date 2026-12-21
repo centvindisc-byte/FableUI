@@ -29,6 +29,8 @@ end
 do
     local updateBoxes = Library.UpdateDependencyBoxes
     function Library:UpdateDependencyBoxes(...)
+        -- A config load sets many values at once and runs this once at the end instead.
+        if self._Batching then return end
         updateBoxes(self, ...)
         Fable.CloseIfAnchorHidden()
     end

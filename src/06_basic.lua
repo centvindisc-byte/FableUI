@@ -20,12 +20,16 @@ function Fable.Accessories(element, row, label, reserve, top)
     element._strip = strip
     element._accessoryCount = 0
 
+    local fitted
     local function fit()
         if not label then return end
         local width = math.ceil(strip.AbsoluteSize.X / Library.DPIScale)
         if width <= 0 then width = element._accessoryCount * 44 end
         local gap = (element._accessoryCount > 0) and 8 or 0
-        label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
+        local inset = reserve + width + gap + (element._labelInset or 0)
+        if inset == fitted then return end
+        fitted = inset
+        label.Size = UDim2.new(1, -inset, label.Size.Y.Scale, label.Size.Y.Offset)
     end
     strip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 
@@ -140,9 +144,11 @@ function Container:AddDivider(info)
             Theme.Bind(line, { BackgroundColor3 = "Border" })
             table.insert(lines, line)
         end
+        local lastHalf
         local function fitLines()
             local half = math.ceil(label.AbsoluteSize.X / Library.DPIScale / 2)
-            if half <= 0 then return end
+            if half <= 0 or half == lastHalf then return end
+            lastHalf = half
             for _, line in ipairs(lines) do line.Size = UDim2.new(0.5, -half, 0, 1) end
         end
         label:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitLines)

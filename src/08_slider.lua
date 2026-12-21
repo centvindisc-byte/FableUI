@@ -46,13 +46,17 @@ function SliderFX.Add(entry)
         local items = SliderFX.Items
         for index = #items, 1, -1 do
             local item = items[index]
-            if item.Track.Parent == nil then
-                table.remove(items, index)
-            elseif not item.Disabled() then
+            if not item.Disabled() then
+                -- Whether the slider still exists and is on screen: four times a second, not every frame.
                 if now >= item.NextCheck then
                     item.NextCheck = now + 0.25
-                    local size = item.Track.AbsoluteSize
-                    item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
+                    if item.Track.Parent == nil then
+                        table.remove(items, index)
+                        item.OnScreen = false
+                    else
+                        local size = item.Track.AbsoluteSize
+                        item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
+                    end
                 end
                 if item.OnScreen then item.Step(now + item.Phase) end
             end
@@ -590,7 +594,8 @@ function Container:AddSlider(idx, info)
         if value == nil or value ~= value then return end
         value = U.Clamp(U.Round(value, self.Rounding), self.Min, self.Max)
         if value == self.Value then
-            paint(true)
+            -- Most pointer moves in a drag round to the value already shown: nothing to repaint.
+            if not instant then paint(true) end
             return
         end
         self.Value = value

@@ -524,8 +524,13 @@ local function contentFrame(parent, top, bottom)
     -- With no visible rows the padding folds away (and the header rule with it), so an empty box is a
     -- tidy titled card instead of a header over a blank band.
     local function fold(rule)
+        local last
         local function update()
+            -- Runs on every size change (each frame of the window's open animation); only an empty
+            -- box becoming filled, or the reverse, changes anything.
             local empty = layout.AbsoluteContentSize.Y <= 0
+            if empty == last then return end
+            last = empty
             padding.PaddingTop = UDim.new(0, empty and 0 or top)
             padding.PaddingBottom = UDim.new(0, empty and 0 or bottom)
             if rule then rule.Visible = not empty end
@@ -797,7 +802,9 @@ function Container:AddDependencyBox()
         local parent = self.Parent
         if parent and parent.Type == "DependencyBox" and parent.Visible == false then visible = false end
         local was = self.Visible
+        if was == visible and self._shown ~= nil then return end
         self.Visible = visible
+        self._shown = visible
         Fable.RefreshElement(self)
         self:_motion(was, visible)
         -- Nested boxes depend on this one, so they re-evaluate whenever it flips (a script may set up

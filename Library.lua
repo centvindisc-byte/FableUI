@@ -911,14 +911,18 @@ do
         end)
     end
 
+    local nextCheck, lastX, lastY = 0, nil, nil
     U.Connect(RunService.RenderStepped, function()
         if not frame.Visible then return end
-        -- MouseLeave never fires for an element that is hidden under the pointer, so check here.
-        if owner == nil or owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)) then
+        -- MouseLeave never fires for an element that is hidden under the pointer, so check here
+        -- (four times a second: walking the ancestors every frame adds nothing you could see).
+        local now = os.clock()
+        if owner == nil or (now >= nextCheck and (owner.Parent == nil or (Fable.Shown and not Fable.Shown(owner)))) then
             owner = nil
             frame.Visible = false
             return
         end
+        if now >= nextCheck then nextCheck = now + 0.25 end
         local scale = Library.DPIScale
         local point = Fable.ToOverlay(U.MouseLocation())
         local layerSize = Fable.OverlayLayer.AbsoluteSize / scale
@@ -930,7 +934,11 @@ do
         if layerSize.X > 0 and x + size.X > layerSize.X - 8 then x = point.X - size.X - 10 end
         if layerSize.Y > 0 and y + size.Y > layerSize.Y - 8 then y = point.Y - size.Y - 10 end
         x, y = math.max(8, x), math.max(8, y)
-        frame.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + rise + 0.5))
+        x, y = math.floor(x + 0.5), math.floor(y + rise + 0.5)
+        -- A still pointer leaves the tooltip where it is: no write.
+        if x == lastX and y == lastY then return end
+        lastX, lastY = x, y
+        frame.Position = UDim2.fromOffset(x, y)
     end)
 end
 
@@ -3996,8 +4004,13 @@ local function contentFrame(parent, top, bottom)
     -- With no visible rows the padding folds away (and the header rule with it), so an empty box is a
     -- tidy titled card instead of a header over a blank band.
     local function fold(rule)
+        local last
         local function update()
+            -- Runs on every size change (each frame of the window's open animation); only an empty
+            -- box becoming filled, or the reverse, changes anything.
             local empty = layout.AbsoluteContentSize.Y <= 0
+            if empty == last then return end
+            last = empty
             padding.PaddingTop = UDim.new(0, empty and 0 or top)
             padding.PaddingBottom = UDim.new(0, empty and 0 or bottom)
             if rule then rule.Visible = not empty end
@@ -4269,7 +4282,9 @@ function Container:AddDependencyBox()
         local parent = self.Parent
         if parent and parent.Type == "DependencyBox" and parent.Visible == false then visible = false end
         local was = self.Visible
+        if was == visible and self._shown ~= nil then return end
         self.Visible = visible
+        self._shown = visible
         Fable.RefreshElement(self)
         self:_motion(was, visible)
         -- Nested boxes depend on this one, so they re-evaluate whenever it flips (a script may set up
@@ -4357,12 +4372,16 @@ function Fable.Accessories(element, row, label, reserve, top)
     element._strip = strip
     element._accessoryCount = 0
 
+    local fitted
     local function fit()
         if not label then return end
         local width = math.ceil(strip.AbsoluteSize.X / Library.DPIScale)
         if width <= 0 then width = element._accessoryCount * 44 end
         local gap = (element._accessoryCount > 0) and 8 or 0
-        label.Size = UDim2.new(1, -(reserve + width + gap + (element._labelInset or 0)), label.Size.Y.Scale, label.Size.Y.Offset)
+        local inset = reserve + width + gap + (element._labelInset or 0)
+        if inset == fitted then return end
+        fitted = inset
+        label.Size = UDim2.new(1, -inset, label.Size.Y.Scale, label.Size.Y.Offset)
     end
     strip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 
@@ -4477,9 +4496,11 @@ function Container:AddDivider(info)
             Theme.Bind(line, { BackgroundColor3 = "Border" })
             table.insert(lines, line)
         end
+        local lastHalf
         local function fitLines()
             local half = math.ceil(label.AbsoluteSize.X / Library.DPIScale / 2)
-            if half <= 0 then return end
+            if half <= 0 or half == lastHalf then return end
+            lastHalf = half
             for _, line in ipairs(lines) do line.Size = UDim2.new(0.5, -half, 0, 1) end
         end
         label:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitLines)
@@ -4884,13 +4905,17 @@ function TG.Flow.Add(entry)
         for index = #items, 1, -1 do
             local item = items[index]
             local gradient = item.Gradient
-            if gradient.Parent == nil or item.Control.Parent == nil then
-                table.remove(items, index)
-            elseif item.IsOn() then
-                -- Walking the ancestors every frame for every toggle adds up; check four times a second.
+            -- Toggles that are off cost one Lua call a frame. For the rest, whether they still exist
+            -- and are on screen is checked four times a second, not every frame.
+            if item.IsOn() then
                 if t >= (item.NextCheck or 0) then
                     item.NextCheck = t + 0.25
-                    item.OnScreen = Fable.Shown(item.Control)
+                    if gradient.Parent == nil or item.Control.Parent == nil then
+                        table.remove(items, index)
+                        item.OnScreen = false
+                    else
+                        item.OnScreen = Fable.Shown(item.Control)
+                    end
                 end
                 if item.OnScreen then
                     -- Slow sway (about 5 s per cycle), phase-shifted per toggle so they don't move in lockstep.
@@ -5188,10 +5213,8 @@ function TG.Common(container, idx, info, style)
             self._HeldValue = value
             return
         end
-        if self.Value == value then
-            paint(true)
-            return
-        end
+        -- Already showing this value (a config load sets every toggle): nothing to repaint.
+        if self.Value == value then return end
         self.Value = value
         paint(true)
         -- Key pickers bound with SyncToggleState follow the toggle's state.
@@ -5285,13 +5308,17 @@ function SliderFX.Add(entry)
         local items = SliderFX.Items
         for index = #items, 1, -1 do
             local item = items[index]
-            if item.Track.Parent == nil then
-                table.remove(items, index)
-            elseif not item.Disabled() then
+            if not item.Disabled() then
+                -- Whether the slider still exists and is on screen: four times a second, not every frame.
                 if now >= item.NextCheck then
                     item.NextCheck = now + 0.25
-                    local size = item.Track.AbsoluteSize
-                    item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
+                    if item.Track.Parent == nil then
+                        table.remove(items, index)
+                        item.OnScreen = false
+                    else
+                        local size = item.Track.AbsoluteSize
+                        item.OnScreen = size.X > 0 and size.Y > 0 and Fable.Shown(item.Track)
+                    end
                 end
                 if item.OnScreen then item.Step(now + item.Phase) end
             end
@@ -5829,7 +5856,8 @@ function Container:AddSlider(idx, info)
         if value == nil or value ~= value then return end
         value = U.Clamp(U.Round(value, self.Rounding), self.Min, self.Max)
         if value == self.Value then
-            paint(true)
+            -- Most pointer moves in a drag round to the value already shown: nothing to repaint.
+            if not instant then paint(true) end
             return
         end
         self.Value = value
@@ -5984,6 +6012,8 @@ end
 do
     local updateBoxes = Library.UpdateDependencyBoxes
     function Library:UpdateDependencyBoxes(...)
+        -- A config load sets many values at once and runs this once at the end instead.
+        if self._Batching then return end
         updateBoxes(self, ...)
         Fable.CloseIfAnchorHidden()
     end
@@ -7276,6 +7306,7 @@ end
 -- Repaints the keybind list. With a picker, only that picker's chip and row are repainted (a key
 -- press or a rebind changes nothing else); the header count and the empty note always follow.
 function Library:UpdateKeybindFrame(only)
+    if self._Batching then return end
     if only then
         Fable.UpdateKeyRow(only)
     else

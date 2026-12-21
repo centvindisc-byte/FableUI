@@ -343,6 +343,7 @@ end
 -- Repaints the keybind list. With a picker, only that picker's chip and row are repainted (a key
 -- press or a rebind changes nothing else); the header count and the empty note always follow.
 function Library:UpdateKeybindFrame(only)
+    if self._Batching then return end
     if only then
         Fable.UpdateKeyRow(only)
     else

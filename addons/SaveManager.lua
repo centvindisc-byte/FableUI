@@ -500,6 +500,8 @@ function SaveManager:Load(name)
     if typeof(objects) ~= "table" then return false, "decode failed" end
 
     self.Known[name] = true
+    -- Dependency boxes and the keybind list are brought up to date once, after every value is set.
+    library._Batching = true
     for _, entry in ipairs(objects) do
         if typeof(entry) == "table" then
             local parser = self.Parser[entry.type]
@@ -509,6 +511,9 @@ function SaveManager:Load(name)
             end
         end
     end
+    library._Batching = false
+    pcall(library.UpdateDependencyBoxes, library)
+    pcall(library.UpdateKeybindFrame, library)
     return true
 end
 
